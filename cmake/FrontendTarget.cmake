@@ -155,11 +155,12 @@ if(SYSTEM_MOS_CLANG)
 endif()
 
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    add_dependencies(SIM_65C02 app_metainfo)
     include(GNUInstallDirs)
     install(TARGETS SIM_65C02 RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(FILES "${ICON_SVG}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps" RENAME "dev.manufloso.sim_65c02.svg")
     install(FILES "${ICON_PNG}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps" RENAME "dev.manufloso.sim_65c02.png")
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/flatpak/dev.manufloso.sim_65c02.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/flatpak/dev.manufloso.sim_65c02.metainfo.xml" DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo")
+    install(FILES "${METAINFO_XML_OUT}" DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo")
 endif()
 

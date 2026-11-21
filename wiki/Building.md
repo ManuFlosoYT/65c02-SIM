@@ -278,6 +278,12 @@ To make the built-in IDE, cartridge generator, and media recording tools work wi
 
 Because `flatpak-builder` executes module builds offline, `sim_65c02` builds via `buildsystem: cmake-ninja` with `-DBUILD_UNIT_TESTS=OFF`, `-DUSE_SYSTEM_SDL3=ON`, `-DBUILD_SDK_BUNDLE=ON`, and `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. Passing `-DBUILD_SDK_BUNDLE=ON` builds `SDK.zip` directly from the in-tree `sdk/`, `tools/`, and `assets/` directories during the CMake build. Its third-party `FetchContent` dependencies are declared as manifest sources under `_flatpak_deps/` and discovered automatically by `cmake/Dependencies.cmake` (`FETCHCONTENT_SOURCE_DIR_<DEP>`).
 
+### Flathub Auto-Updates & Metainfo Stamping
+
+- **AppStream `<releases>` Stamping:** On Linux and Flatpak builds, `cmake/EmbeddedResources.cmake` invokes `cmake/embed_resource.py --mode metainfo` to stamp the current Git tag version and commit date into the generated `dev.manufloso.sim_65c02.metainfo.xml` installed by `cmake/FrontendTarget.cmake` (preserving the existing `<releases>` block when built outside a tagged Git checkout).
+- **Flathub `x-checker-data`:** In `flatpak/dev.manufloso.sim_65c02.yml`, the main `sim_65c02` Git source declares `x-checker-data` (`type: git`, `tag-pattern: ^v([\d.]+)$`, `is-main-source: true`), and `dosfstools` / `mtools` track upstream releases with `x-checker-data`. `llvm-mos-sdk` intentionally omits `x-checker-data` so it stays synchronized with the pinned `llvm-mos` commit. `./build.sh --target flatpak` preserves the `sim_65c02` `x-checker-data` block when refreshing `tag:` and `commit:`.
+- **CI Flathub Sync (`update-flathub`):** On tag releases (`refs/tags/`), the `update-flathub` job in `.github/workflows/release.yml` can automatically sync `flatpak/dev.manufloso.sim_65c02.yml` and `flatpak/python3-modules.yml` into `flathub/dev.manufloso.sim_65c02` via a Pull Request when the optional `FLATHUB_TOKEN` GitHub Secret is set (falling back cleanly to Flathub's `flatpak-external-data-checker` when unset).
+
 ### Sandbox Path Behavior
 
 Inside a Flatpak sandbox, `/app/bin` is read-only. In `src/Frontend/Platform/PlatformUtils_Posix.cpp`, `GetAppConfigDirectory()` and `GetAppDataDirectory()` check whether `GetExecutableDirectory()` is writable (`access(..., W_OK) == 0`):
@@ -400,6 +406,7 @@ The build system utilizes a custom Python utility (`cmake/embed_resource.py`), i
 4. **Cascadia Mono Font (`CascadiaMono.cpp`):** Base85-encoded monospace font data compiled into source memory.
 5. **SID Wavetables (`SIDWaveTables.cpp`):** High-precision precalculated wavetables for the MOS 6581/8580 SID sound generator.
 6. **SDK Bundle (`sdk_zip.h`):** Packages `SDK.zip` into the binary so users can extract SDK files directly from the UI. When configuring CMake with `-DBUILD_SDK_BUNDLE=ON` (such as in Flatpak builds), CMake builds `SDK.zip` from `sdk/`, `tools/`, and `assets/` during the build if a pre-built archive is not present.
+7. **AppStream Metainfo (`dev.manufloso.sim_65c02.metainfo.xml`):** On Linux and Flatpak builds, `cmake/embed_resource.py --mode metainfo` stamps the `<releases>` entry in the generated metainfo XML with the Git tag version and commit date at build time before installation.
 
 ---
 
@@ -416,3 +423,4 @@ Continuous Integration and Release Packaging are managed via **GitHub Actions** 
   6. **Flatpak Bundles (`build-flatpak`):** Builds a multi-arch matrix (`x86_64` on `ubuntu-latest` and `aarch64` on `ubuntu-24.04-arm`) inside a privileged `fedora:latest` container with `org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, and `org.flatpak.Builder`. Runs `./build.sh --target flatpak --local-sources` (including `desktop-file-validate`, `appstreamcli validate`, and `flatpak-builder-lint`) and packages `dev.manufloso.sim_65c02-x86_64.flatpak` and `dev.manufloso.sim_65c02-aarch64.flatpak`.
   7. **GitHub Release (`release`):** Attaches `SIM_65C02` (Linux), `SIM_65C02.exe` (Windows), `dev.manufloso.sim_65c02-x86_64.flatpak` (Flatpak x86_64), `dev.manufloso.sim_65c02-aarch64.flatpak` (Flatpak aarch64), and `SDK.zip` to the GitHub release.
   8. **Wiki Synchronization (`update-wiki`):** Automatically syncs documentation from `wiki/` on the `master` branch to the live GitHub Wiki repository.
+  9. **Flathub Manifest Sync (`update-flathub`):** Runs after `release` on version tags (`refs/tags/`). When the optional `FLATHUB_TOKEN` GitHub Secret is configured, it clones `flathub/dev.manufloso.sim_65c02`, copies `flatpak/dev.manufloso.sim_65c02.yml` and `flatpak/python3-modules.yml` with the tagged `tag` and `commit` SHA stamped on the `65c02-SIM` source, pushes `release/<tag>`, and opens a Pull Request against `master` if none is open; otherwise, it logs a notice and leaves tag tracking to Flathub's `flatpak-external-data-checker`.

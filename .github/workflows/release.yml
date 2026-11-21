@@ -405,6 +405,115 @@ jobs:
             output/dev.manufloso.sim_65c02-aarch64.flatpak
             SDK.zip
 
+  update-flathub:
+    runs-on: ubuntu-latest
+    needs: [release]
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Sync Flatpak manifest to Flathub
+        env:
+          GH_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::FLATHUB_TOKEN secret is not set; relying on Flathub external-data-checker for tag updates."
+            exit 0
+          fi
+
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/flathub/dev.manufloso.sim_65c02.git" flathub-repo
+          cp flatpak/dev.manufloso.sim_65c02.yml flatpak/python3-modules.yml flathub-repo/
+
+          python3 - <<'PYEOF'
+          import os
+          import re
+
+          manifest_path = "flathub-repo/dev.manufloso.sim_65c02.yml"
+          tag = os.environ["GITHUB_REF_NAME"]
+          commit = os.environ["GITHUB_SHA"]
+
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+
+          url_re = re.compile(r"^\s*url:\s*['\"]?https://github\.com/ManuFlosoYT/65c02-SIM\.git['\"]?\s*(?:#.*)?$")
+          url_idx = next((i for i, line in enumerate(lines) if url_re.match(line)), None)
+          if url_idx is None:
+              raise RuntimeError("Could not find 65c02-SIM Git source URL in manifest")
+
+          url_indent = len(lines[url_idx]) - len(lines[url_idx].lstrip(" "))
+          start = url_idx
+          while start > 0:
+              prev = lines[start - 1]
+              stripped = prev.strip()
+              if stripped and not stripped.startswith("#") and (len(prev) - len(prev.lstrip(" "))) < url_indent:
+                  break
+              start -= 1
+
+          end = url_idx + 1
+          while end < len(lines):
+              nxt = lines[end]
+              stripped = nxt.strip()
+              if stripped and not stripped.startswith("#") and (len(nxt) - len(nxt.lstrip(" "))) < url_indent:
+                  break
+              end += 1
+
+          key_prefix = " " * url_indent
+          tag_re = re.compile(rf"^{key_prefix}tag:\s*.*(\r?\n?)$")
+          commit_re = re.compile(rf"^{key_prefix}commit:\s*.*(\r?\n?)$")
+          tag_updated = 0
+          commit_updated = 0
+
+          for i in range(start, end):
+              if m := tag_re.match(lines[i]):
+                  lines[i] = f"{key_prefix}tag: {tag}{m.group(1)}"
+                  tag_updated += 1
+              elif m := commit_re.match(lines[i]):
+                  lines[i] = f"{key_prefix}commit: {commit}{m.group(1)}"
+                  commit_updated += 1
+
+          if tag_updated != 1 or commit_updated != 1:
+              raise RuntimeError(
+                  f"Expected 1 tag and 1 commit entry under 65c02-SIM source, updated tag={tag_updated}, commit={commit_updated}"
+              )
+
+          updated_text = "".join(lines)
+          try:
+              import yaml
+          except ImportError:
+              pass
+          else:
+              yaml.safe_load(updated_text)
+
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(updated_text)
+          PYEOF
+
+          cd flathub-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Flathub manifest is already up to date for ${GITHUB_REF_NAME}."
+            exit 0
+          fi
+
+          git checkout -B "release/${GITHUB_REF_NAME}"
+          git add dev.manufloso.sim_65c02.yml python3-modules.yml
+          git commit -m "Update dev.manufloso.sim_65c02 to ${GITHUB_REF_NAME}"
+          git push --force-with-lease origin "release/${GITHUB_REF_NAME}"
+
+          if [ "$(gh pr list --repo flathub/dev.manufloso.sim_65c02 --state open --head "release/${GITHUB_REF_NAME}" --json number --jq 'length')" -eq 0 ]; then
+            gh pr create \
+              --repo flathub/dev.manufloso.sim_65c02 \
+              --base master \
+              --head "release/${GITHUB_REF_NAME}" \
+              --title "Update 65C02 SIM to ${GITHUB_REF_NAME}" \
+              --body "Automated manifest and dependency sync for tag ${GITHUB_REF_NAME} (${GITHUB_SHA})."
+          else
+            echo "Open PR already exists for release/${GITHUB_REF_NAME}; branch updated."
+          fi
+
   update-wiki:
     runs-on: ubuntu-latest
     steps:

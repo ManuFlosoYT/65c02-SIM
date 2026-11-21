@@ -139,9 +139,6 @@ modules:
         tag: v23.4.0
         commit: 327de902ffc49f8455ca5447b7682bc77be5de05
         disable-lfs: true
-        x-checker-data:
-          type: git
-          tag-pattern: ^v([\d.]+)$
 
   - name: cc65
     buildsystem: simple
@@ -177,9 +174,9 @@ modules:
         commit: cadc107bd7fbce8134325885981a0b2b7e4b8051
         disable-lfs: true
         x-checker-data:
-            type: git
-            tag-pattern: ^v([\d.]+)$
-            is-main-source: true
+          type: git
+          tag-pattern: ^v([\d.]+)$
+          is-main-source: true
       - type: git
         url: https://github.com/ocornut/imgui.git
         tag: v1.93.0

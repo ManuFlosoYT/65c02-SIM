@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import argparse
+import datetime
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -219,9 +221,58 @@ def embed_sid_wavetables(input_file: str, output_file: str) -> None:
     print(f"Generated {output_file} (4 SID wave tables)")
 
 
+def embed_metainfo(input_file: str, output_file: str, version_arg: str = "") -> None:
+    with open(input_file, "r", encoding="utf-8") as f:
+        xml = f.read()
+
+    repo_dir = os.path.dirname(os.path.dirname(os.path.abspath(input_file)))
+
+    def run_git(git_args: list[str]) -> str:
+        try:
+            res = subprocess.run(
+                ["git", *git_args],
+                cwd=repo_dir,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return res.stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return ""
+
+    tag = run_git(["describe", "--tags", "--abbrev=0"])
+    if tag:
+        release_date = run_git(["log", "-1", "--format=%cs", tag])
+    else:
+        tag = re.sub(r"-\d+-g[0-9a-fA-F]+(?:-dirty)?$", "", (version_arg or "").strip())
+        tag = re.sub(r"-dirty$", "", tag)
+        release_date = run_git(["log", "-1", "--format=%cs", "HEAD"])
+
+    version = tag.lstrip("v")
+    # Preserve committed <release/> on tarball builds without git metadata.
+    if re.match(r"^\d+\.\d+(?:\.\d+)?$", version) and version != "0.0.0":
+        if not release_date:
+            date_match = re.search(r'date="(\d{4}-\d{2}-\d{2})"', xml)
+            release_date = date_match.group(1) if date_match else datetime.date.today().isoformat()
+        releases_block = f'  <releases>\n    <release version="{version}" date="{release_date}"/>\n  </releases>'
+        xml = re.sub(
+            r"[ \t]*<releases\b[^>]*>.*?</releases>|[ \t]*<releases\s*/>",
+            releases_block,
+            xml,
+            count=1,
+            flags=re.DOTALL,
+        )
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
+    with open(output_file, "w", encoding="utf-8") as f:
+        f.write(xml)
+
+    print(f"Generated {output_file}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Embed build resources into C++ headers.")
-    parser.add_argument("--mode", required=True, choices=["binary", "vfs", "shaders", "icon", "cascadia", "sid_wavetables"])
+    parser.add_argument("--mode", required=True, choices=["binary", "vfs", "shaders", "icon", "cascadia", "sid_wavetables", "metainfo"])
     parser.add_argument("--output", required=True, help="Output header path")
     parser.add_argument("--input", help="Input file path (binary / icon modes)")
     parser.add_argument("--var", help="C++ variable name (binary mode)")
@@ -232,6 +283,7 @@ def main() -> None:
     parser.add_argument("--vert", help="Vertex shader path (shaders mode)")
     parser.add_argument("--frag", help="Fragment shader path (shaders mode)")
     parser.add_argument("--magick", help="ImageMagick executable (icon mode)")
+    parser.add_argument("--version", default="", help="Git version string (metainfo mode)")
 
     args = parser.parse_args()
 
@@ -247,6 +299,8 @@ def main() -> None:
         embed_cascadia(args.input, args.output)
     elif args.mode == "sid_wavetables":
         embed_sid_wavetables(args.input, args.output)
+    elif args.mode == "metainfo":
+        embed_metainfo(args.input, args.output, args.version)
 
 
 if __name__ == "__main__":

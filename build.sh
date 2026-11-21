@@ -436,12 +436,15 @@ else:
 
     update_metainfo(tag)
     remote_block = (
-        "      # Main emulator & IDE repository (master branch)\n"
         "      - type: git\n"
         f"        url: https://github.com/{REPO}.git\n"
         f"        tag: {tag}\n"
         f"        commit: {master_c}\n"
         "        disable-lfs: true\n"
+        "        x-checker-data:\n"
+        "          type: git\n"
+        "          tag-pattern: ^v([\\d.]+)$\n"
+        "          is-main-source: true\n"
     )
     updated_manifest = replace_sim_sources(manifest_text, remote_block)
     with open(MANIFEST_OUT_PATH, "w", encoding="utf-8") as f:

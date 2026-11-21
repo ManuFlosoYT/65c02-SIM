@@ -222,3 +222,15 @@ target_embed_resource(sid_wavetables
     DEPENDS "${SID_WAVETABLES_BIN}"
     COMMENT "Generating SIDWaveTables.cpp from binary"
 )
+
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    set(METAINFO_XML_IN "${CMAKE_CURRENT_SOURCE_DIR}/flatpak/dev.manufloso.sim_65c02.metainfo.xml")
+    set(METAINFO_XML_OUT "${CMAKE_CURRENT_BINARY_DIR}/generated/dev.manufloso.sim_65c02.metainfo.xml")
+
+    target_embed_resource(app_metainfo
+        OUTPUT "${METAINFO_XML_OUT}"
+        ARGS --mode metainfo --input "${METAINFO_XML_IN}" --version "${GIT_VERSION}"
+        DEPENDS "${METAINFO_XML_IN}"
+        COMMENT "Generating AppStream metainfo with release version ${GIT_VERSION}"
+    )
+endif()
