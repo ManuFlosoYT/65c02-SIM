@@ -201,14 +201,16 @@ def embed_sid_wavetables(input_file: str, output_file: str) -> None:
     ]
 
     offset = 0
-    chunk_size = 8
+    chunk_size = 16
     for arr_name in arrays:
         values = struct.unpack_from("<4096H", data, offset)
         offset += 4096 * 2
-        out.append(f"extern const uint16_t {arr_name}[4096] = {{\n")
+        if any((v & 0x0F) != 0 for v in values):
+            sys.exit(f"Error: {input_file} ({arr_name}) contains non-zero low nibble.")
+        out.append(f"extern const uint8_t {arr_name}[4096] = {{\n")
         for i in range(0, len(values), chunk_size):
             chunk = values[i : i + chunk_size]
-            hex_str = ", ".join(f"0x{v:04x}" for v in chunk)
+            hex_str = ", ".join(f"0x{v >> 4:02x}" for v in chunk)
             out.append(f"    {hex_str},\n")
         out.append("};\n\n")
 

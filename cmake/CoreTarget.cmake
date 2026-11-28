@@ -59,10 +59,15 @@ target_precompile_headers(65c02_core PRIVATE
     <cstdint>
     <vector>
     <string>
+    <string_view>
     <memory>
     <algorithm>
     <functional>
     <utility>
+    <array>
+    <variant>
+    <optional>
+    <span>
 )
 
 add_library(65c02_core_test ALIAS 65c02_core)

@@ -1,12 +1,12 @@
 # VIA (MOS 6522) & ACIA (MOS 6551) Hardware Reference
 
 **Source Files:**
-- VIA Core: [`src/Hardware/Comm/VIA.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/VIA.h) / [`src/Hardware/Comm/VIA.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/VIA.cpp)
-- VIA Timers: [`src/Hardware/Comm/VIATimer1.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/VIATimer1.h), [`src/Hardware/Comm/VIATimer2.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/VIATimer2.h)
-- VIA Shift Register: [`src/Hardware/Comm/VIAShiftRegister.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/VIAShiftRegister.h)
-- ACIA Core: [`src/Hardware/Comm/ACIA.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ACIA.h) / [`src/Hardware/Comm/ACIA.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ACIA.cpp)
-- ACIA Framing & Timing: [`src/Hardware/Comm/ACIAFrameConfig.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ACIAFrameConfig.h)
-- Test Suites: [`src/UnitTests/VIA_Test.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/UnitTests/VIA_Test.cpp), [`src/UnitTests/ACIA_Test.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/UnitTests/ACIA_Test.cpp)
+- VIA Core: [`src/Hardware/Comm/VIA.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIA.h) / [`src/Hardware/Comm/VIA.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIA.cpp)
+- VIA Timers: [`src/Hardware/Comm/VIATimer1.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIATimer1.h), [`src/Hardware/Comm/VIATimer2.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIATimer2.h)
+- VIA Shift Register: [`src/Hardware/Comm/VIAShiftRegister.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIAShiftRegister.h)
+- ACIA Core: [`src/Hardware/Comm/ACIA.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ACIA.h) / [`src/Hardware/Comm/ACIA.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ACIA.cpp)
+- ACIA Framing & Timing: [`src/Hardware/Comm/ACIAFrameConfig.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ACIAFrameConfig.h)
+- Test Suites: [`src/UnitTests/VIA_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/VIA_Test.cpp), [`src/UnitTests/ACIA_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/ACIA_Test.cpp)
 
 ---
 
@@ -112,11 +112,16 @@ Bit:    7       6       5       4       3       2       1       0
 
 ---
 
-### 2.5 Hardware Timers & Shift Register Implementation
+### 2.5 Hardware Timers, Shift Register & Fast-Path Implementation
 
 1. **Timer 1 (`VIATimer1`):** A 16-bit down-counter with automatic latch reload. In continuous mode (`ACR[6] = 1`), underflowing from `0x0000` to `0xFFFF` reloads `t1l` on the next clock cycle without CPU intervention. If `ACR[7] = 1`, line PB7 toggles on every underflow, generating high-precision hardware square waves.
 2. **Timer 2 (`VIATimer2`):** In timed mode, acts as a one-shot countdown timer. In pulse-counting mode (`ACR[5] = 1`), clock ticks are ignored and the counter decrements only when `via.SetInputB()` detects a falling edge on bit 6 (`PB6`).
 3. **Shift Register (`VIAShiftRegister`):** Shifts 8 bits on pin **CB2**, clocked internally by Timer 2 or $\Phi_2$, or externally via clock pulses on **CB1**. When all 8 bits have shifted, bit 2 of `IFR` is asserted.
+
+To minimize per-cycle bus and clocking overhead:
+- **Single Cache-Line Hot Packing:** `timer1`, `timer2`, `shiftRegister`, `anyActive`, `slowFlags`, `t2Step`, and scalar port/control registers are packed into Cache Line 0 ahead of `port_b_callback` (with unused Port A/control/IRQ `std::function` callbacks removed).
+- **Consolidated `slowFlags` & Cached `t2Step`:** Handshake pulse states and shift-register activity are folded into a single `slowFlags` byte (`SLOW_CA2_PULSE`, `SLOW_CB1_PULSE`, `SLOW_CB2_PULSE`, `SLOW_SR_ACTIVE`), while `t2Step` (`1` in timed mode, `0` in pulse-counting mode) lets `Clock()` decrement `timer2.t2c` branchlessly without inspecting `ACR` every cycle.
+- **Fast-Advance `Clock(uint32_t cycles)` & Inline `UpdateIRQ()`:** When `!anyActive`, `Clock(uint32_t)` advances both 16-bit counters in $O(1)$ without looping; when timers are active and `slowFlags == 0`, it jumps directly to the next `t1c`/`t2c` underflow event rather than stepping cycle by cycle. `UpdateIRQ()` is inlined in [`VIA.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIA.h) to update `IFR[7]` without function-call overhead.
 
 ---
 
@@ -197,11 +202,13 @@ Bit:    7       6       5       4       3       2       1       0
 | `0010` | 75 Baud | `0110` | 300 Baud | `1010` | 2,400 Baud | `1110` | **9,600 Baud** |
 | `0011` | 110 Baud | `0111` | 600 Baud | `1011` | 3,600 Baud | `1111` | **19,200 Baud** |
 
-### 3.5 Cycle-Accurate Shifting & UART Framing
+### 3.5 Cycle-Accurate Shifting, UART Framing & Fast-Path Optimizations
 
-The emulator's [`ACIAFrameConfig`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ACIAFrameConfig.h) calculates the exact serial frame bit count:
+The emulator's [`ACIAFrameConfig`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ACIAFrameConfig.h) computes the exact serial frame bit count branchlessly:
 
-$$\text{Total Frame Bits} = 1\text{ (Start Bit)} + \text{WordLength} + \text{ParityBit} + \text{StopBits}$$
+$$\text{Total Frame Bits} = 10 - ((\text{CTRL} \gg 5) \ \& \ 3) + ((\text{CMD} \gg 5) \ \& \ 1) + ((\text{CTRL} \gg 7) \ \& \ 1)$$
+
+(`1` Start Bit + WordLength + ParityBit + StopBits).
 
 When a byte is written to `ACIA_DATA`, the ACIA calculates transmission delay based on the simulated clock rate:
 
@@ -209,9 +216,14 @@ $$\text{shiftRegisterTicks} = \frac{\text{Instructions Per Second (IPS)} \times 
 
 The byte is held in the internal shift register until the delay expires, at which point `outputCallback` delivers the character to the GUI **Console Window**, accurately matching real UART transmission speed!
 
+To avoid per-cycle and per-byte division overhead in the emulation loop:
+- **Cached `active` Idle Fast Path:** Hot timing/status scalars (`shiftRegisterTicks`, `cachedFrameTicks`, `cachedIps`, `active`, `isShifting`, `echoPending`, and registers) are packed in Cache Line 0 before `outputCallback`. `Clock()` checks `!active` (`isShifting || echoPending || txPending`) and returns immediately when the transmitter is idle.
+- **Cached `cachedFrameTicks`:** `ClockSlow()` caches the 64-bit `(ips * GetFrameBits()) / baud` result in `cachedFrameTicks` (keyed by `cachedIps`), invalidating it only on `ACIA_STATUS` reset, `ACIA_CMD` / `ACIA_CTRL` writes, `LoadState()`, or IPS changes.
+- **Batched `Clock(uint32_t cycles, int ips)`:** Multi-cycle CPU steps subtract `cycles` directly from `shiftRegisterTicks` when `cycles < shiftRegisterTicks`, eliminating cycle-by-cycle countdown loops during active serial transfers.
+
 ### 3.6 Host Serial Bridge Subsystem (`SerialIOBridge`)
 
-Asynchronous communication between host I/O (GUI text console, standard input, or scripted automation) and the ACIA core is managed by [`SerialIOBridge`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/SerialIOBridge.h):
+Asynchronous communication between host I/O (GUI text console, standard input, or scripted automation) and the ACIA core is managed by [`SerialIOBridge`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SerialIOBridge.h):
 
 ```
 +--------------------+      InjectKey()       +-------------------+

@@ -8,518 +8,518 @@ namespace Hardware {
 using Byte = uint8_t;
 using Word = uint16_t;
 
-constexpr static Byte INS_WAI = 0xCB;
-constexpr static Byte INS_STP = 0xDB;
+inline constexpr Byte INS_WAI = 0xCB;
+inline constexpr Byte INS_STP = 0xDB;
 
-constexpr static Byte INS_NOP = 0xEA;
-constexpr static Byte INS_BRK = 0x00;
-constexpr static Byte INS_RTI = 0x40;
-constexpr static Byte INS_NOP_IM_02 = 0x02;
+inline constexpr Byte INS_NOP = 0xEA;
+inline constexpr Byte INS_BRK = 0x00;
+inline constexpr Byte INS_RTI = 0x40;
+inline constexpr Byte INS_NOP_IM_02 = 0x02;
 
-constexpr static Byte INS_LDA_IM = 0xA9;
-constexpr static Byte INS_LDA_ZP = 0xA5;
-constexpr static Byte INS_LDA_ZPX = 0xB5;
-constexpr static Byte INS_LDA_ABS = 0xAD;
-constexpr static Byte INS_LDA_ABSX = 0xBD;
-constexpr static Byte INS_LDA_ABSY = 0xB9;
-constexpr static Byte INS_LDA_INDX = 0xA1;
-constexpr static Byte INS_LDA_INDY = 0xB1;
-constexpr static Byte INS_LDA_IND_ZP = 0xB2;
+inline constexpr Byte INS_LDA_IM = 0xA9;
+inline constexpr Byte INS_LDA_ZP = 0xA5;
+inline constexpr Byte INS_LDA_ZPX = 0xB5;
+inline constexpr Byte INS_LDA_ABS = 0xAD;
+inline constexpr Byte INS_LDA_ABSX = 0xBD;
+inline constexpr Byte INS_LDA_ABSY = 0xB9;
+inline constexpr Byte INS_LDA_INDX = 0xA1;
+inline constexpr Byte INS_LDA_INDY = 0xB1;
+inline constexpr Byte INS_LDA_IND_ZP = 0xB2;
 
-constexpr static Byte INS_LDX_IM = 0xA2;
-constexpr static Byte INS_LDX_ZP = 0xA6;
-constexpr static Byte INS_LDX_ZPY = 0xB6;
-constexpr static Byte INS_LDX_ABS = 0xAE;
-constexpr static Byte INS_LDX_ABSY = 0xBE;
+inline constexpr Byte INS_LDX_IM = 0xA2;
+inline constexpr Byte INS_LDX_ZP = 0xA6;
+inline constexpr Byte INS_LDX_ZPY = 0xB6;
+inline constexpr Byte INS_LDX_ABS = 0xAE;
+inline constexpr Byte INS_LDX_ABSY = 0xBE;
 
-constexpr static Byte INS_LDY_IM = 0xA0;
-constexpr static Byte INS_LDY_ZP = 0xA4;
-constexpr static Byte INS_LDY_ZPX = 0xB4;
-constexpr static Byte INS_LDY_ABS = 0xAC;
-constexpr static Byte INS_LDY_ABSX = 0xBC;
+inline constexpr Byte INS_LDY_IM = 0xA0;
+inline constexpr Byte INS_LDY_ZP = 0xA4;
+inline constexpr Byte INS_LDY_ZPX = 0xB4;
+inline constexpr Byte INS_LDY_ABS = 0xAC;
+inline constexpr Byte INS_LDY_ABSX = 0xBC;
 
-constexpr static Byte INS_STA_ZP = 0x85;
-constexpr static Byte INS_STA_ZPX = 0x95;
-constexpr static Byte INS_STA_ABS = 0x8D;
-constexpr static Byte INS_STA_ABSX = 0x9D;
-constexpr static Byte INS_STA_ABSY = 0x99;
-constexpr static Byte INS_STA_INDX = 0x81;
-constexpr static Byte INS_STA_INDY = 0x91;
-constexpr static Byte INS_STA_IND_ZP = 0x92;
+inline constexpr Byte INS_STA_ZP = 0x85;
+inline constexpr Byte INS_STA_ZPX = 0x95;
+inline constexpr Byte INS_STA_ABS = 0x8D;
+inline constexpr Byte INS_STA_ABSX = 0x9D;
+inline constexpr Byte INS_STA_ABSY = 0x99;
+inline constexpr Byte INS_STA_INDX = 0x81;
+inline constexpr Byte INS_STA_INDY = 0x91;
+inline constexpr Byte INS_STA_IND_ZP = 0x92;
 
-constexpr static Byte INS_STX_ZP = 0x86;
-constexpr static Byte INS_STX_ZPY = 0x96;
-constexpr static Byte INS_STX_ABS = 0x8E;
+inline constexpr Byte INS_STX_ZP = 0x86;
+inline constexpr Byte INS_STX_ZPY = 0x96;
+inline constexpr Byte INS_STX_ABS = 0x8E;
 
-constexpr static Byte INS_STY_ZP = 0x84;
-constexpr static Byte INS_STY_ZPX = 0x94;
-constexpr static Byte INS_STY_ABS = 0x8C;
+inline constexpr Byte INS_STY_ZP = 0x84;
+inline constexpr Byte INS_STY_ZPX = 0x94;
+inline constexpr Byte INS_STY_ABS = 0x8C;
 
-constexpr static Byte INS_JSR = 0x20;
-constexpr static Byte INS_RTS = 0x60;
+inline constexpr Byte INS_JSR = 0x20;
+inline constexpr Byte INS_RTS = 0x60;
 
-constexpr static Byte INS_JMP_ABS = 0x4C;
-constexpr static Byte INS_JMP_IND = 0x6C;
-constexpr static Byte INS_JMP_ABSX = 0x7C;
+inline constexpr Byte INS_JMP_ABS = 0x4C;
+inline constexpr Byte INS_JMP_IND = 0x6C;
+inline constexpr Byte INS_JMP_ABSX = 0x7C;
 
-constexpr static Byte INS_TSX = 0xBA;
-constexpr static Byte INS_TXS = 0x9A;
+inline constexpr Byte INS_TSX = 0xBA;
+inline constexpr Byte INS_TXS = 0x9A;
 
-constexpr static Byte INS_PHA = 0x48;
-constexpr static Byte INS_PLA = 0x68;
+inline constexpr Byte INS_PHA = 0x48;
+inline constexpr Byte INS_PLA = 0x68;
 
-constexpr static Byte INS_PHP = 0x08;
-constexpr static Byte INS_PLP = 0x28;
+inline constexpr Byte INS_PHP = 0x08;
+inline constexpr Byte INS_PLP = 0x28;
 
-constexpr static Byte INS_PHX = 0xDA;
-constexpr static Byte INS_PLX = 0xFA;
+inline constexpr Byte INS_PHX = 0xDA;
+inline constexpr Byte INS_PLX = 0xFA;
 
-constexpr static Byte INS_PHY = 0x5A;
-constexpr static Byte INS_PLY = 0x7A;
+inline constexpr Byte INS_PHY = 0x5A;
+inline constexpr Byte INS_PLY = 0x7A;
 
-constexpr static Byte INS_TXA = 0x8A;
-constexpr static Byte INS_TAX = 0xAA;
+inline constexpr Byte INS_TXA = 0x8A;
+inline constexpr Byte INS_TAX = 0xAA;
 
-constexpr static Byte INS_TYA = 0x98;
-constexpr static Byte INS_TAY = 0xA8;
+inline constexpr Byte INS_TYA = 0x98;
+inline constexpr Byte INS_TAY = 0xA8;
 
-constexpr static Byte INS_AND_IM = 0x29;
-constexpr static Byte INS_AND_ZP = 0x25;
-constexpr static Byte INS_AND_ZPX = 0x35;
-constexpr static Byte INS_AND_ABS = 0x2D;
-constexpr static Byte INS_AND_ABSX = 0x3D;
-constexpr static Byte INS_AND_ABSY = 0x39;
-constexpr static Byte INS_AND_INDX = 0x21;
-constexpr static Byte INS_AND_INDY = 0x31;
-constexpr static Byte INS_AND_IND_ZP = 0x32;
+inline constexpr Byte INS_AND_IM = 0x29;
+inline constexpr Byte INS_AND_ZP = 0x25;
+inline constexpr Byte INS_AND_ZPX = 0x35;
+inline constexpr Byte INS_AND_ABS = 0x2D;
+inline constexpr Byte INS_AND_ABSX = 0x3D;
+inline constexpr Byte INS_AND_ABSY = 0x39;
+inline constexpr Byte INS_AND_INDX = 0x21;
+inline constexpr Byte INS_AND_INDY = 0x31;
+inline constexpr Byte INS_AND_IND_ZP = 0x32;
 
-constexpr static Byte INS_ORA_IM = 0x09;
-constexpr static Byte INS_ORA_ZP = 0x05;
-constexpr static Byte INS_ORA_ZPX = 0x15;
-constexpr static Byte INS_ORA_ABS = 0x0D;
-constexpr static Byte INS_ORA_ABSX = 0x1D;
-constexpr static Byte INS_ORA_ABSY = 0x19;
-constexpr static Byte INS_ORA_INDX = 0x01;
-constexpr static Byte INS_ORA_INDY = 0x11;
-constexpr static Byte INS_ORA_IND_ZP = 0x12;
+inline constexpr Byte INS_ORA_IM = 0x09;
+inline constexpr Byte INS_ORA_ZP = 0x05;
+inline constexpr Byte INS_ORA_ZPX = 0x15;
+inline constexpr Byte INS_ORA_ABS = 0x0D;
+inline constexpr Byte INS_ORA_ABSX = 0x1D;
+inline constexpr Byte INS_ORA_ABSY = 0x19;
+inline constexpr Byte INS_ORA_INDX = 0x01;
+inline constexpr Byte INS_ORA_INDY = 0x11;
+inline constexpr Byte INS_ORA_IND_ZP = 0x12;
 
-constexpr static Byte INS_EOR_IM = 0x49;
-constexpr static Byte INS_EOR_ZP = 0x45;
-constexpr static Byte INS_EOR_ZPX = 0x55;
-constexpr static Byte INS_EOR_ABS = 0x4D;
-constexpr static Byte INS_EOR_ABSX = 0x5D;
-constexpr static Byte INS_EOR_ABSY = 0x59;
-constexpr static Byte INS_EOR_INDX = 0x41;
-constexpr static Byte INS_EOR_INDY = 0x51;
-constexpr static Byte INS_EOR_IND_ZP = 0x52;
+inline constexpr Byte INS_EOR_IM = 0x49;
+inline constexpr Byte INS_EOR_ZP = 0x45;
+inline constexpr Byte INS_EOR_ZPX = 0x55;
+inline constexpr Byte INS_EOR_ABS = 0x4D;
+inline constexpr Byte INS_EOR_ABSX = 0x5D;
+inline constexpr Byte INS_EOR_ABSY = 0x59;
+inline constexpr Byte INS_EOR_INDX = 0x41;
+inline constexpr Byte INS_EOR_INDY = 0x51;
+inline constexpr Byte INS_EOR_IND_ZP = 0x52;
 
-constexpr static Byte INS_BIT_IM = 0x89;
-constexpr static Byte INS_BIT_ZP = 0x24;
-constexpr static Byte INS_BIT_ZPX = 0x34;
-constexpr static Byte INS_BIT_ABS = 0x2C;
-constexpr static Byte INS_BIT_ABSX = 0x3C;
+inline constexpr Byte INS_BIT_IM = 0x89;
+inline constexpr Byte INS_BIT_ZP = 0x24;
+inline constexpr Byte INS_BIT_ZPX = 0x34;
+inline constexpr Byte INS_BIT_ABS = 0x2C;
+inline constexpr Byte INS_BIT_ABSX = 0x3C;
 
-constexpr static Byte INS_INC_A = 0x1A;
-constexpr static Byte INS_INC_ZP = 0xE6;
-constexpr static Byte INS_INC_ZPX = 0xF6;
-constexpr static Byte INS_INC_ABS = 0xEE;
-constexpr static Byte INS_INC_ABSX = 0xFE;
+inline constexpr Byte INS_INC_A = 0x1A;
+inline constexpr Byte INS_INC_ZP = 0xE6;
+inline constexpr Byte INS_INC_ZPX = 0xF6;
+inline constexpr Byte INS_INC_ABS = 0xEE;
+inline constexpr Byte INS_INC_ABSX = 0xFE;
 
-constexpr static Byte INS_DEC_A = 0x3A;
-constexpr static Byte INS_DEC_ZP = 0xC6;
-constexpr static Byte INS_DEC_ZPX = 0xD6;
-constexpr static Byte INS_DEC_ABS = 0xCE;
-constexpr static Byte INS_DEC_ABSX = 0xDE;
+inline constexpr Byte INS_DEC_A = 0x3A;
+inline constexpr Byte INS_DEC_ZP = 0xC6;
+inline constexpr Byte INS_DEC_ZPX = 0xD6;
+inline constexpr Byte INS_DEC_ABS = 0xCE;
+inline constexpr Byte INS_DEC_ABSX = 0xDE;
 
-constexpr static Byte INS_INX = 0xE8;
-constexpr static Byte INS_DEX = 0xCA;
+inline constexpr Byte INS_INX = 0xE8;
+inline constexpr Byte INS_DEX = 0xCA;
 
-constexpr static Byte INS_INY = 0xC8;
-constexpr static Byte INS_DEY = 0x88;
+inline constexpr Byte INS_INY = 0xC8;
+inline constexpr Byte INS_DEY = 0x88;
 
-constexpr static Byte INS_ADC_IM = 0x69;
-constexpr static Byte INS_ADC_ZP = 0x65;
-constexpr static Byte INS_ADC_ZPX = 0x75;
-constexpr static Byte INS_ADC_ABS = 0x6D;
-constexpr static Byte INS_ADC_ABSX = 0x7D;
-constexpr static Byte INS_ADC_ABSY = 0x79;
-constexpr static Byte INS_ADC_INDX = 0x61;
-constexpr static Byte INS_ADC_INDY = 0x71;
-constexpr static Byte INS_ADC_IND_ZP = 0x72;
+inline constexpr Byte INS_ADC_IM = 0x69;
+inline constexpr Byte INS_ADC_ZP = 0x65;
+inline constexpr Byte INS_ADC_ZPX = 0x75;
+inline constexpr Byte INS_ADC_ABS = 0x6D;
+inline constexpr Byte INS_ADC_ABSX = 0x7D;
+inline constexpr Byte INS_ADC_ABSY = 0x79;
+inline constexpr Byte INS_ADC_INDX = 0x61;
+inline constexpr Byte INS_ADC_INDY = 0x71;
+inline constexpr Byte INS_ADC_IND_ZP = 0x72;
 
-constexpr static Byte INS_SBC_IM = 0xE9;
-constexpr static Byte INS_SBC_ZP = 0xE5;
-constexpr static Byte INS_SBC_ZPX = 0xF5;
-constexpr static Byte INS_SBC_ABS = 0xED;
-constexpr static Byte INS_SBC_ABSX = 0xFD;
-constexpr static Byte INS_SBC_ABSY = 0xF9;
-constexpr static Byte INS_SBC_INDX = 0xE1;
-constexpr static Byte INS_SBC_INDY = 0xF1;
-constexpr static Byte INS_SBC_IND_ZP = 0xF2;
+inline constexpr Byte INS_SBC_IM = 0xE9;
+inline constexpr Byte INS_SBC_ZP = 0xE5;
+inline constexpr Byte INS_SBC_ZPX = 0xF5;
+inline constexpr Byte INS_SBC_ABS = 0xED;
+inline constexpr Byte INS_SBC_ABSX = 0xFD;
+inline constexpr Byte INS_SBC_ABSY = 0xF9;
+inline constexpr Byte INS_SBC_INDX = 0xE1;
+inline constexpr Byte INS_SBC_INDY = 0xF1;
+inline constexpr Byte INS_SBC_IND_ZP = 0xF2;
 
-constexpr static Byte INS_CMP_IM = 0xC9;
-constexpr static Byte INS_CMP_ZP = 0xC5;
-constexpr static Byte INS_CMP_ZPX = 0xD5;
-constexpr static Byte INS_CMP_ABS = 0xCD;
-constexpr static Byte INS_CMP_ABSX = 0xDD;
-constexpr static Byte INS_CMP_ABSY = 0xD9;
-constexpr static Byte INS_CMP_INDX = 0xC1;
-constexpr static Byte INS_CMP_INDY = 0xD1;
-constexpr static Byte INS_CMP_IND_ZP = 0xD2;
+inline constexpr Byte INS_CMP_IM = 0xC9;
+inline constexpr Byte INS_CMP_ZP = 0xC5;
+inline constexpr Byte INS_CMP_ZPX = 0xD5;
+inline constexpr Byte INS_CMP_ABS = 0xCD;
+inline constexpr Byte INS_CMP_ABSX = 0xDD;
+inline constexpr Byte INS_CMP_ABSY = 0xD9;
+inline constexpr Byte INS_CMP_INDX = 0xC1;
+inline constexpr Byte INS_CMP_INDY = 0xD1;
+inline constexpr Byte INS_CMP_IND_ZP = 0xD2;
 
-constexpr static Byte INS_CPX_IM = 0xE0;
-constexpr static Byte INS_CPX_ZP = 0xE4;
-constexpr static Byte INS_CPX_ABS = 0xEC;
+inline constexpr Byte INS_CPX_IM = 0xE0;
+inline constexpr Byte INS_CPX_ZP = 0xE4;
+inline constexpr Byte INS_CPX_ABS = 0xEC;
 
-constexpr static Byte INS_CPY_IM = 0xC0;
-constexpr static Byte INS_CPY_ZP = 0xC4;
-constexpr static Byte INS_CPY_ABS = 0xCC;
+inline constexpr Byte INS_CPY_IM = 0xC0;
+inline constexpr Byte INS_CPY_ZP = 0xC4;
+inline constexpr Byte INS_CPY_ABS = 0xCC;
 
-constexpr static Byte INS_ASL_A = 0x0A;
-constexpr static Byte INS_ASL_ZP = 0x06;
-constexpr static Byte INS_ASL_ZPX = 0x16;
-constexpr static Byte INS_ASL_ABS = 0x0E;
-constexpr static Byte INS_ASL_ABSX = 0x1E;
+inline constexpr Byte INS_ASL_A = 0x0A;
+inline constexpr Byte INS_ASL_ZP = 0x06;
+inline constexpr Byte INS_ASL_ZPX = 0x16;
+inline constexpr Byte INS_ASL_ABS = 0x0E;
+inline constexpr Byte INS_ASL_ABSX = 0x1E;
 
-constexpr static Byte INS_LSR_A = 0x4A;
-constexpr static Byte INS_LSR_ZP = 0x46;
-constexpr static Byte INS_LSR_ZPX = 0x56;
-constexpr static Byte INS_LSR_ABS = 0x4E;
-constexpr static Byte INS_LSR_ABSX = 0x5E;
+inline constexpr Byte INS_LSR_A = 0x4A;
+inline constexpr Byte INS_LSR_ZP = 0x46;
+inline constexpr Byte INS_LSR_ZPX = 0x56;
+inline constexpr Byte INS_LSR_ABS = 0x4E;
+inline constexpr Byte INS_LSR_ABSX = 0x5E;
 
-constexpr static Byte INS_ROL_A = 0x2A;
-constexpr static Byte INS_ROL_ZP = 0x26;
-constexpr static Byte INS_ROL_ZPX = 0x36;
-constexpr static Byte INS_ROL_ABS = 0x2E;
-constexpr static Byte INS_ROL_ABSX = 0x3E;
+inline constexpr Byte INS_ROL_A = 0x2A;
+inline constexpr Byte INS_ROL_ZP = 0x26;
+inline constexpr Byte INS_ROL_ZPX = 0x36;
+inline constexpr Byte INS_ROL_ABS = 0x2E;
+inline constexpr Byte INS_ROL_ABSX = 0x3E;
 
-constexpr static Byte INS_ROR_A = 0x6A;
-constexpr static Byte INS_ROR_ZP = 0x66;
-constexpr static Byte INS_ROR_ZPX = 0x76;
-constexpr static Byte INS_ROR_ABS = 0x6E;
-constexpr static Byte INS_ROR_ABSX = 0x7E;
+inline constexpr Byte INS_ROR_A = 0x6A;
+inline constexpr Byte INS_ROR_ZP = 0x66;
+inline constexpr Byte INS_ROR_ZPX = 0x76;
+inline constexpr Byte INS_ROR_ABS = 0x6E;
+inline constexpr Byte INS_ROR_ABSX = 0x7E;
 
-constexpr static Byte INS_BCC = 0x90;
-constexpr static Byte INS_BCS = 0xB0;
-constexpr static Byte INS_BEQ = 0xF0;
-constexpr static Byte INS_BMI = 0x30;
-constexpr static Byte INS_BNE = 0xD0;
-constexpr static Byte INS_BPL = 0x10;
-constexpr static Byte INS_BVC = 0x50;
-constexpr static Byte INS_BVS = 0x70;
+inline constexpr Byte INS_BCC = 0x90;
+inline constexpr Byte INS_BCS = 0xB0;
+inline constexpr Byte INS_BEQ = 0xF0;
+inline constexpr Byte INS_BMI = 0x30;
+inline constexpr Byte INS_BNE = 0xD0;
+inline constexpr Byte INS_BPL = 0x10;
+inline constexpr Byte INS_BVC = 0x50;
+inline constexpr Byte INS_BVS = 0x70;
 
-constexpr static Byte INS_CLC = 0x18;
-constexpr static Byte INS_SEC = 0x38;
-constexpr static Byte INS_CLI = 0x58;
-constexpr static Byte INS_SEI = 0x78;
-constexpr static Byte INS_CLD = 0xD8;
-constexpr static Byte INS_SED = 0xF8;
-constexpr static Byte INS_CLV = 0xB8;
+inline constexpr Byte INS_CLC = 0x18;
+inline constexpr Byte INS_SEC = 0x38;
+inline constexpr Byte INS_CLI = 0x58;
+inline constexpr Byte INS_SEI = 0x78;
+inline constexpr Byte INS_CLD = 0xD8;
+inline constexpr Byte INS_SED = 0xF8;
+inline constexpr Byte INS_CLV = 0xB8;
 
-constexpr static Byte INS_STZ_ZP = 0x64;
-constexpr static Byte INS_STZ_ZPX = 0x74;
-constexpr static Byte INS_STZ_ABS = 0x9C;
-constexpr static Byte INS_STZ_ABSX = 0x9E;
+inline constexpr Byte INS_STZ_ZP = 0x64;
+inline constexpr Byte INS_STZ_ZPX = 0x74;
+inline constexpr Byte INS_STZ_ABS = 0x9C;
+inline constexpr Byte INS_STZ_ABSX = 0x9E;
 
-constexpr static Byte INS_BRA = 0x80;
+inline constexpr Byte INS_BRA = 0x80;
 
-constexpr static Byte INS_RMB0 = 0x07;
-constexpr static Byte INS_RMB1 = 0x17;
-constexpr static Byte INS_RMB2 = 0x27;
-constexpr static Byte INS_RMB3 = 0x37;
-constexpr static Byte INS_RMB4 = 0x47;
-constexpr static Byte INS_RMB5 = 0x57;
-constexpr static Byte INS_RMB6 = 0x67;
-constexpr static Byte INS_RMB7 = 0x77;
+inline constexpr Byte INS_RMB0 = 0x07;
+inline constexpr Byte INS_RMB1 = 0x17;
+inline constexpr Byte INS_RMB2 = 0x27;
+inline constexpr Byte INS_RMB3 = 0x37;
+inline constexpr Byte INS_RMB4 = 0x47;
+inline constexpr Byte INS_RMB5 = 0x57;
+inline constexpr Byte INS_RMB6 = 0x67;
+inline constexpr Byte INS_RMB7 = 0x77;
 
-constexpr static Byte INS_SMB0 = 0x87;
-constexpr static Byte INS_SMB1 = 0x97;
-constexpr static Byte INS_SMB2 = 0xA7;
-constexpr static Byte INS_SMB3 = 0xB7;
-constexpr static Byte INS_SMB4 = 0xC7;
-constexpr static Byte INS_SMB5 = 0xD7;
-constexpr static Byte INS_SMB6 = 0xE7;
-constexpr static Byte INS_SMB7 = 0xF7;
+inline constexpr Byte INS_SMB0 = 0x87;
+inline constexpr Byte INS_SMB1 = 0x97;
+inline constexpr Byte INS_SMB2 = 0xA7;
+inline constexpr Byte INS_SMB3 = 0xB7;
+inline constexpr Byte INS_SMB4 = 0xC7;
+inline constexpr Byte INS_SMB5 = 0xD7;
+inline constexpr Byte INS_SMB6 = 0xE7;
+inline constexpr Byte INS_SMB7 = 0xF7;
 
-constexpr static Byte INS_BBR0 = 0x0F;
-constexpr static Byte INS_BBR1 = 0x1F;
-constexpr static Byte INS_BBR2 = 0x2F;
-constexpr static Byte INS_BBR3 = 0x3F;
-constexpr static Byte INS_BBR4 = 0x4F;
-constexpr static Byte INS_BBR5 = 0x5F;
-constexpr static Byte INS_BBR6 = 0x6F;
-constexpr static Byte INS_BBR7 = 0x7F;
+inline constexpr Byte INS_BBR0 = 0x0F;
+inline constexpr Byte INS_BBR1 = 0x1F;
+inline constexpr Byte INS_BBR2 = 0x2F;
+inline constexpr Byte INS_BBR3 = 0x3F;
+inline constexpr Byte INS_BBR4 = 0x4F;
+inline constexpr Byte INS_BBR5 = 0x5F;
+inline constexpr Byte INS_BBR6 = 0x6F;
+inline constexpr Byte INS_BBR7 = 0x7F;
 
-constexpr static Byte INS_BBS0 = 0x8F;
-constexpr static Byte INS_BBS1 = 0x9F;
-constexpr static Byte INS_BBS2 = 0xAF;
-constexpr static Byte INS_BBS3 = 0xBF;
-constexpr static Byte INS_BBS4 = 0xCF;
-constexpr static Byte INS_BBS5 = 0xDF;
-constexpr static Byte INS_BBS6 = 0xEF;
-constexpr static Byte INS_BBS7 = 0xFF;
+inline constexpr Byte INS_BBS0 = 0x8F;
+inline constexpr Byte INS_BBS1 = 0x9F;
+inline constexpr Byte INS_BBS2 = 0xAF;
+inline constexpr Byte INS_BBS3 = 0xBF;
+inline constexpr Byte INS_BBS4 = 0xCF;
+inline constexpr Byte INS_BBS5 = 0xDF;
+inline constexpr Byte INS_BBS6 = 0xEF;
+inline constexpr Byte INS_BBS7 = 0xFF;
 
-constexpr static Byte INS_TRB_ABS = 0x1C;
-constexpr static Byte INS_TRB_ZP = 0x14;
+inline constexpr Byte INS_TRB_ABS = 0x1C;
+inline constexpr Byte INS_TRB_ZP = 0x14;
 
-constexpr static Byte INS_TSB_ABS = 0x0C;
-constexpr static Byte INS_TSB_ZP = 0x04;
+inline constexpr Byte INS_TSB_ABS = 0x0C;
+inline constexpr Byte INS_TSB_ZP = 0x04;
 
 // Cycle counts for each instruction
-constexpr static Byte CYC_INS_WAI = 3;
-constexpr static Byte CYC_INS_STP = 3;
-constexpr static Byte CYC_INS_NOP = 2;
-constexpr static Byte CYC_INS_NOP_IM = 2;
-constexpr static Byte CYC_INS_NOP_ZP = 3;
-constexpr static Byte CYC_INS_NOP_ZPX = 4;
-constexpr static Byte CYC_INS_NOP_ABS = 4;
-constexpr static Byte CYC_INS_NOP_ABSX = 4;
-constexpr static Byte CYC_INS_BRK = 7;
-constexpr static Byte CYC_INS_RTI = 6;
+inline constexpr Byte CYC_INS_WAI = 3;
+inline constexpr Byte CYC_INS_STP = 3;
+inline constexpr Byte CYC_INS_NOP = 2;
+inline constexpr Byte CYC_INS_NOP_IM = 2;
+inline constexpr Byte CYC_INS_NOP_ZP = 3;
+inline constexpr Byte CYC_INS_NOP_ZPX = 4;
+inline constexpr Byte CYC_INS_NOP_ABS = 4;
+inline constexpr Byte CYC_INS_NOP_ABSX = 4;
+inline constexpr Byte CYC_INS_BRK = 7;
+inline constexpr Byte CYC_INS_RTI = 6;
 
-constexpr static Byte CYC_INS_LDA_IM = 2;
-constexpr static Byte CYC_INS_LDA_ZP = 3;
-constexpr static Byte CYC_INS_LDA_ZPX = 4;
-constexpr static Byte CYC_INS_LDA_ABS = 4;
-constexpr static Byte CYC_INS_LDA_ABSX = 4;
-constexpr static Byte CYC_INS_LDA_ABSY = 4;
-constexpr static Byte CYC_INS_LDA_INDX = 6;
-constexpr static Byte CYC_INS_LDA_INDY = 5;
-constexpr static Byte CYC_INS_LDA_IND_ZP = 5;
+inline constexpr Byte CYC_INS_LDA_IM = 2;
+inline constexpr Byte CYC_INS_LDA_ZP = 3;
+inline constexpr Byte CYC_INS_LDA_ZPX = 4;
+inline constexpr Byte CYC_INS_LDA_ABS = 4;
+inline constexpr Byte CYC_INS_LDA_ABSX = 4;
+inline constexpr Byte CYC_INS_LDA_ABSY = 4;
+inline constexpr Byte CYC_INS_LDA_INDX = 6;
+inline constexpr Byte CYC_INS_LDA_INDY = 5;
+inline constexpr Byte CYC_INS_LDA_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_LDX_IM = 2;
-constexpr static Byte CYC_INS_LDX_ZP = 3;
-constexpr static Byte CYC_INS_LDX_ZPY = 4;
-constexpr static Byte CYC_INS_LDX_ABS = 4;
-constexpr static Byte CYC_INS_LDX_ABSY = 4;
+inline constexpr Byte CYC_INS_LDX_IM = 2;
+inline constexpr Byte CYC_INS_LDX_ZP = 3;
+inline constexpr Byte CYC_INS_LDX_ZPY = 4;
+inline constexpr Byte CYC_INS_LDX_ABS = 4;
+inline constexpr Byte CYC_INS_LDX_ABSY = 4;
 
-constexpr static Byte CYC_INS_LDY_IM = 2;
-constexpr static Byte CYC_INS_LDY_ZP = 3;
-constexpr static Byte CYC_INS_LDY_ZPX = 4;
-constexpr static Byte CYC_INS_LDY_ABS = 4;
-constexpr static Byte CYC_INS_LDY_ABSX = 4;
+inline constexpr Byte CYC_INS_LDY_IM = 2;
+inline constexpr Byte CYC_INS_LDY_ZP = 3;
+inline constexpr Byte CYC_INS_LDY_ZPX = 4;
+inline constexpr Byte CYC_INS_LDY_ABS = 4;
+inline constexpr Byte CYC_INS_LDY_ABSX = 4;
 
-constexpr static Byte CYC_INS_STA_ZP = 3;
-constexpr static Byte CYC_INS_STA_ZPX = 4;
-constexpr static Byte CYC_INS_STA_ABS = 4;
-constexpr static Byte CYC_INS_STA_ABSX = 5;
-constexpr static Byte CYC_INS_STA_ABSY = 5;
-constexpr static Byte CYC_INS_STA_INDX = 6;
-constexpr static Byte CYC_INS_STA_INDY = 6;
-constexpr static Byte CYC_INS_STA_IND_ZP = 5;
+inline constexpr Byte CYC_INS_STA_ZP = 3;
+inline constexpr Byte CYC_INS_STA_ZPX = 4;
+inline constexpr Byte CYC_INS_STA_ABS = 4;
+inline constexpr Byte CYC_INS_STA_ABSX = 5;
+inline constexpr Byte CYC_INS_STA_ABSY = 5;
+inline constexpr Byte CYC_INS_STA_INDX = 6;
+inline constexpr Byte CYC_INS_STA_INDY = 6;
+inline constexpr Byte CYC_INS_STA_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_STX_ZP = 3;
-constexpr static Byte CYC_INS_STX_ZPY = 4;
-constexpr static Byte CYC_INS_STX_ABS = 4;
+inline constexpr Byte CYC_INS_STX_ZP = 3;
+inline constexpr Byte CYC_INS_STX_ZPY = 4;
+inline constexpr Byte CYC_INS_STX_ABS = 4;
 
-constexpr static Byte CYC_INS_STY_ZP = 3;
-constexpr static Byte CYC_INS_STY_ZPX = 4;
-constexpr static Byte CYC_INS_STY_ABS = 4;
+inline constexpr Byte CYC_INS_STY_ZP = 3;
+inline constexpr Byte CYC_INS_STY_ZPX = 4;
+inline constexpr Byte CYC_INS_STY_ABS = 4;
 
-constexpr static Byte CYC_INS_JSR = 6;
-constexpr static Byte CYC_INS_RTS = 6;
+inline constexpr Byte CYC_INS_JSR = 6;
+inline constexpr Byte CYC_INS_RTS = 6;
 
-constexpr static Byte CYC_INS_JMP_ABS = 3;
-constexpr static Byte CYC_INS_JMP_IND = 6;
-constexpr static Byte CYC_INS_JMP_ABSX = 6;
+inline constexpr Byte CYC_INS_JMP_ABS = 3;
+inline constexpr Byte CYC_INS_JMP_IND = 6;
+inline constexpr Byte CYC_INS_JMP_ABSX = 6;
 
-constexpr static Byte CYC_INS_TSX = 2;
-constexpr static Byte CYC_INS_TXS = 2;
+inline constexpr Byte CYC_INS_TSX = 2;
+inline constexpr Byte CYC_INS_TXS = 2;
 
-constexpr static Byte CYC_INS_PHA = 3;
-constexpr static Byte CYC_INS_PLA = 4;
-constexpr static Byte CYC_INS_PHP = 3;
-constexpr static Byte CYC_INS_PLP = 4;
-constexpr static Byte CYC_INS_PHX = 3;
-constexpr static Byte CYC_INS_PLX = 4;
-constexpr static Byte CYC_INS_PHY = 3;
-constexpr static Byte CYC_INS_PLY = 4;
+inline constexpr Byte CYC_INS_PHA = 3;
+inline constexpr Byte CYC_INS_PLA = 4;
+inline constexpr Byte CYC_INS_PHP = 3;
+inline constexpr Byte CYC_INS_PLP = 4;
+inline constexpr Byte CYC_INS_PHX = 3;
+inline constexpr Byte CYC_INS_PLX = 4;
+inline constexpr Byte CYC_INS_PHY = 3;
+inline constexpr Byte CYC_INS_PLY = 4;
 
-constexpr static Byte CYC_INS_TXA = 2;
-constexpr static Byte CYC_INS_TAX = 2;
-constexpr static Byte CYC_INS_TYA = 2;
-constexpr static Byte CYC_INS_TAY = 2;
+inline constexpr Byte CYC_INS_TXA = 2;
+inline constexpr Byte CYC_INS_TAX = 2;
+inline constexpr Byte CYC_INS_TYA = 2;
+inline constexpr Byte CYC_INS_TAY = 2;
 
-constexpr static Byte CYC_INS_AND_IM = 2;
-constexpr static Byte CYC_INS_AND_ZP = 3;
-constexpr static Byte CYC_INS_AND_ZPX = 4;
-constexpr static Byte CYC_INS_AND_ABS = 4;
-constexpr static Byte CYC_INS_AND_ABSX = 4;
-constexpr static Byte CYC_INS_AND_ABSY = 4;
-constexpr static Byte CYC_INS_AND_INDX = 6;
-constexpr static Byte CYC_INS_AND_INDY = 5;
-constexpr static Byte CYC_INS_AND_IND_ZP = 5;
+inline constexpr Byte CYC_INS_AND_IM = 2;
+inline constexpr Byte CYC_INS_AND_ZP = 3;
+inline constexpr Byte CYC_INS_AND_ZPX = 4;
+inline constexpr Byte CYC_INS_AND_ABS = 4;
+inline constexpr Byte CYC_INS_AND_ABSX = 4;
+inline constexpr Byte CYC_INS_AND_ABSY = 4;
+inline constexpr Byte CYC_INS_AND_INDX = 6;
+inline constexpr Byte CYC_INS_AND_INDY = 5;
+inline constexpr Byte CYC_INS_AND_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_ORA_IM = 2;
-constexpr static Byte CYC_INS_ORA_ZP = 3;
-constexpr static Byte CYC_INS_ORA_ZPX = 4;
-constexpr static Byte CYC_INS_ORA_ABS = 4;
-constexpr static Byte CYC_INS_ORA_ABSX = 4;
-constexpr static Byte CYC_INS_ORA_ABSY = 4;
-constexpr static Byte CYC_INS_ORA_INDX = 6;
-constexpr static Byte CYC_INS_ORA_INDY = 5;
-constexpr static Byte CYC_INS_ORA_IND_ZP = 5;
+inline constexpr Byte CYC_INS_ORA_IM = 2;
+inline constexpr Byte CYC_INS_ORA_ZP = 3;
+inline constexpr Byte CYC_INS_ORA_ZPX = 4;
+inline constexpr Byte CYC_INS_ORA_ABS = 4;
+inline constexpr Byte CYC_INS_ORA_ABSX = 4;
+inline constexpr Byte CYC_INS_ORA_ABSY = 4;
+inline constexpr Byte CYC_INS_ORA_INDX = 6;
+inline constexpr Byte CYC_INS_ORA_INDY = 5;
+inline constexpr Byte CYC_INS_ORA_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_EOR_IM = 2;
-constexpr static Byte CYC_INS_EOR_ZP = 3;
-constexpr static Byte CYC_INS_EOR_ZPX = 4;
-constexpr static Byte CYC_INS_EOR_ABS = 4;
-constexpr static Byte CYC_INS_EOR_ABSX = 4;
-constexpr static Byte CYC_INS_EOR_ABSY = 4;
-constexpr static Byte CYC_INS_EOR_INDX = 6;
-constexpr static Byte CYC_INS_EOR_INDY = 5;
-constexpr static Byte CYC_INS_EOR_IND_ZP = 5;
+inline constexpr Byte CYC_INS_EOR_IM = 2;
+inline constexpr Byte CYC_INS_EOR_ZP = 3;
+inline constexpr Byte CYC_INS_EOR_ZPX = 4;
+inline constexpr Byte CYC_INS_EOR_ABS = 4;
+inline constexpr Byte CYC_INS_EOR_ABSX = 4;
+inline constexpr Byte CYC_INS_EOR_ABSY = 4;
+inline constexpr Byte CYC_INS_EOR_INDX = 6;
+inline constexpr Byte CYC_INS_EOR_INDY = 5;
+inline constexpr Byte CYC_INS_EOR_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_BIT_IM = 2;
-constexpr static Byte CYC_INS_BIT_ZP = 3;
-constexpr static Byte CYC_INS_BIT_ZPX = 4;
-constexpr static Byte CYC_INS_BIT_ABS = 4;
-constexpr static Byte CYC_INS_BIT_ABSX = 4;
+inline constexpr Byte CYC_INS_BIT_IM = 2;
+inline constexpr Byte CYC_INS_BIT_ZP = 3;
+inline constexpr Byte CYC_INS_BIT_ZPX = 4;
+inline constexpr Byte CYC_INS_BIT_ABS = 4;
+inline constexpr Byte CYC_INS_BIT_ABSX = 4;
 
-constexpr static Byte CYC_INS_INC_A = 2;
-constexpr static Byte CYC_INS_INC_ZP = 5;
-constexpr static Byte CYC_INS_INC_ZPX = 6;
-constexpr static Byte CYC_INS_INC_ABS = 6;
-constexpr static Byte CYC_INS_INC_ABSX = 6;
+inline constexpr Byte CYC_INS_INC_A = 2;
+inline constexpr Byte CYC_INS_INC_ZP = 5;
+inline constexpr Byte CYC_INS_INC_ZPX = 6;
+inline constexpr Byte CYC_INS_INC_ABS = 6;
+inline constexpr Byte CYC_INS_INC_ABSX = 6;
 
-constexpr static Byte CYC_INS_DEC_A = 2;
-constexpr static Byte CYC_INS_DEC_ZP = 5;
-constexpr static Byte CYC_INS_DEC_ZPX = 6;
-constexpr static Byte CYC_INS_DEC_ABS = 6;
-constexpr static Byte CYC_INS_DEC_ABSX = 6;
+inline constexpr Byte CYC_INS_DEC_A = 2;
+inline constexpr Byte CYC_INS_DEC_ZP = 5;
+inline constexpr Byte CYC_INS_DEC_ZPX = 6;
+inline constexpr Byte CYC_INS_DEC_ABS = 6;
+inline constexpr Byte CYC_INS_DEC_ABSX = 6;
 
-constexpr static Byte CYC_INS_INX = 2;
-constexpr static Byte CYC_INS_DEX = 2;
-constexpr static Byte CYC_INS_INY = 2;
-constexpr static Byte CYC_INS_DEY = 2;
+inline constexpr Byte CYC_INS_INX = 2;
+inline constexpr Byte CYC_INS_DEX = 2;
+inline constexpr Byte CYC_INS_INY = 2;
+inline constexpr Byte CYC_INS_DEY = 2;
 
-constexpr static Byte CYC_INS_ADC_IM = 2;
-constexpr static Byte CYC_INS_ADC_ZP = 3;
-constexpr static Byte CYC_INS_ADC_ZPX = 4;
-constexpr static Byte CYC_INS_ADC_ABS = 4;
-constexpr static Byte CYC_INS_ADC_ABSX = 4;
-constexpr static Byte CYC_INS_ADC_ABSY = 4;
-constexpr static Byte CYC_INS_ADC_INDX = 6;
-constexpr static Byte CYC_INS_ADC_INDY = 5;
-constexpr static Byte CYC_INS_ADC_IND_ZP = 5;
+inline constexpr Byte CYC_INS_ADC_IM = 2;
+inline constexpr Byte CYC_INS_ADC_ZP = 3;
+inline constexpr Byte CYC_INS_ADC_ZPX = 4;
+inline constexpr Byte CYC_INS_ADC_ABS = 4;
+inline constexpr Byte CYC_INS_ADC_ABSX = 4;
+inline constexpr Byte CYC_INS_ADC_ABSY = 4;
+inline constexpr Byte CYC_INS_ADC_INDX = 6;
+inline constexpr Byte CYC_INS_ADC_INDY = 5;
+inline constexpr Byte CYC_INS_ADC_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_SBC_IM = 2;
-constexpr static Byte CYC_INS_SBC_ZP = 3;
-constexpr static Byte CYC_INS_SBC_ZPX = 4;
-constexpr static Byte CYC_INS_SBC_ABS = 4;
-constexpr static Byte CYC_INS_SBC_ABSX = 4;
-constexpr static Byte CYC_INS_SBC_ABSY = 4;
-constexpr static Byte CYC_INS_SBC_INDX = 6;
-constexpr static Byte CYC_INS_SBC_INDY = 5;
-constexpr static Byte CYC_INS_SBC_IND_ZP = 5;
+inline constexpr Byte CYC_INS_SBC_IM = 2;
+inline constexpr Byte CYC_INS_SBC_ZP = 3;
+inline constexpr Byte CYC_INS_SBC_ZPX = 4;
+inline constexpr Byte CYC_INS_SBC_ABS = 4;
+inline constexpr Byte CYC_INS_SBC_ABSX = 4;
+inline constexpr Byte CYC_INS_SBC_ABSY = 4;
+inline constexpr Byte CYC_INS_SBC_INDX = 6;
+inline constexpr Byte CYC_INS_SBC_INDY = 5;
+inline constexpr Byte CYC_INS_SBC_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_CMP_IM = 2;
-constexpr static Byte CYC_INS_CMP_ZP = 3;
-constexpr static Byte CYC_INS_CMP_ZPX = 4;
-constexpr static Byte CYC_INS_CMP_ABS = 4;
-constexpr static Byte CYC_INS_CMP_ABSX = 4;
-constexpr static Byte CYC_INS_CMP_ABSY = 4;
-constexpr static Byte CYC_INS_CMP_INDX = 6;
-constexpr static Byte CYC_INS_CMP_INDY = 5;
-constexpr static Byte CYC_INS_CMP_IND_ZP = 5;
+inline constexpr Byte CYC_INS_CMP_IM = 2;
+inline constexpr Byte CYC_INS_CMP_ZP = 3;
+inline constexpr Byte CYC_INS_CMP_ZPX = 4;
+inline constexpr Byte CYC_INS_CMP_ABS = 4;
+inline constexpr Byte CYC_INS_CMP_ABSX = 4;
+inline constexpr Byte CYC_INS_CMP_ABSY = 4;
+inline constexpr Byte CYC_INS_CMP_INDX = 6;
+inline constexpr Byte CYC_INS_CMP_INDY = 5;
+inline constexpr Byte CYC_INS_CMP_IND_ZP = 5;
 
-constexpr static Byte CYC_INS_CPX_IM = 2;
-constexpr static Byte CYC_INS_CPX_ZP = 3;
-constexpr static Byte CYC_INS_CPX_ABS = 4;
+inline constexpr Byte CYC_INS_CPX_IM = 2;
+inline constexpr Byte CYC_INS_CPX_ZP = 3;
+inline constexpr Byte CYC_INS_CPX_ABS = 4;
 
-constexpr static Byte CYC_INS_CPY_IM = 2;
-constexpr static Byte CYC_INS_CPY_ZP = 3;
-constexpr static Byte CYC_INS_CPY_ABS = 4;
+inline constexpr Byte CYC_INS_CPY_IM = 2;
+inline constexpr Byte CYC_INS_CPY_ZP = 3;
+inline constexpr Byte CYC_INS_CPY_ABS = 4;
 
-constexpr static Byte CYC_INS_ASL_A = 2;
-constexpr static Byte CYC_INS_ASL_ZP = 5;
-constexpr static Byte CYC_INS_ASL_ZPX = 6;
-constexpr static Byte CYC_INS_ASL_ABS = 6;
-constexpr static Byte CYC_INS_ASL_ABSX = 6;
+inline constexpr Byte CYC_INS_ASL_A = 2;
+inline constexpr Byte CYC_INS_ASL_ZP = 5;
+inline constexpr Byte CYC_INS_ASL_ZPX = 6;
+inline constexpr Byte CYC_INS_ASL_ABS = 6;
+inline constexpr Byte CYC_INS_ASL_ABSX = 6;
 
-constexpr static Byte CYC_INS_LSR_A = 2;
-constexpr static Byte CYC_INS_LSR_ZP = 5;
-constexpr static Byte CYC_INS_LSR_ZPX = 6;
-constexpr static Byte CYC_INS_LSR_ABS = 6;
-constexpr static Byte CYC_INS_LSR_ABSX = 6;
+inline constexpr Byte CYC_INS_LSR_A = 2;
+inline constexpr Byte CYC_INS_LSR_ZP = 5;
+inline constexpr Byte CYC_INS_LSR_ZPX = 6;
+inline constexpr Byte CYC_INS_LSR_ABS = 6;
+inline constexpr Byte CYC_INS_LSR_ABSX = 6;
 
-constexpr static Byte CYC_INS_ROL_A = 2;
-constexpr static Byte CYC_INS_ROL_ZP = 5;
-constexpr static Byte CYC_INS_ROL_ZPX = 6;
-constexpr static Byte CYC_INS_ROL_ABS = 6;
-constexpr static Byte CYC_INS_ROL_ABSX = 6;
+inline constexpr Byte CYC_INS_ROL_A = 2;
+inline constexpr Byte CYC_INS_ROL_ZP = 5;
+inline constexpr Byte CYC_INS_ROL_ZPX = 6;
+inline constexpr Byte CYC_INS_ROL_ABS = 6;
+inline constexpr Byte CYC_INS_ROL_ABSX = 6;
 
-constexpr static Byte CYC_INS_ROR_A = 2;
-constexpr static Byte CYC_INS_ROR_ZP = 5;
-constexpr static Byte CYC_INS_ROR_ZPX = 6;
-constexpr static Byte CYC_INS_ROR_ABS = 6;
-constexpr static Byte CYC_INS_ROR_ABSX = 6;
+inline constexpr Byte CYC_INS_ROR_A = 2;
+inline constexpr Byte CYC_INS_ROR_ZP = 5;
+inline constexpr Byte CYC_INS_ROR_ZPX = 6;
+inline constexpr Byte CYC_INS_ROR_ABS = 6;
+inline constexpr Byte CYC_INS_ROR_ABSX = 6;
 
-constexpr static Byte CYC_INS_BCC = 2;
-constexpr static Byte CYC_INS_BCS = 2;
-constexpr static Byte CYC_INS_BEQ = 2;
-constexpr static Byte CYC_INS_BMI = 2;
-constexpr static Byte CYC_INS_BNE = 2;
-constexpr static Byte CYC_INS_BPL = 2;
-constexpr static Byte CYC_INS_BVC = 2;
-constexpr static Byte CYC_INS_BVS = 2;
+inline constexpr Byte CYC_INS_BCC = 2;
+inline constexpr Byte CYC_INS_BCS = 2;
+inline constexpr Byte CYC_INS_BEQ = 2;
+inline constexpr Byte CYC_INS_BMI = 2;
+inline constexpr Byte CYC_INS_BNE = 2;
+inline constexpr Byte CYC_INS_BPL = 2;
+inline constexpr Byte CYC_INS_BVC = 2;
+inline constexpr Byte CYC_INS_BVS = 2;
 
-constexpr static Byte CYC_INS_CLC = 2;
-constexpr static Byte CYC_INS_SEC = 2;
-constexpr static Byte CYC_INS_CLI = 2;
-constexpr static Byte CYC_INS_SEI = 2;
-constexpr static Byte CYC_INS_CLD = 2;
-constexpr static Byte CYC_INS_SED = 2;
-constexpr static Byte CYC_INS_CLV = 2;
+inline constexpr Byte CYC_INS_CLC = 2;
+inline constexpr Byte CYC_INS_SEC = 2;
+inline constexpr Byte CYC_INS_CLI = 2;
+inline constexpr Byte CYC_INS_SEI = 2;
+inline constexpr Byte CYC_INS_CLD = 2;
+inline constexpr Byte CYC_INS_SED = 2;
+inline constexpr Byte CYC_INS_CLV = 2;
 
-constexpr static Byte CYC_INS_STZ_ZP = 3;
-constexpr static Byte CYC_INS_STZ_ZPX = 4;
-constexpr static Byte CYC_INS_STZ_ABS = 4;
-constexpr static Byte CYC_INS_STZ_ABSX = 5;
+inline constexpr Byte CYC_INS_STZ_ZP = 3;
+inline constexpr Byte CYC_INS_STZ_ZPX = 4;
+inline constexpr Byte CYC_INS_STZ_ABS = 4;
+inline constexpr Byte CYC_INS_STZ_ABSX = 5;
 
-constexpr static Byte CYC_INS_BRA = 3;
+inline constexpr Byte CYC_INS_BRA = 3;
 
-constexpr static Byte CYC_INS_RMB0 = 5;
-constexpr static Byte CYC_INS_RMB1 = 5;
-constexpr static Byte CYC_INS_RMB2 = 5;
-constexpr static Byte CYC_INS_RMB3 = 5;
-constexpr static Byte CYC_INS_RMB4 = 5;
-constexpr static Byte CYC_INS_RMB5 = 5;
-constexpr static Byte CYC_INS_RMB6 = 5;
-constexpr static Byte CYC_INS_RMB7 = 5;
+inline constexpr Byte CYC_INS_RMB0 = 5;
+inline constexpr Byte CYC_INS_RMB1 = 5;
+inline constexpr Byte CYC_INS_RMB2 = 5;
+inline constexpr Byte CYC_INS_RMB3 = 5;
+inline constexpr Byte CYC_INS_RMB4 = 5;
+inline constexpr Byte CYC_INS_RMB5 = 5;
+inline constexpr Byte CYC_INS_RMB6 = 5;
+inline constexpr Byte CYC_INS_RMB7 = 5;
 
-constexpr static Byte CYC_INS_SMB0 = 5;
-constexpr static Byte CYC_INS_SMB1 = 5;
-constexpr static Byte CYC_INS_SMB2 = 5;
-constexpr static Byte CYC_INS_SMB3 = 5;
-constexpr static Byte CYC_INS_SMB4 = 5;
-constexpr static Byte CYC_INS_SMB5 = 5;
-constexpr static Byte CYC_INS_SMB6 = 5;
-constexpr static Byte CYC_INS_SMB7 = 5;
+inline constexpr Byte CYC_INS_SMB0 = 5;
+inline constexpr Byte CYC_INS_SMB1 = 5;
+inline constexpr Byte CYC_INS_SMB2 = 5;
+inline constexpr Byte CYC_INS_SMB3 = 5;
+inline constexpr Byte CYC_INS_SMB4 = 5;
+inline constexpr Byte CYC_INS_SMB5 = 5;
+inline constexpr Byte CYC_INS_SMB6 = 5;
+inline constexpr Byte CYC_INS_SMB7 = 5;
 
-constexpr static Byte CYC_INS_BBR0 = 5;
-constexpr static Byte CYC_INS_BBR1 = 5;
-constexpr static Byte CYC_INS_BBR2 = 5;
-constexpr static Byte CYC_INS_BBR3 = 5;
-constexpr static Byte CYC_INS_BBR4 = 5;
-constexpr static Byte CYC_INS_BBR5 = 5;
-constexpr static Byte CYC_INS_BBR6 = 5;
-constexpr static Byte CYC_INS_BBR7 = 5;
+inline constexpr Byte CYC_INS_BBR0 = 5;
+inline constexpr Byte CYC_INS_BBR1 = 5;
+inline constexpr Byte CYC_INS_BBR2 = 5;
+inline constexpr Byte CYC_INS_BBR3 = 5;
+inline constexpr Byte CYC_INS_BBR4 = 5;
+inline constexpr Byte CYC_INS_BBR5 = 5;
+inline constexpr Byte CYC_INS_BBR6 = 5;
+inline constexpr Byte CYC_INS_BBR7 = 5;
 
-constexpr static Byte CYC_INS_BBS0 = 5;
-constexpr static Byte CYC_INS_BBS1 = 5;
-constexpr static Byte CYC_INS_BBS2 = 5;
-constexpr static Byte CYC_INS_BBS3 = 5;
-constexpr static Byte CYC_INS_BBS4 = 5;
-constexpr static Byte CYC_INS_BBS5 = 5;
-constexpr static Byte CYC_INS_BBS6 = 5;
-constexpr static Byte CYC_INS_BBS7 = 5;
+inline constexpr Byte CYC_INS_BBS0 = 5;
+inline constexpr Byte CYC_INS_BBS1 = 5;
+inline constexpr Byte CYC_INS_BBS2 = 5;
+inline constexpr Byte CYC_INS_BBS3 = 5;
+inline constexpr Byte CYC_INS_BBS4 = 5;
+inline constexpr Byte CYC_INS_BBS5 = 5;
+inline constexpr Byte CYC_INS_BBS6 = 5;
+inline constexpr Byte CYC_INS_BBS7 = 5;
 
-constexpr static Byte CYC_INS_TRB_ABS = 6;
-constexpr static Byte CYC_INS_TRB_ZP = 5;
+inline constexpr Byte CYC_INS_TRB_ABS = 6;
+inline constexpr Byte CYC_INS_TRB_ZP = 5;
 
-constexpr static Byte CYC_INS_TSB_ABS = 6;
-constexpr static Byte CYC_INS_TSB_ZP = 5;
+inline constexpr Byte CYC_INS_TSB_ABS = 6;
+inline constexpr Byte CYC_INS_TSB_ZP = 5;
 
 enum class AddressingMode : std::uint8_t {
     Implied,
@@ -541,11 +541,11 @@ enum class AddressingMode : std::uint8_t {
 };
 
 struct InstructionInfo {
-    const char* mnemonic;
+    char mnemonic[5];
     AddressingMode mode;
 };
 
-constexpr static std::array<InstructionInfo, 256> OpcodeTable = {{
+inline constexpr std::array<InstructionInfo, 256> OpcodeTable = {{
     {.mnemonic = "BRK", .mode = AddressingMode::Implied},                  // 0x00
     {.mnemonic = "ORA", .mode = AddressingMode::IndirectX},                // 0x01
     {.mnemonic = "NOP", .mode = AddressingMode::Immediate},                // 0x02

@@ -1,11 +1,13 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Hardware/Core/PageCrossTracker.h"
@@ -17,16 +19,16 @@ class SymbolTable;
 namespace Hardware {
 
 struct FlameGraphNode {
-    uint16_t address = 0;
-    std::string name;
     uint64_t totalCycles = 0;
     uint64_t selfCycles = 0;
+    std::string name;
+    std::vector<std::shared_ptr<FlameGraphNode>> children;
     uint32_t callCount = 0;
     uint32_t pageCrossPenalties = 0;
+    uint16_t address = 0;
     bool isInterrupt = false;
-    std::vector<std::shared_ptr<FlameGraphNode>> children;
 
-    std::shared_ptr<FlameGraphNode> FindOrAddChild(uint16_t childAddr, const std::string& childName, bool interrupt);
+    std::shared_ptr<FlameGraphNode> FindOrAddChild(uint16_t childAddr, std::string_view childName, bool interrupt);
 };
 
 class SubroutineProfiler {
@@ -48,7 +50,7 @@ class SubroutineProfiler {
     SubroutineProfiler& operator=(SubroutineProfiler&&) = delete;
 
     void SetEnabled(bool enabled);
-    [[nodiscard]] bool IsEnabled() const;
+    [[nodiscard]] bool IsEnabled() const noexcept { return enabled.load(std::memory_order_acquire); }
 
     void Clear();
     void Reset();
@@ -61,34 +63,38 @@ class SubroutineProfiler {
     void OnRTS(uint64_t currentCycle);
     void OnBRK(uint16_t vectorAddr, uint16_t pc, uint64_t currentCycle);
     void OnRTI(uint64_t currentCycle);
-    void OnInterrupt(uint16_t vectorAddr, uint64_t currentCycle, const std::string& name);
+    void OnInterrupt(uint16_t vectorAddr, uint64_t currentCycle, std::string_view name);
     void OnPageCross(uint16_t pc, uint16_t baseAddr, uint16_t effectiveAddr);
 
     [[nodiscard]] Snapshot GetSnapshot() const;
 
     [[nodiscard]] const PageCrossTracker& GetPageCrossTracker() const { return pageCrossTracker; }
     [[nodiscard]] PageCrossTracker& GetPageCrossTracker() { return pageCrossTracker; }
-    [[nodiscard]] size_t GetOverflowDepth() const { return overflowDepth; }
+    [[nodiscard]] size_t GetOverflowDepth() const noexcept { return overflowDepth.load(std::memory_order_relaxed); }
 
    private:
     struct CallFrame {
-        std::shared_ptr<FlameGraphNode> node;
+        FlameGraphNode* node = nullptr;
         uint64_t startCycle = 0;
         uint64_t childCycles = 0;
         uint16_t returnAddr = 0;
         bool isInterrupt = false;
     };
 
+    FlameGraphNode* FindOrCreateChild(FlameGraphNode* parent, uint16_t childAddr, bool interrupt,
+                                      std::string_view explicitName = {});
     void PopFrame(uint64_t currentCycle);
     [[nodiscard]] std::string ResolveName(uint16_t addr) const;
 
-    mutable std::mutex profilerMutex;
-    std::atomic<bool> enabled{false};
+    alignas(64) std::atomic<bool> enabled{false};
+    alignas(64) mutable std::mutex profilerMutex;
     const Control::SymbolTable* symbolTable = nullptr;
+    size_t lastSymCount = 0;
 
     std::shared_ptr<FlameGraphNode> root;
-    std::vector<CallFrame> callStack;
-    size_t overflowDepth = 0;
+    std::array<CallFrame, MAX_CALL_STACK_DEPTH> callStack{};
+    size_t callStackDepth = 0;
+    std::atomic<size_t> overflowDepth{0};
     PageCrossTracker pageCrossTracker;
     uint64_t lastCycle = 0;
 };

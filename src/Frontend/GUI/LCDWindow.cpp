@@ -23,11 +23,9 @@ void DrawLCDWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top
         return;
     }
 
-    const auto& lcd = state.backend->GetLCD();
-    const auto& screen = lcd.GetScreen();
-    bool is_initialized = lcd.IsInitialized();
+    const auto snap = state.backend->GetLCD().GetSnapshot();
 
-    ImU32 cellColor = is_initialized ? Theme::LcdCellInactive : Theme::LcdPetroleumBg;
+    ImU32 cellColor = snap.initialized ? Theme::LcdCellInactive : Theme::LcdPetroleumBg;
 
     ImU32 textColor = Theme::LcdActivePixel;
 
@@ -54,8 +52,8 @@ void DrawLCDWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top
 
             draw_list->AddRectFilled(cell_min, cell_max, cellColor);
 
-            if (lcd.IsDisplayOn()) {
-                char charChar = screen.at(row).at(col);
+            if (snap.displayOn) {
+                char charChar = snap.screen[static_cast<size_t>(row)][static_cast<size_t>(col)];
                 if (charChar != 0) {
                     std::array<char, 2> str = {charChar, 0};
 
@@ -71,7 +69,7 @@ void DrawLCDWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top
                     draw_list->AddText(font, fontSize, ImVec2(textX, textY), textColor, str.data());
                 }
 
-                if (lcd.IsCursorOn() && row == lcd.GetCursorY() && col == lcd.GetCursorX()) {
+                if (snap.cursorOn && row == snap.cursorY && col == snap.cursorX) {
                     ImVec2 cursor_min = ImVec2(cell_min.x + 2.0F, cell_max.y - (cell_h * 0.15F));
                     ImVec2 cursor_max = ImVec2(cell_max.x - 2.0F, cell_max.y - 2.0F);
                     draw_list->AddRectFilled(cursor_min, cursor_max, textColor);

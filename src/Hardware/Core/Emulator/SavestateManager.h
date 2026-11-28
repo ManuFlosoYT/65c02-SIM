@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <string_view>
 
 #include "Hardware/Core/Emulator/RewindHistoryBuffer.h"
 
@@ -24,20 +25,20 @@ class SavestateManager {
     SavestateManager(SavestateManager&&) = delete;
     SavestateManager& operator=(SavestateManager&&) = delete;
 
-    bool SaveState(const std::string& filename);
-    bool LoadState(const std::string& filename, bool forceLoad = false);
+    bool SaveState(std::string_view filename);
+    bool LoadState(std::string_view filename, bool forceLoad = false);
 
     void Rewind();
-    [[nodiscard]] bool CanRewind() const { return rewindHistory.CanRewind(); }
+    [[nodiscard]] bool CanRewind() const noexcept { return rewindHistory.CanRewind(); }
     void StepBack() { Rewind(); }
 
-    [[nodiscard]] SavestateLoadResult GetLastLoadResult() const { return lastLoadResult; }
-    [[nodiscard]] std::string GetLastLoadVersion() const { return lastLoadVersion; }
+    [[nodiscard]] SavestateLoadResult GetLastLoadResult() const noexcept { return lastLoadResult; }
+    [[nodiscard]] const std::string& GetLastLoadVersion() const noexcept { return lastLoadVersion; }
 
     void SetRewindSnapshotsEnabled(bool enabled) { rewindHistory.SetEnabled(enabled); }
-    [[nodiscard]] bool IsRewindSnapshotsEnabled() const { return rewindHistory.IsEnabled(); }
-    void SetRewindInterval(int n) { rewindHistory.SetInterval(n); }
-    [[nodiscard]] int GetRewindInterval() const { return rewindHistory.GetInterval(); }
+    [[nodiscard]] bool IsRewindSnapshotsEnabled() const noexcept { return rewindHistory.IsEnabled(); }
+    void SetRewindInterval(int n) noexcept { rewindHistory.SetInterval(n); }
+    [[nodiscard]] int GetRewindInterval() const noexcept { return rewindHistory.GetInterval(); }
     void ClearRewindBuffer() { rewindHistory.Clear(); }
 
     void SaveStateToBuffer();
@@ -49,8 +50,8 @@ class SavestateManager {
     bool LoadComponentsState(std::istream& stateStream);
     bool LoadInternalState(std::istream& stateStream);
 
-    RewindHistoryBuffer& GetRewindHistory() { return rewindHistory; }
-    const RewindHistoryBuffer& GetRewindHistory() const { return rewindHistory; }
+    RewindHistoryBuffer& GetRewindHistory() noexcept { return rewindHistory; }
+    const RewindHistoryBuffer& GetRewindHistory() const noexcept { return rewindHistory; }
 
    private:
     friend class Emulator;
@@ -59,6 +60,7 @@ class SavestateManager {
 
     SavestateLoadResult lastLoadResult = SavestateLoadResult::Success;
     std::string lastLoadVersion;
+    std::string scratchBuffer;
 
     RewindHistoryBuffer rewindHistory;
 };

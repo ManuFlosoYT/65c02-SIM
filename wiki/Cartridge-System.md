@@ -1,11 +1,11 @@
 # Cartridge System Specification (`.65c`)
 
 **Source Files:**  
-- Data Model: [`src/Hardware/Core/Cartridge.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Cartridge.h)  
-- Loader Service: [`src/Hardware/Core/CartridgeLoader.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeLoader.h) & [`CartridgeLoader.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeLoader.cpp)  
-- Manifest Parser: [`src/Hardware/Core/CartridgeManifestParser.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeManifestParser.h) & [`CartridgeManifestParser.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeManifestParser.cpp)  
-- Archive I/O: [`src/Hardware/Core/CartridgeZipIO.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeZipIO.h) & [`CartridgeZipIO.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeZipIO.cpp)  
-- Packaging Tools: [`sdk/scripts/create-cartridge.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/create-cartridge.sh) & [`sdk/scripts/create-microdos-cartridge.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/create-microdos-cartridge.sh)
+- Data Model: [`src/Hardware/Core/Cartridge.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Cartridge.h)  
+- Loader Service: [`src/Hardware/Core/CartridgeLoader.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeLoader.h) & [`CartridgeLoader.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeLoader.cpp)  
+- Manifest Parser: [`src/Hardware/Core/CartridgeManifestParser.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeManifestParser.h) & [`CartridgeManifestParser.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeManifestParser.cpp)  
+- Archive I/O: [`src/Hardware/Core/CartridgeZipIO.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeZipIO.h) & [`CartridgeZipIO.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeZipIO.cpp)  
+- Packaging Tools: [`sdk/scripts/create-cartridge.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/create-cartridge.sh) & [`sdk/scripts/create-microdos-cartridge.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/create-microdos-cartridge.sh)
 
 ---
 
@@ -105,7 +105,7 @@ The manifest file defines the cartridge metadata, file references, hardware exec
 The memory bus configuration allows cartridges to customize the 64 KB address space for different system boards (Standard Architecture vs. microDOS Architecture).
 
 ### 3.1 Allowed Device Names & Capacity Limits
-[`Core::CartridgeManifestParser`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeManifestParser.h) enforces strict device naming and hardware capacity limits:
+[`Core::CartridgeManifestParser`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeManifestParser.h) enforces strict device naming and hardware capacity limits:
 
 | Device Name | Maximum Size | Typical Base Address | Hardware Description |
 | :--- | :---: | :--- | :--- |
@@ -121,7 +121,7 @@ The memory bus configuration allows cartridges to customize the 64 KB address sp
 | `LCD` | Dynamic | VIA Port B | HD44780 2x16 Character Display |
 
 ### 3.2 Overlap Validation Algorithm
-To prevent bus conflicts, [`CartridgeManifestParser::ValidateNoInvalidOverlaps()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeManifestParser.h#L20) sorts device entries by start address and validates bounds:
+To prevent bus conflicts, [`CartridgeManifestParser::ValidateNoInvalidOverlaps()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeManifestParser.h#L20) sorts device entries by start address and validates bounds:
 
 1. **Mandatory Devices**: Every bus configuration must define both a `RAM` device and a `ROM` device.
 2. **Device Segregation**: Devices are segregated into **Memory Blocks** (`RAM`, `ROM`) and **MMIO Peripherals** (`ACIA`, `VIA`, `SID`, `GPU`, `ESP8266`, `SD Card`).
@@ -170,10 +170,10 @@ Cartridge versions 3.0+ support bundled virtual SD card storage volumes.
 ```
 
 ### 5.1 Mount & Lifecycle
-1. When `sdcard.img` is present in the ZIP archive, [`Core::CartridgeZipIO::ExtractSDCard()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeZipIO.cpp#L189) extracts it to a temporary path (`/tmp/65c02sim_<name>.sdcard.img`).
-2. The virtual [`SDCard`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/SDCard.h) hardware controller mounts the raw disk image for SPI read and write sector commands.
+1. When `sdcard.img` is present in the ZIP archive, [`Core::CartridgeZipIO::ExtractSDCard()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeZipIO.cpp#L189) extracts it to a temporary path (`/tmp/65c02sim_<name>.sdcard.img`).
+2. The virtual [`SDCard`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCard.h) hardware controller mounts the raw disk image for SPI read and write sector commands.
 
-### 5.2 Safe Atomic Persistence ([`SaveSDToZip`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/CartridgeZipIO.cpp#L260))
+### 5.2 Safe Atomic Persistence ([`SaveSDToZip`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeZipIO.cpp#L260))
 When the user ejects the cartridge or exits the emulator:
 1. The modified SD image is compressed and written into a temporary archive (`.tmp`).
 2. The original `.65c` archive is moved to a backup (`.bak`).
@@ -185,7 +185,7 @@ When the user ejects the cartridge or exits the emulator:
 ## 6. Packaging Tools & Automation
 
 ### 6.1 `create-cartridge.sh`
-Located at [`sdk/scripts/create-cartridge.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/create-cartridge.sh), this script bundles raw binaries into a `.65c` archive:
+Located at [`sdk/scripts/create-cartridge.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/create-cartridge.sh), this script bundles raw binaries into a `.65c` archive:
 
 ```bash
 ./sdk/scripts/create-cartridge.sh <ROM_FILE> [options]
@@ -229,7 +229,7 @@ Located at [`sdk/scripts/create-cartridge.sh`](file:///home/manu/Documents/GitHu
 ---
 
 ### 6.2 `create-microdos-cartridge.sh`
-Located at [`sdk/scripts/create-microdos-cartridge.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/create-microdos-cartridge.sh), this script automates full operating system compilation:
+Located at [`sdk/scripts/create-microdos-cartridge.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/create-microdos-cartridge.sh), this script automates full operating system compilation:
 
 1. **Kernel Compilation**: Compiles the microDOS operating system kernel.
 2. **Application Compilation**: Compiles all applications in `sdk/microdos/Apps/*.c` with `-Os` size optimization, generating icons from PNG/BMP sources.

@@ -1,15 +1,17 @@
 # SID — Sound Interface Device & Synthesis Subsystem
 
 **Source Files:**
-- Core SID: [`src/Hardware/Audio/SID.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/SID.h) / [`src/Hardware/Audio/SID.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/SID.cpp)
-- Oscillator: [`src/Hardware/Audio/Oscillator.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/Oscillator.h) / [`src/Hardware/Audio/Oscillator.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/Oscillator.cpp)
-- Envelope: [`src/Hardware/Audio/ADSREnvelope.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/ADSREnvelope.h) / [`src/Hardware/Audio/ADSREnvelope.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/ADSREnvelope.cpp)
-- ADSR Bug Monitor: [`src/Hardware/Audio/ADSRBugMonitor.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/ADSRBugMonitor.h)
-- Resonant Filter: [`src/Hardware/Audio/SIDFilter.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/SIDFilter.h)
-- Band-Limited Resampler: [`src/Hardware/Audio/SIDResampler.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/SIDResampler.h)
-- Audio Output Sink: [`src/Hardware/Audio/SIDAudioSink.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/SIDAudioSink.h)
-- Waveform Look-Up Tables: [`src/Hardware/Audio/SIDWaveTables.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/SIDWaveTables.h)
-- NSF Runner: [`src/Hardware/Audio/NSFRunner.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/NSFRunner.h) / [`src/Hardware/Audio/NSFRunner.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/NSFRunner.cpp)
+- Core SID: [`src/Hardware/Audio/SID.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SID.h) / [`src/Hardware/Audio/SID.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SID.cpp)
+- Oscillator: [`src/Hardware/Audio/Oscillator.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/Oscillator.h) / [`src/Hardware/Audio/Oscillator.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/Oscillator.cpp)
+- Envelope: [`src/Hardware/Audio/ADSREnvelope.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/ADSREnvelope.h) / [`src/Hardware/Audio/ADSREnvelope.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/ADSREnvelope.cpp)
+- ADSR Bug Monitor: [`src/Hardware/Audio/ADSRBugMonitor.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/ADSRBugMonitor.h)
+- Resonant Filter: [`src/Hardware/Audio/SIDFilter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDFilter.h)
+- Band-Limited Resampler: [`src/Hardware/Audio/SIDResampler.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDResampler.h)
+- Audio Output Sink: [`src/Hardware/Audio/SIDAudioSink.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDAudioSink.h) / [`src/Hardware/Audio/SIDAudioSink.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDAudioSink.cpp)
+- Audio Recorder: [`src/Hardware/Audio/AudioRecorder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h) / [`src/Hardware/Audio/AudioRecorder.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.cpp)
+- Tracker Logger: [`src/Hardware/Audio/SIDTrackerLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDTrackerLogger.h)
+- Waveform Look-Up Tables: [`src/Hardware/Audio/SIDWaveTables.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDWaveTables.h)
+- NSF Runner: [`src/Hardware/Audio/NSFRunner.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.h) / [`src/Hardware/Audio/NSFRunner.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.cpp)
 
 ---
 
@@ -38,7 +40,7 @@ The emulator supports both major hardware revisions (`SIDModel::MOS6581` and `SI
 | Characteristic | MOS 6581 | MOS 8580 |
 |:---|:---|:---|
 | **Filter Cutoff Response** | Non-linear cubic curve: $f_c = 30 + 12000 \times \left(\frac{fc}{2047}\right)^3\text{ Hz}$ | Linear response: $f_c = 30 + 12000 \times \left(\frac{fc}{2047}\right)\text{ Hz}$ |
-| **Filter Saturation** | Analog saturation modeled with `FastTanh()` soft clipping | Clean linear response without clipping distortion |
+| **Filter Saturation** | Analog saturation modeled with `FastTanh()` soft clipping (`consteval` `TANH_LUT`) | Clean linear response without clipping distortion |
 | **Combined Waveforms** | Non-linear analog resistor ladder interactions using real hardware sampling tables (`SIDWaveTables.h`) | Digital bitwise-AND between active waveform bits |
 | **Analog DC Offset / Popping** | Significant DC offset bias on volume writes ($(\text{vol} - 0.5) \times 0.45$) used for digitized sample playback (4-bit PCM) | High-pass DC filter removes volume pop; PCM requires virtual bias trick |
 | **Signal Leakage** | 5% unfiltered audio signal bleeds directly into the filter stage | Clean voice isolation |
@@ -116,10 +118,11 @@ Bit:    7       6       5       4       3       2      1      0
    $$\text{Output} = \text{accumulator} \gg 12$$
 3. **Pulse:** The high 12 bits are compared against the 12-bit `pulseWidth` register:
    $$\text{Output} = ((\text{accumulator} \gg 12) \ge \text{pulseWidth}) \ ?\ \text{0xFFF} : 0$$
-4. **Noise:** Driven by a 23-bit Galois Linear Feedback Shift Register (LFSR) seeded with `0x7FFFF8`. The register advances when accumulator bit 19 undergoes a $0 \to 1$ transition:
+4. **Noise:** Driven by a 23-bit Galois Linear Feedback Shift Register (LFSR) seeded with `0x7FFFF8`. The register advances when accumulator bit 19 undergoes a transition:
    $$\text{bit} = \left((\text{noiseShift} \gg 22) \oplus (\text{noiseShift} \gg 17)\right) \ \& \ 1$$
    $$\text{noiseShift} = ((\text{noiseShift} \ll 1) \ \& \ \text{0x7FFFFF}) \mid \text{bit}$$
-5. **Combined Waveforms:** Combining Triangle, Sawtooth, and Pulse produces complex timbres. Under MOS 6581, the emulator samples dedicated hardware look-up tables (`wave6581__ST`, `wave6581_P_T`, `wave6581_PS_`, `wave6581_PST`), while MOS 8580 performs bitwise-AND operations.
+   `Oscillator` caches the 12-bit noise word in `cachedNoiseOutput` (recomputed via `ExtractNoiseOutput(noiseShift)` only when bit 19 changes), avoiding per-cycle bit-gather work.
+5. **Combined Waveforms:** Combining Triangle, Sawtooth, and Pulse produces complex timbres. Under MOS 6581, the emulator samples a compact 16 KB set of `uint8_t` look-up tables (`wave6581__ST`, `wave6581_P_T`, `wave6581_PS_`, `wave6581_PST` — 4 × 4,096 bytes) and shifts values `<< 4` to restore 12-bit range, while MOS 8580 performs bitwise-AND operations.
 
 ---
 
@@ -157,11 +160,13 @@ const std::array<uint16_t, 16> RATE_COUNTER_PERIODS = {
 };
 ```
 
-### 5.3 Hardware ADSR Delay Bug (`ADSRBugMonitor`)
+### 5.3 Hardware ADSR Delay Bug (`ADSRBugMonitor`) & Fast Path
+
+`ADSREnvelope::Update()` runs an inline fast path in [`ADSREnvelope.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/ADSREnvelope.h) that handles the 15-bit `rateCounter` increment/wrap and returns immediately when `rateCounter != ratePeriod`, invoking `StepEnvelope()` only on rate-period matches.
 
 In the physical MOS 6581, when an envelope transitions to Release and is subsequently re-gated (`GATE = 1`) before the rate counter finishes its full countdown, or when the Attack rate is modified on the fly, the internal rate comparator can fail to match. The rate counter then wraps through its entire 15-bit range (`32,768` cycles), causing a noticeable attack delay or stuck note.
 
-The emulator reproduces this behavior faithfully via [`ADSRBugMonitor.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/ADSRBugMonitor.h), ensuring accurate reproduction of demoscene soundtracks that exploit this glitch for percussive timing.
+The emulator reproduces this behavior faithfully via [`ADSRBugMonitor.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/ADSRBugMonitor.h). To keep the 1 MHz voice array compact, `adsrBugMonitors` is isolated in the cold section of `SID` and referenced by pointer from each `Oscillator`.
 
 ---
 
@@ -195,27 +200,42 @@ The SID includes a second-order state-variable multi-mode analog filter with ind
 
 Combinations enable Notch (LP + HP) and other hybrid responses!
 
+### 6.3 Filter DSP Implementation (`SIDFilter`)
+
+[`SIDFilter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDFilter.h) evaluates the state-variable integrator and saturation stage using single-precision `float` arithmetic (`filterLow`, `filterBand`, `filterG`, `filterRPlusG`, `filterDenomInv`), paired with a `double`-precision DC blocker (`dcBlockerState`, `dcBlockerPrevIn`) to preserve sub-Hz numerical stability:
+- **`consteval` `TANH_LUT`:** `FastTanh()` performs linear interpolation (via `std::fma`) over a 1024-entry compile-time Padé approximant table (`TANH_LUT`) spanning `[0, 4.5]`, avoiding runtime `std::tanh()` calls.
+- **Denormal Flush:** Subnormal integrator values (`std::abs(filterLow) < 1e-20F`, `std::abs(filterBand) < 1e-20F`) and silent DC-blocker tails (`< 1e-15` when voices are silent) are flushed to zero.
+- **Decoupled `$D418` (`MODE_VOL`) Updates:** Writing register `$18` calls `SIDFilter::UpdateVolumeAndMode()`, updating `lpMask`/`bpMask`/`hpMask`, `volScaled`, and `dcOffset6581` without marking `filterCoefficientsDirty` or recomputing `std::tan()` cutoff coefficients.
+
 ---
 
-## 7. Band-Limited Polyphase Resampler (`SIDResampler`)
+## 7. Band-Limited Polyphase Resampler & Lock-Free Audio Pipeline
 
-Directly downsampling the 1.0 MHz SID output to 48 kHz produces severe aliasing harmonics that destroy high-frequency synthesis. 
+Directly downsampling the 1.0 MHz SID output to 48 kHz produces severe aliasing harmonics that destroy high-frequency synthesis.
 
-65c02-SIM employs a specialized **256-phase Kaiser-windowed polyphase FIR filter** (`SIDResampler`):
-- **Native Input Rate:** $1\,000\,000.0\text{ Hz}$
-- **Host Output Rate:** $48\,000.0\text{ Hz}$
-- **Filter Length:** 32 taps (16 half-taps) with Kaiser window parameter $\beta = 8.0$.
-- **Real-Time Performance:** Pre-calculated polyphase coefficient lookup tables ensure pristine anti-aliased output with near-zero host CPU overhead.
+65c02-SIM employs a specialized **two-stage `float` resampler** (`SIDResampler`):
+- **Stage 1 (Integer Boxcar Decimation):** When `rawRatio >= 8.0`, averages `decimFactor` consecutive 1.0 MHz samples (`decimFactor = 4` at 48 kHz, reducing the intermediate rate to 250 kHz).
+- **Stage 2 (Polyphase Kaiser FIR):** **128-phase** (`PHASES = 128`) Kaiser-windowed polyphase FIR filter with `FILTER_HALF_TAPS = 11` (`FILTER_TAPS = 22`, Kaiser $\beta = 7.0$, padded to 8-tap alignment: `numInputTaps = 120` at 250 kHz $\to$ 48 kHz).
+- **Compact Coefficient Table & 8-Way Unrolled FIR:** `firTable` stores `float` coefficients (~60 KB at 1 MHz $\to$ 48 kHz). `ProduceOutputSample()` executes an **8-way unrolled** dot product over a doubled `ringBuffer`.
+- **Silence Fast Path:** When consecutive zero samples reach `numInputTaps` (`silentSampleCount`), `PushSample()` and `ProduceOutputSample()` bypass ring-buffer writes and FIR convolution entirely.
 
 ### 7.1 Dormant State Optimization
 
 When all 3 voices have zero envelope output, zero frequency, and the filter is quiet, `SID::UpdateDormantState()` switches the chip into dormant mode (`isDormant = true`). In dormant mode, clock cycles are counted without computing synthesis arithmetic, restoring envelope counters transparently when a register is written.
 
+### 7.2 Cache-Line Layout & Lock-Free Emulation-Thread Pipeline
+
+- **Hot/Cold `SID` Layout:** Hot 1 MHz synthesis scalars (`clockCounter`, `sidCycleAccumulator`, atomic rate/state flags, `voices`, `filter`, `resampler`) occupy the leading cache lines, while `alignas(64)` isolates cold data (`registers`, extracted `adsrBugMonitors`, `uiWriteQueue`, `audioSink`, `trackerLogger`, `sidMutex`, `profilingStats`).
+- **Emulation-Thread Ownership & ~94 Hz Sync:** `SIDResampler` and `SIDAudioSink::sampleBuffer` (`SAMPLE_BUFFER_CAPACITY = 512`) are owned exclusively by the emulation thread, eliminating `sidMutex` from the 1 MHz loop. `SetCpuClockRate()` caches integer rate thresholds (`cpuClockRateInt`, `trackerFramePeriod`, `twoFramesClocks`) as relaxed atomics. `SIDAudioSink::FlushAvailableOutput()` only acquires `sinkControlMutex` once per 512-sample chunk (~94 Hz at 48 kHz) when recording or a user audio callback is active.
+- **UI Command Queue (`EnqueueUIWrite`):** UI register edits are pushed lock-free into `SPSCQueue<UIWriteCommand, 64> uiWriteQueue` and drained on the emulation thread via `ProcessPendingUIWrites()`.
+- **WAV Recording (`AudioRecorder`):** [`AudioRecorder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h) streams fixed 512-sample `AudioChunk` structs through `SPSCQueue<AudioChunk, 128>` to a dedicated writer thread. A `seq_cst` `wakeUpCount` (`fetch_add` + `notify_one()` on push, loaded before `audioQueue.pop()` and passed to `wait()`) prevents lost wakeups.
+- **Tracker Logging (`SIDTrackerLogger`):** [`SIDTrackerLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDTrackerLogger.h) records register snapshots into a fixed 512-entry (`TRACKER_LOG_CAPACITY = 512`) ring buffer protected by an `alignas(64)` seqlock (`seq`) and generation-counter clear handshake (`clearRequestedGen`/`clearHandledGen`), allowing lock-free UI reads via `GetTrackerLog()`.
+
 ---
 
 ## 8. NSF Runner Subsystem (`NSFRunner`)
 
-[`NSFRunner`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/NSFRunner.h) provides automated playback, tracing, and analysis of NES Sound Format (NSF) chiptune music files:
+[`NSFRunner`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.h) provides automated playback, tracing, and analysis of NES Sound Format (NSF) chiptune music files:
 
 - **Frame Tracing:** Records per-frame volume, period, duty cycle, and retrigger events for 4 NES channels (Pulse 1, Pulse 2, Triangle, Noise).
 - **JSON Export:** `NSFRunner::WriteTraceJson()` exports execution traces to disk for analysis in external visualizers and audio benchmark tools.

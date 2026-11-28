@@ -1,5 +1,7 @@
 #include "SIDResampler.h"
 
+#include <numbers>
+
 namespace Hardware {
 
 SIDResampler::SIDResampler(double inRate, double outRate) {
@@ -13,26 +15,30 @@ void SIDResampler::SetRates(double inRate, double outRate) {
         return;
     }
 
-    decimFactor = (inRate >= 2000000.0) ? static_cast<std::size_t>(inRate / 1000000.0) : 1;
-    decimCount = 0;
+    const double rawRatio = inRate / outRate;
+    decimFactor = (rawRatio >= 8.0) ? static_cast<uint32_t>(std::bit_floor(static_cast<std::size_t>(rawRatio / 4.0))) : 1U;
+    decimCount = 0U;
     decimInv = 1.0 / static_cast<double>(decimFactor);
     decimAccum = 0.0;
 
     inputRate = inRate / static_cast<double>(decimFactor);
     outputRate = outRate;
     ratio = inputRate / outputRate;
-    
-    ringBufferSize = static_cast<std::size_t>(FILTER_TAPS * ratio) + 2;
-    numInputTaps = static_cast<std::size_t>(FILTER_TAPS * ratio);
-    ringBuffer.assign(ringBufferSize * 2, 0.0);
-    ringIndex = 0;
+    phaseScale = static_cast<double>(PHASES) / ratio;
+
+    const uint32_t actualTaps = std::max<uint32_t>(1U, static_cast<uint32_t>(FILTER_TAPS * ratio));
+    numInputTaps = (actualTaps + 7U) & ~7U;
+    ringBufferSize = numInputTaps + 2U;
+    silentSampleCount = numInputTaps;
+    ringBuffer.assign(static_cast<std::size_t>(ringBufferSize) * 2U, 0.0F);
+    ringIndex = 0U;
     fractionalTime = 0.0;
 
-    outputBuffer.assign(1024, 0.0);
-    outputReadIndex = 0;
-    outputWriteIndex = 0;
-    outputCount = 0;
-    
+    outputBuffer.fill(0.0);
+    outputReadIndex = 0U;
+    outputWriteIndex = 0U;
+    outputCount = 0U;
+
     BuildPolyphaseTable();
 }
 
@@ -49,96 +55,105 @@ double SIDResampler::BesselI0(double x) {
 }
 
 void SIDResampler::BuildPolyphaseTable() {
-    double cutoff = (outputRate * 0.45) / inputRate;  // 90% Nyquist for transition band
-    
-    const int tapCount = static_cast<int>(numInputTaps);
-    int halfTaps = tapCount / 2;
-    
-    firTable.assign(numInputTaps * PHASES, 0.0);
-    
-    double kaiserBeta = 7.0;  // Kaiser beta=7.0 yields ~70dB stopband attenuation
-    double i0Beta = BesselI0(kaiserBeta);
-    
+    const double cutoff = (outputRate * 0.45) / inputRate;  // 90% Nyquist for transition band
+
+    const int tapCount = std::max(1, static_cast<int>(FILTER_TAPS * ratio));
+    const int halfTaps = tapCount / 2;
+
+    firTable.assign(static_cast<std::size_t>(numInputTaps) * PHASES, 0.0F);
+
+    constexpr double kaiserBeta = 7.0;  // Kaiser beta=7.0 yields ~70dB stopband attenuation
+    const double i0Beta = BesselI0(kaiserBeta);
+
     for (int p = 0; p < PHASES; ++p) {
-        double phaseOffset = static_cast<double>(p) / PHASES;
-        
+        const double phaseOffset = static_cast<double>(p) / PHASES;
+        const std::size_t rowOffset = static_cast<std::size_t>(p) * numInputTaps;
+
         double sum = 0.0;
         for (int i = 0; i < tapCount; ++i) {
-            double x = (i - halfTaps) - phaseOffset;
-            
+            const double x = (i - halfTaps) - phaseOffset;
+
             double sinc = 1.0;
             if (x != 0.0) {
-                double piX = 3.14159265358979323846 * x * 2.0 * cutoff;
+                const double piX = std::numbers::pi * x * 2.0 * cutoff;
                 sinc = std::sin(piX) / piX;
             }
-            
+
             double window = 0.0;
-            double arg = (2.0 * x) / tapCount;
+            const double arg = (2.0 * x) / tapCount;
             if (arg >= -1.0 && arg <= 1.0) {
                 window = BesselI0(kaiserBeta * std::sqrt(1.0 - arg * arg)) / i0Beta;
             }
-            
-            double coeff = sinc * window;
-            firTable[p * numInputTaps + i] = coeff;
+
+            const double coeff = sinc * window;
+            firTable[rowOffset + static_cast<std::size_t>(i)] = static_cast<float>(coeff);
             sum += coeff;
         }
-        
+
         if (sum > 0.0) {
+            const float invSum = static_cast<float>(1.0 / sum);
             for (int i = 0; i < tapCount; ++i) {
-                firTable[p * numInputTaps + i] /= sum;
+                firTable[rowOffset + static_cast<std::size_t>(i)] *= invSum;
             }
         }
     }
 }
 
-void SIDResampler::Clear() {
-    std::fill(ringBuffer.begin(), ringBuffer.end(), 0.0);
-    ringIndex = 0;
+void SIDResampler::Clear() noexcept {
+    std::fill(ringBuffer.begin(), ringBuffer.end(), 0.0F);
+    ringIndex = 0U;
+    silentSampleCount = numInputTaps;
     fractionalTime = 0.0;
-    decimCount = 0;
+    decimCount = 0U;
     decimAccum = 0.0;
-    outputReadIndex = 0;
-    outputWriteIndex = 0;
-    outputCount = 0;
+    outputReadIndex = 0U;
+    outputWriteIndex = 0U;
+    outputCount = 0U;
 }
 
-void SIDResampler::ProduceOutputSample() {
+void SIDResampler::ProduceOutputSample() noexcept {
     fractionalTime -= ratio;
 
-    double phase = fractionalTime / ratio;
-    int phaseIdx = std::clamp(static_cast<int>(phase * PHASES), 0, PHASES - 1);
-
     double outSample = 0.0;
-    std::size_t readIdx = ringIndex + ringBufferSize - numInputTaps;
-    if (readIdx >= ringBufferSize) {
-        readIdx -= ringBufferSize;
-    }
+    if (silentSampleCount < numInputTaps) {
+        const int phaseIdx = std::clamp(static_cast<int>(fractionalTime * phaseScale), 0, PHASES - 1);
 
-    const double* tablePtr = firTable.data() + (static_cast<std::size_t>(phaseIdx) * numInputTaps);
-    const double* samplePtr = ringBuffer.data() + readIdx;
-    const double* const tableEnd = tablePtr + numInputTaps;
+        std::size_t readIdx = static_cast<std::size_t>(ringIndex) + ringBufferSize - numInputTaps;
+        if (readIdx >= ringBufferSize) {
+            readIdx -= ringBufferSize;
+        }
 
-    while (tablePtr != tableEnd) {
-        outSample += *samplePtr++ * *tablePtr++;
+        const float* const tablePtr = firTable.data() + (static_cast<std::size_t>(phaseIdx) * numInputTaps);
+        const float* const samplePtr = ringBuffer.data() + readIdx;
+
+        float acc0 = 0.0F;
+        float acc1 = 0.0F;
+        float acc2 = 0.0F;
+        float acc3 = 0.0F;
+        float acc4 = 0.0F;
+        float acc5 = 0.0F;
+        float acc6 = 0.0F;
+        float acc7 = 0.0F;
+        for (std::size_t i = 0; i < numInputTaps; i += 8U) {
+            acc0 += samplePtr[i + 0U] * tablePtr[i + 0U];
+            acc1 += samplePtr[i + 1U] * tablePtr[i + 1U];
+            acc2 += samplePtr[i + 2U] * tablePtr[i + 2U];
+            acc3 += samplePtr[i + 3U] * tablePtr[i + 3U];
+            acc4 += samplePtr[i + 4U] * tablePtr[i + 4U];
+            acc5 += samplePtr[i + 5U] * tablePtr[i + 5U];
+            acc6 += samplePtr[i + 6U] * tablePtr[i + 6U];
+            acc7 += samplePtr[i + 7U] * tablePtr[i + 7U];
+        }
+        outSample = static_cast<double>(((acc0 + acc1) + (acc2 + acc3)) + ((acc4 + acc5) + (acc6 + acc7)));
     }
 
     if (outputCount == outputBuffer.size()) [[unlikely]] {
-        const std::size_t outputBufferCapacity = outputBuffer.size();
-        const std::size_t mask = outputBufferCapacity - 1;
-        std::vector<double> expandedBuffer(outputBufferCapacity * 2);
-        double* const expData = expandedBuffer.data();
-        const double* const outData = outputBuffer.data();
-        for (std::size_t i = 0; i < outputCount; ++i) {
-            *(expData + i) = *(outData + ((outputReadIndex + i) & mask));
-        }
-        outputBuffer = std::move(expandedBuffer);
-        outputReadIndex = 0;
-        outputWriteIndex = outputCount;
+        outputReadIndex = static_cast<uint8_t>((outputReadIndex + 1U) & (outputBuffer.size() - 1U));
+    } else {
+        ++outputCount;
     }
-    const std::size_t mask = outputBuffer.size() - 1;
-    *(outputBuffer.data() + outputWriteIndex) = outSample;
-    outputWriteIndex = (outputWriteIndex + 1) & mask;
-    ++outputCount;
+    outputBuffer[outputWriteIndex] = outSample;
+    outputWriteIndex = static_cast<uint8_t>((outputWriteIndex + 1U) & (outputBuffer.size() - 1U));
 }
 
 } // namespace Hardware

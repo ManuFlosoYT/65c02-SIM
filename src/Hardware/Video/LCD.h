@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <functional>
 
 #include "Hardware/Core/IBusDevice.h"
@@ -8,8 +10,17 @@
 
 namespace Hardware {
 
-class LCD : public IBusDevice {
+class LCD final : public IBusDevice {
    public:
+    struct LCDSnapshot {
+        std::array<std::array<char, 16>, 2> screen{};
+        int cursorX = 0;
+        int cursorY = 0;
+        bool displayOn = false;
+        bool cursorOn = false;
+        bool initialized = false;
+    };
+
     LCD();
     void Reset() override;
 
@@ -24,6 +35,8 @@ class LCD : public IBusDevice {
 
     void SetOutputCallback(std::function<void(char)> callback);
 
+    [[nodiscard]] LCDSnapshot GetSnapshot() const noexcept;
+
     [[nodiscard]] const std::array<std::array<char, 16>, 2>& GetScreen() const;
 
     [[nodiscard]] bool IsInitialized() const;
@@ -34,20 +47,21 @@ class LCD : public IBusDevice {
     [[nodiscard]] int GetCursorY() const;
 
    private:
-    HD44780BusLatch busLatch;
-
+    std::function<void(char)> onChar;
     std::array<std::array<char, 16>, 2> screen;
-    int cursorX = 0;
-    int cursorY = 0;
-
+    HD44780BusLatch busLatch;
+    int8_t cursorX = 0;
+    int8_t cursorY = 0;
     bool display_on = true;
     bool cursor_on = false;
     bool cursor_increment = true;
 
-    std::function<void(char)> onChar;
+    alignas(64) std::atomic<uint32_t> snapshotSeq{0};
+    LCDSnapshot publishedSnapshot{};
 
     void WriteCharToScreen(char character);
     void HandleCommand(Byte cmd);
+    void PublishSnapshot() noexcept;
 };
 
 }  // namespace Hardware

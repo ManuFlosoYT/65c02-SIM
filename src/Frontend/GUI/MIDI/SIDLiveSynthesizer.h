@@ -9,34 +9,34 @@
 namespace GUI::MIDI {
 
 struct ActiveSIDVoice {
-    int index = 0;
-    int note = -1;
-    int channel = -1;
-    int program = 0;
-    MIDITrackRole role = MIDITrackRole::Harmony;
     double startTimeSec = 0.0;
-    bool active = false;
-    bool released = false;
     double releaseTimerSec = 0.0;
     double maxReleaseTimeSec = 0.05;
-    int priorityScore = 0;
-    std::uint32_t noteId = 0;
-    std::uint8_t waveMask = SID_WAVE_PULSE;
-    std::uint16_t pulseWidth = 0x0800;
-    int pwmDir = 1;
-    std::uint16_t features = 0;
-    bool isModulator = false;
-    int lfoCounter = 0;
-    int kickSlideStep = 0;
-    std::uint16_t kickBaseFreqHi = 0;
-    bool filterEnabled = false;
-    std::uint8_t filterMode = 0x10;
-    std::uint8_t filterRes = 0x30;
     double cutoffBaseHz = 1000.0;
     double filterSweepAmount = 0.0;
     double filterEnvDurSec = 0.15;
     double filterEnvTimerSec = 0.0;
+    int index = 0;
+    int note = -1;
+    int channel = -1;
+    int program = 0;
+    int priorityScore = 0;
+    std::uint32_t noteId = 0;
+    int pwmDir = 1;
+    int lfoCounter = 0;
+    int kickSlideStep = 0;
+    std::uint16_t pulseWidth = 0x0800;
+    std::uint16_t features = 0;
+    std::uint16_t kickBaseFreqHi = 0;
+    MIDITrackRole role = MIDITrackRole::Harmony;
+    std::uint8_t waveMask = SID_WAVE_PULSE;
+    std::uint8_t filterMode = 0x10;
+    std::uint8_t filterRes = 0x30;
     std::uint8_t filterEnvType = 0;
+    bool active = false;
+    bool released = false;
+    bool isModulator = false;
+    bool filterEnabled = false;
 };
 
 class SIDLiveSynthesizer {
@@ -82,7 +82,7 @@ class SIDLiveSynthesizer {
    private:
     void UpdateFilterRouting(Hardware::SID& sid);
 
-    std::array<ActiveSIDVoice, 3> voices_{{{0}, {1}, {2}}};
+    std::array<ActiveSIDVoice, 3> voices_{{{.index = 0}, {.index = 1}, {.index = 2}}};
     std::array<int, 25> sidRegCache_{
         {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
     bool isNTSC_ = true;

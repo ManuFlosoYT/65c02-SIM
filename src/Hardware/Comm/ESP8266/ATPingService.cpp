@@ -26,13 +26,13 @@ void ATPingService::StopPing() {
     }
 }
 
-void ATPingService::StartPing(const std::string& host) {
+void ATPingService::StartPing(std::string_view host) {
     StopPing();
     stopPing.store(false);
-    pingThread = std::thread(&ATPingService::PingTask, this, host);
+    pingThread = std::thread(&ATPingService::PingTask, this, std::string(host));
 }
 
-void ATPingService::PingTask(const std::string& host) {
+void ATPingService::PingTask(std::string host) {
     bool valid = true;
     for (char c : host) {
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) {

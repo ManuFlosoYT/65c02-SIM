@@ -1,11 +1,13 @@
 # GPU — Graphics Processor and VRAM Architecture
 
 **Source Files:**
-- Header: [`src/Hardware/Video/GPU.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/GPU.h)
-- Implementation: [`src/Hardware/Video/GPU.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/GPU.cpp)
-- Raster Timing: [`src/Hardware/Video/RasterTimingGenerator.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/RasterTimingGenerator.h)
-- microDOS Subclass: [`src/Hardware/Video/MicroDosGPU.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/MicroDosGPU.h) / [`src/Hardware/Video/MicroDosGPU.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/MicroDosGPU.cpp)
-- Asset Tools: [`tools/gpu/image-to-bin.py`](file:///home/manu/Documents/GitHub/65c02-SIM/tools/gpu/image-to-bin.py), [`tools/gpu/64-color.act`](file:///home/manu/Documents/GitHub/65c02-SIM/tools/gpu/64-color.act)
+- Header: [`src/Hardware/Video/GPU.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/GPU.h)
+- Implementation: [`src/Hardware/Video/GPU.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/GPU.cpp)
+- Raster Timing: [`src/Hardware/Video/RasterTimingGenerator.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/RasterTimingGenerator.h)
+- microDOS Subclass: [`src/Hardware/Video/MicroDosGPU.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/MicroDosGPU.h) / [`src/Hardware/Video/MicroDosGPU.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/MicroDosGPU.cpp)
+- PS/2 Mouse Controller: [`src/Hardware/Comm/PS2MouseController.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/PS2MouseController.h)
+- Character LCD: [`src/Hardware/Video/LCD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.h) / [`src/Hardware/Video/LCD.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.cpp) / [`src/Hardware/Video/HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h)
+- Asset Tools: [`tools/gpu/image-to-bin.py`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/gpu/image-to-bin.py), [`tools/gpu/64-color.act`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/gpu/64-color.act)
 
 ---
 
@@ -143,12 +145,13 @@ The conversion script automatically scales the input image to $100 \times 75$ pi
 
 ### 5.1 Scanning Engine (`RasterTimingGenerator`)
 
-The GPU advances its internal electron beam counter once per system clock tick via `GPU::Clock()`:
+[`RasterTimingGenerator`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/RasterTimingGenerator.h) packs the entire raster state into **4 bytes** (`ticksToNextEvent`, `isBlanking`, `pixelY`, `isYDrawing`) and advances via a single `uint8_t` countdown (`--ticksToNextEvent == 0` `[[unlikely]]`) per system clock tick in `GPU::Clock()`. `GetPixelX()` is derived on demand rather than incremented every cycle:
+`GetPixelX() = (isBlanking ? DISPLAY_WIDTH : VRAM_WIDTH) - ticksToNextEvent`.
 
-1. **Active Scanline:** For lines $Y \in [0, 63]$, pixels $X \in [0, 99]$ are actively drawn (`isBlanking = false`).
-2. **Horizontal Blanking (H-Blank):** When $X$ reaches 100, `isBlanking` asserts `true` for 32 clock cycles until $X = 132$. The beam then resets to $X = 0$ and increments $Y$.
-3. **Vertical Blanking (V-Blank):** When $Y$ advances to `VRAM_HEIGHT_DRAWABLE_BY_CPU` (row 64), `isYDrawing` becomes `false` and `isBlanking` remains `true` continuously for lines 64 through 77.
-4. **Frame Retrace:** When $Y$ reaches `DISPLAY_HEIGHT` (line 78), $Y$ resets to 0 and active drawing resumes.
+1. **Active Scanline:** For lines $Y \in [0, 63]$, pixels $X \in [0, 99]$ are actively drawn (`isBlanking = false`, `ticksToNextEvent` counts down from `100`).
+2. **Horizontal Blanking (H-Blank):** When `ticksToNextEvent` hits `0` at $X = 100$, `isBlanking` asserts `true` and reloads `ticksToNextEvent` with `32` (`DISPLAY_WIDTH - VRAM_WIDTH`). On the next `0`, `pixelY` increments.
+3. **Vertical Blanking (V-Blank):** When `pixelY` advances to `VRAM_HEIGHT_DRAWABLE_BY_CPU` (row 64), `isYDrawing` becomes `false` and `isBlanking` remains `true` continuously across `ticksToNextEvent = 132` (`DISPLAY_WIDTH`) for lines 64 through 77.
+4. **Frame Retrace:** When `pixelY` reaches `DISPLAY_HEIGHT` (line 78), `pixelY` resets to `0`, `isYDrawing` becomes `true`, and active drawing resumes.
 
 ### 5.2 CPU Wait States (`BlocksCPU()`)
 
@@ -184,24 +187,17 @@ The emulator includes a slow-motion beam debug mode (`rasterBeamSlowMotion`). Wh
 
 ---
 
-## 6. VRAM Dirty Tracking & Rendering Pipeline
+## 6. Cache-Line Isolation, Triple Buffering & Rendering Pipeline
 
-To sustain 60+ FPS without draining host CPU/GPU bandwidth, the GPU implements lock-free atomic dirty tracking:
+To sustain 60+ FPS with zero bus-write atomic overhead or host/emulator tearing, `GPU` isolates emulation-thread and UI-thread state across cache lines (`alignas(64)`) and publishes frames through a **lock-free triple-buffered `VRAMBuffer`**:
 
-```cpp
-mutable std::atomic<bool> vramDirty{true};
+- **Emulation-Thread Write Fast Path:** `GPU::Write()` sets a non-atomic thread-local `vramDirtyLocal = true` flag—avoiding cross-core cache-line bouncing on pixel writes.
+- **Triple-Buffer Slots (`tripleBuffers[3]`):**
+  - `backSlot` (`alignas(64)`): Producer-owned buffer filled by `PublishFrameIfDirty()` via `std::memcpy` when `vramDirtyLocal` is set, then swapped into `readySlot` (`std::atomic<uint8_t>`) while incrementing `vramVersion` (`std::atomic<uint32_t>`).
+  - `readySlot`, `vramVersion`, `beamSnapshot` (`alignas(64)`): Shared atomic handoff words (`beamSnapshot` packs `pixelX`, `pixelY`, and `isBlanking` into 32 bits for lock-free reads via `GetBeamSnapshot()`).
+  - `frontSlot`, `lastAcquiredVersion`, `lastConsumedVersion` (`alignas(64)`): Consumer-owned state; `AcquireLatestFrame()` swaps `frontSlot` with `readySlot` only when `GetVRAMVersion()` has advanced.
 
-void Write(Word addr, Byte val) {
-    Byte x = addr & 0x7F;
-    Byte y = (addr >> 7) & 0x7F;
-    if (x < VRAM_WIDTH && y < VRAM_HEIGHT) {
-        vram[y][x] = val;
-        vramDirty.store(true, std::memory_order_relaxed);
-    }
-}
-```
-
-The host GUI checks `gpu.ConsumeVRAMDirty()` at the beginning of each frame. If `false`, host texture re-upload is skipped entirely. If `true`, `VRAMImageIO::ConvertVRAMToRGB()` converts the raw 64-color bytes into an uncompressed 24-bit RGB pixel buffer ($100 \times 75 \times 3$ bytes) and streams it via `glTexSubImage2D` directly into an OpenGL 2D texture.
+At the beginning of each host frame, the GUI polls `GetVRAMVersion()` / `ConsumeVRAMDirty()`. If unchanged, OpenGL texture re-upload is skipped entirely; otherwise `AcquireLatestFrame()` retrieves the latest consistent `VRAMBuffer`, converts the 64-color bytes into 24-bit RGB ($100 \times 75 \times 3$ bytes), and streams it via `glTexSubImage2D`.
 
 ---
 
@@ -222,11 +218,25 @@ Depending on the bus mapping:
 
 Software can poll mouse coordinates directly from memory without requiring an interrupt service routine!
 
+### 7.1 Lock-Free Mouse Synchronization & Clock Fast Path
+
+- **Packed Atomic Handoff (`hostMousePacked`):** Host mouse coordinates and button state are packed into a single `alignas(64) std::atomic<uint32_t> hostMousePacked` (bits `[7:0]` = X, `[15:8]` = Y, `[18:16]` = buttons, `[31:24]` = non-zero wrap-around sequence counter) by `UpdateHostMouse()`. This guarantees tear-free cross-thread updates and eliminates per-cycle `LOCK XCHG` atomic exchanges.
+- **Inline Fast Path (`MicroDosGPU::Clock`):** Calls `GPU::Clock()` and checks a single `[[unlikely]]` guard (`!mouse.IsStreamMode() || hostMousePacked != lastAppliedMousePacked || mouse.IsDirty() || burstStep != 0 || !fpgaRw`). During idle steady-state cycles, mouse simulation and burst state are skipped completely; only active mouse events enter `[[gnu::noinline, gnu::cold]] ClockMouseSlowPath()`.
+
 ---
 
-## 8. Programming Examples
+## 8. Character LCD Snapshot Synchronization (`LCD`)
 
-### 8.1 65c02 Assembly: Plotting a Pixel
+The 16×2 HD44780 character LCD ([`LCD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.h), clocked via `VIA` Port B through [`HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h)) publishes display updates to the GUI thread using a **lock-free seqlock**:
+- `publishedSnapshot` stores an `LCDSnapshot` (`screen`, `cursorX`, `cursorY`, `displayOn`, `cursorOn`, `initialized`), guarded by `alignas(64) std::atomic<uint32_t> snapshotSeq`.
+- Whenever `Update()` or `Reset()` mutates display state, `PublishSnapshot()` brackets the copy with odd/even `snapshotSeq` increments.
+- The UI thread calls `LCD::GetSnapshot()` to obtain a consistent, tear-free `LCDSnapshot` without mutex contention.
+
+---
+
+## 9. Programming Examples
+
+### 9.1 65c02 Assembly: Plotting a Pixel
 
 ```assembly
 ; =====================================================================
@@ -264,7 +274,7 @@ PlotPixel:
     RTS
 ```
 
-### 8.2 C Example: Clearing the Screen and Drawing a Box
+### 9.2 C Example: Clearing the Screen and Drawing a Box
 
 ```c
 #include <stdint.h>

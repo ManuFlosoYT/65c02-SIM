@@ -33,7 +33,7 @@ public:
 private:
     static void SetFlags(CPU& cpu, Word res, Byte dato, Byte oldA);
     static void SetFlagsBCD(CPU& cpu, Word binaryRes, Byte dato, Byte oldA);
-    static Word ADC_Decimal(CPU& cpu, Byte dato);
+    [[gnu::cold]] static Word ADC_Decimal(CPU& cpu, Byte dato);
     static void DoADC(CPU& cpu, Byte dato);
 };
 
@@ -59,9 +59,9 @@ public:
     static void ExecuteIND_ZP(CPU& cpu, Bus& bus);
 
 private:
-    static void SetFlags(CPU& cpu, Word res, Byte dato, Byte oldA);
-    static void SetFlagsBCD(CPU& cpu, Word binaryRes, Byte dato, Byte oldA);
-    static Word SBC_Decimal(CPU& cpu, Byte dato);
+    static void SetFlags(CPU& cpu, unsigned res, Byte dato, Byte oldA);
+    static void SetFlagsBCD(CPU& cpu, unsigned binaryRes, Byte dato, Byte oldA);
+    [[gnu::cold]] static Word SBC_Decimal(CPU& cpu, Byte dato, unsigned binaryRes);
     static void DoSBC(CPU& cpu, Byte dato);
 };
 
@@ -159,18 +159,18 @@ namespace Hardware::Instructions {
 
 inline void ADC::SetFlags(CPU& cpu, Word res, Byte dato, Byte oldA) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
-    cpu.C = (res > 0xFF);
-    cpu.V = (~(oldA ^ dato) & (oldA ^ res) & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
+    cpu.C = static_cast<Byte>(res >> 8);
+    cpu.V = static_cast<Byte>((~(oldA ^ dato) & (oldA ^ res) & 0x80U) >> 7);
 }
 
 inline void ADC::SetFlagsBCD(CPU& cpu, Word binaryRes, Byte dato, Byte oldA) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
-    cpu.V = (~(oldA ^ dato) & (oldA ^ binaryRes) & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
+    cpu.V = static_cast<Byte>((~(oldA ^ dato) & (oldA ^ binaryRes) & 0x80U) >> 7);
 }
 
-inline Word ADC::ADC_Decimal(CPU& cpu, Byte dato) {
+[[gnu::cold]] inline Word ADC::ADC_Decimal(CPU& cpu, Byte dato) {
     Byte sumaNibbleBajo = (cpu.A & 0x0F) + (dato & 0x0F) + cpu.C;
     Byte sumaNibbleAlto = (cpu.A >> 4) + (dato >> 4);
 
@@ -183,22 +183,22 @@ inline Word ADC::ADC_Decimal(CPU& cpu, Byte dato) {
         sumaNibbleAlto += 6;
     }
 
-    return (sumaNibbleAlto << 4) | (sumaNibbleBajo & 0x0F);
+    return static_cast<Word>((sumaNibbleAlto << 4) | (sumaNibbleBajo & 0x0F));
 }
 
 inline void ADC::DoADC(CPU& cpu, Byte dato) {
-    Byte oldA = cpu.A;
-    if (cpu.D == 0) {
-        Word res = cpu.A + dato + cpu.C;
-        cpu.A = res;
+    const Byte oldA = cpu.A;
+    if (cpu.D == 0) [[likely]] {
+        const Word res = static_cast<Word>(oldA + dato + cpu.C);
+        cpu.A = static_cast<Byte>(res);
         SetFlags(cpu, res, dato, oldA);
     } else {
         if (cpu.cycleAccurate) {
             cpu.remainingCycles++;
         }
-        Word binaryRes = cpu.A + dato + cpu.C;
-        Word res = ADC_Decimal(cpu, dato);
-        cpu.A = res;
+        const Word binaryRes = static_cast<Word>(oldA + dato + cpu.C);
+        const Word res = ADC_Decimal(cpu, dato);
+        cpu.A = static_cast<Byte>(res);
         SetFlagsBCD(cpu, binaryRes, dato, oldA);
         cpu.C = (res > 0x99);
     }
@@ -236,7 +236,7 @@ template <bool Debug>
 inline void ADC::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     DoADC(cpu, dato);
 }
@@ -245,7 +245,7 @@ template <bool Debug>
 inline void ADC::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     DoADC(cpu, dato);
 }
@@ -264,7 +264,7 @@ inline void ADC::ExecuteINDY(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     Word baseAddr = cpu.ReadWordZP<Debug>(ZP_Dir, bus);
     Word effectiveAddr = baseAddr + cpu.Y;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     DoADC(cpu, dato);
 }
@@ -277,29 +277,25 @@ inline void ADC::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
     DoADC(cpu, dato);
 }
 
-inline void SBC::SetFlags(CPU& cpu, Word res, Byte dato, Byte oldA) {
+inline void SBC::SetFlags(CPU& cpu, unsigned res, Byte dato, Byte oldA) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
-    cpu.C = !(res > 0xFF);
-    cpu.V = ((oldA ^ res) & (oldA ^ dato) & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
+    cpu.C = static_cast<Byte>(res >> 8);
+    cpu.V = static_cast<Byte>(((oldA ^ res) & (oldA ^ dato) & 0x80U) >> 7);
 }
 
-inline void SBC::SetFlagsBCD(CPU& cpu, Word binaryRes, Byte dato, Byte oldA) {
+inline void SBC::SetFlagsBCD(CPU& cpu, unsigned binaryRes, Byte dato, Byte oldA) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
-    cpu.V = ((oldA ^ binaryRes) & (oldA ^ dato) & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
+    cpu.V = static_cast<Byte>(((oldA ^ binaryRes) & (oldA ^ dato) & 0x80U) >> 7);
 }
 
-inline Word SBC::SBC_Decimal(CPU& cpu, Byte dato) {
-    bool acarreoPrevio = cpu.C;
+[[gnu::cold]] inline Word SBC::SBC_Decimal(CPU& cpu, Byte dato, unsigned binaryRes) {
+    const int borrow = 1 - static_cast<int>(cpu.C);
+    cpu.C = static_cast<Byte>(binaryRes >> 8);
 
-    Word diferenciaBinariaCompleta = cpu.A - dato - (1 - (acarreoPrevio ? 1 : 0));
-
-    bool noHuboPrestamo = !(diferenciaBinariaCompleta > 0xFF);
-    cpu.C = noHuboPrestamo;
-
-    int diferenciaNibbleBajo = (cpu.A & 0x0F) - (dato & 0x0F) - (1 - (acarreoPrevio ? 1 : 0));
-    int diferenciaNibbleAlto = (cpu.A >> 4) - (dato >> 4);
+    int diferenciaNibbleBajo = static_cast<int>(cpu.A & 0x0F) - static_cast<int>(dato & 0x0F) - borrow;
+    int diferenciaNibbleAlto = static_cast<int>(cpu.A >> 4) - static_cast<int>(dato >> 4);
 
     if (diferenciaNibbleBajo < 0) {
         diferenciaNibbleBajo -= 6;
@@ -310,23 +306,22 @@ inline Word SBC::SBC_Decimal(CPU& cpu, Byte dato) {
         diferenciaNibbleAlto -= 6;
     }
 
-    Word resultadoFinal = ((diferenciaNibbleAlto & 0x0F) << 4) | (diferenciaNibbleBajo & 0x0F);
-    return resultadoFinal;
+    return static_cast<Word>(((diferenciaNibbleAlto & 0x0F) << 4) | (diferenciaNibbleBajo & 0x0F));
 }
 
 inline void SBC::DoSBC(CPU& cpu, Byte dato) {
-    Byte oldA = cpu.A;
-    if (cpu.D == 0) {
-        Word res = cpu.A - dato - (1 - cpu.C);
-        cpu.A = res;
+    const Byte oldA = cpu.A;
+    if (cpu.D == 0) [[likely]] {
+        const unsigned res = static_cast<unsigned>(oldA) + static_cast<Byte>(~dato) + cpu.C;
+        cpu.A = static_cast<Byte>(res);
         SetFlags(cpu, res, dato, oldA);
     } else {
         if (cpu.cycleAccurate) {
             cpu.remainingCycles++;
         }
-        Word binaryRes = cpu.A - dato - (1 - cpu.C);
-        Word res = SBC_Decimal(cpu, dato);
-        cpu.A = res;
+        const unsigned binaryRes = static_cast<unsigned>(oldA) + static_cast<Byte>(~dato) + cpu.C;
+        const Word res = SBC_Decimal(cpu, dato, binaryRes);
+        cpu.A = static_cast<Byte>(res);
         SetFlagsBCD(cpu, binaryRes, dato, oldA);
     }
 }
@@ -363,7 +358,7 @@ template <bool Debug>
 inline void SBC::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     DoSBC(cpu, dato);
 }
@@ -372,7 +367,7 @@ template <bool Debug>
 inline void SBC::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     DoSBC(cpu, dato);
 }
@@ -391,7 +386,7 @@ inline void SBC::ExecuteINDY(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     Word baseAddr = cpu.ReadWordZP<Debug>(ZP_Dir, bus);
     Word effectiveAddr = baseAddr + cpu.Y;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     DoSBC(cpu, dato);
 }
@@ -405,9 +400,10 @@ inline void SBC::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 }
 
 inline void CMP::SetFlags(CPU& cpu, Byte dato) {
-    cpu.C = (cpu.A >= dato);
-    cpu.Z = (cpu.A == dato);
-    cpu.N = ((cpu.A - dato) & 0b10000000) > 0;
+    const unsigned diff = static_cast<unsigned>(cpu.A) - dato;
+    cpu.C = (diff < 0x100U);
+    cpu.Z = (diff == 0);
+    cpu.N = static_cast<Byte>((diff >> 7) & 1U);
 }
 
 template <bool Debug>
@@ -447,7 +443,7 @@ inline void CMP::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -460,7 +456,7 @@ inline void CMP::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -486,7 +482,7 @@ inline void CMP::ExecuteINDY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.ReadWordZP<Debug>(ZP_Dir, bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     SetFlags(cpu, dato);
@@ -503,9 +499,10 @@ inline void CMP::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 }
 
 inline void CPX::SetFlags(CPU& cpu, Byte dato) {
-    cpu.C = (cpu.X >= dato);
-    cpu.Z = (cpu.X == dato);
-    cpu.N = ((cpu.X - dato) & 0b10000000) > 0;
+    const unsigned diff = static_cast<unsigned>(cpu.X) - dato;
+    cpu.C = (diff < 0x100U);
+    cpu.Z = (diff == 0);
+    cpu.N = static_cast<Byte>((diff >> 7) & 1U);
 }
 
 template <bool Debug>
@@ -532,9 +529,10 @@ inline void CPX::ExecuteABS(CPU& cpu, Bus& bus) {
 }
 
 inline void CPY::SetFlags(CPU& cpu, Byte dato) {
-    cpu.C = (cpu.Y >= dato);
-    cpu.Z = (cpu.Y == dato);
-    cpu.N = ((cpu.Y - dato) & 0b10000000) > 0;
+    const unsigned diff = static_cast<unsigned>(cpu.Y) - dato;
+    cpu.C = (diff < 0x100U);
+    cpu.Z = (diff == 0);
+    cpu.N = static_cast<Byte>((diff >> 7) & 1U);
 }
 
 template <bool Debug>
@@ -562,13 +560,14 @@ inline void CPY::ExecuteABS(CPU& cpu, Bus& bus) {
 
 inline void INC::SetFlags(CPU& cpu, Byte val) {
     cpu.Z = (val == 0);
-    cpu.N = (val & 0b10000000) > 0;
+    cpu.N = val >> 7;
 }
 
 template <bool Debug>
 inline void INC::ExecuteAccumulator(CPU& cpu, Bus& bus) {
-    cpu.A++;
-    SetFlags(cpu, cpu.A);
+    const Byte res = static_cast<Byte>(cpu.A + 1);
+    cpu.A = res;
+    SetFlags(cpu, res);
 }
 
 template <bool Debug>
@@ -576,8 +575,8 @@ inline void INC::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
     dato++;
-    bus.Write<Debug>(ZP_Dir, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
@@ -586,8 +585,8 @@ inline void INC::ExecuteZPX(CPU& cpu, Bus& bus) {
     ZP_Dir += cpu.X;
     Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
     dato++;
-    bus.Write<Debug>(ZP_Dir, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
@@ -595,30 +594,31 @@ inline void INC::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = cpu.FetchWord<Debug>(bus);
     Byte dato = cpu.ReadByte<Debug>(Dir, bus);
     dato++;
-    bus.Write<Debug>(Dir, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(Dir, dato);
 }
 
 template <bool Debug>
 inline void INC::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     dato++;
-    bus.Write<Debug>(effectiveAddr, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(effectiveAddr, dato);
 }
 
 inline void DEC::SetFlags(CPU& cpu, Byte val) {
     cpu.Z = (val == 0);
-    cpu.N = (val & 0b10000000) > 0;
+    cpu.N = val >> 7;
 }
 
 template <bool Debug>
 inline void DEC::ExecuteAccumulator(CPU& cpu, Bus& bus) {
-    cpu.A--;
-    SetFlags(cpu, cpu.A);
+    const Byte res = static_cast<Byte>(cpu.A - 1);
+    cpu.A = res;
+    SetFlags(cpu, res);
 }
 
 template <bool Debug>
@@ -626,8 +626,8 @@ inline void DEC::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
     dato--;
-    bus.Write<Debug>(ZP_Dir, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
@@ -636,8 +636,8 @@ inline void DEC::ExecuteZPX(CPU& cpu, Bus& bus) {
     ZP_Dir += cpu.X;
     Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
     dato--;
-    bus.Write<Debug>(ZP_Dir, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
@@ -645,19 +645,19 @@ inline void DEC::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = cpu.FetchWord<Debug>(bus);
     Byte dato = cpu.ReadByte<Debug>(Dir, bus);
     dato--;
-    bus.Write<Debug>(Dir, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(Dir, dato);
 }
 
 template <bool Debug>
 inline void DEC::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
     Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
     dato--;
-    bus.Write<Debug>(effectiveAddr, dato);
     SetFlags(cpu, dato);
+    bus.Write<Debug>(effectiveAddr, dato);
 }
 
 }  // namespace Hardware::Instructions

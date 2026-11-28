@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace System::Hardware::Scripting::Lang {
@@ -43,13 +44,13 @@ struct BreakCondition {
 };
 
 struct Breakpoint {
-    uint32_t id = 0;
+    uint64_t hitCount = 0;
     std::string label;
+    std::vector<BreakCondition> conditions;
+    uint32_t id = 0;
     bool enabled = true;
     bool hitOnce = false;
     LogicOp compoundOp = LogicOp::And;
-    std::vector<BreakCondition> conditions;
-    uint64_t hitCount = 0;
 
     [[nodiscard]] std::string Summary() const;
 };
@@ -69,9 +70,25 @@ class BreakpointConditionEvaluator {
     [[nodiscard]] bool CheckBreakpoint(const Breakpoint& breakpoint, const CPU& cpu, const Bus& bus,
                                        bool watchpointTriggered = false, uint16_t watchpointAddress = 0) const;
 
-    static bool Compare(CompareOp compareOp, uint16_t lhs, uint16_t rhs);
-    static bool ValidateExpression(const std::string& expr, std::string* outError = nullptr);
-    static std::shared_ptr<System::Hardware::Scripting::Lang::Expr> ParseExpression(const std::string& expr);
+    static constexpr bool Compare(CompareOp compareOp, uint16_t lhs, uint16_t rhs) noexcept {
+        switch (compareOp) {
+            case CompareOp::Equal:
+                return lhs == rhs;
+            case CompareOp::NotEqual:
+                return lhs != rhs;
+            case CompareOp::Less:
+                return lhs < rhs;
+            case CompareOp::LessEqual:
+                return lhs <= rhs;
+            case CompareOp::Greater:
+                return lhs > rhs;
+            case CompareOp::GreaterEqual:
+                return lhs >= rhs;
+        }
+        return false;
+    }
+    static bool ValidateExpression(std::string_view expr, std::string* outError = nullptr);
+    static std::shared_ptr<System::Hardware::Scripting::Lang::Expr> ParseExpression(std::string_view expr);
     static std::string ConditionToString(const BreakCondition& cond);
     static std::string BreakpointSummary(const Breakpoint& bkpt);
 

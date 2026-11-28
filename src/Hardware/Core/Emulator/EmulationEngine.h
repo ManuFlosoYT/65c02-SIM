@@ -59,6 +59,8 @@ class EmulationEngine {
                      uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode);
     void HandleStop(int code);
     void CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck);
+    void CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck,
+                         std::chrono::high_resolution_clock::time_point now);
 
     [[nodiscard]] std::thread::id GetThreadId() const { return emulatorThread.get_id(); }
     [[nodiscard]] bool IsActuallyPaused() const { return isActuallyPaused.load(std::memory_order_relaxed); }

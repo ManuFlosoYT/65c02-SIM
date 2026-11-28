@@ -7,23 +7,6 @@
 
 namespace GUI::MIDI {
 
-namespace {
-
-struct PendingNoteOn {
-    std::uint32_t noteId = 0;
-    int channel = 0;
-    int program = 0;
-    int pitch = 60;
-    int velocity = 100;
-    double startSec = 0.0;
-    MIDITrackRole role = MIDITrackRole::Harmony;
-    std::uint8_t customWaveOverride = 0;
-    std::uint16_t features = 0;
-    int priority = 0;
-};
-
-}  // namespace
-
 void MIDISequencerTransport::Play(const MIDIProject& project) {
     playheadSeconds_ = project.BeatsToSeconds(playheadBeats_);
     playing_ = true;
@@ -60,11 +43,7 @@ void MIDISequencerTransport::SetLoopRegion(double startBeats, double endBeats) {
 
 void MIDISequencerTransport::StepSequencerSlice(Hardware::SID& sid, const MIDIProject& project,
                                                 double sliceStartSec, double sliceEndSec,
-                                                SIDLiveSynthesizer& synth) {
-    int mainChannel = -1;
-    int bassChannel = -1;
-    MIDIVoiceAllocator::DetectProjectChannels(project, mainChannel, bassChannel);
-
+                                                SIDLiveSynthesizer& synth, int mainChannel, int bassChannel) {
     bool anySolo = false;
     for (const auto& track : project.tracks) {
         if (track.solo) {
@@ -73,65 +52,95 @@ void MIDISequencerTransport::StepSequencerSlice(Hardware::SID& sid, const MIDIPr
         }
     }
 
-    std::vector<PendingNoteOn> pendingNoteOns;
+    pendingNoteOns_.clear();
 
     for (const auto& track : project.tracks) {
         const bool trackAudible = anySolo ? track.solo : !track.muted;
+        if (!trackAudible && activeSequenceNotes_.empty()) {
+            continue;
+        }
+        const bool isPercussion = (track.channel == 9 || track.role == MIDITrackRole::Percussion);
 
         for (const auto& note : track.notes) {
-            const double noteStartSec = project.BeatsToSeconds(note.startBeat);
-            double noteEndSec = project.BeatsToSeconds(note.startBeat + note.durationBeats);
-
-            const SIDPatchParams params = MIDISoundBank::GetInstrumentParams(
-                track.program, track.channel, note.pitch, note.velocity, sid.GetModel(), track.customWaveOverride);
-
-            if (track.channel == 9 || track.role == MIDITrackRole::Percussion) {
-                const double drumMaxEndSec = noteStartSec + static_cast<double>(params.maxDrumLengthSec);
-                noteEndSec = std::min(noteEndSec, drumMaxEndSec);
-            }
-
-            const auto activeIt = std::find(activeSequenceNotes_.begin(), activeSequenceNotes_.end(), note.id);
-            if (activeIt != activeSequenceNotes_.end()) {
-                if (!trackAudible || sliceEndSec >= noteEndSec) {
-                    activeSequenceNotes_.erase(activeIt);
-                    synth.TriggerVoiceNoteOffByNoteId(sid, note.id);
+            if (!activeSequenceNotes_.empty()) {
+                const auto activeIt =
+                    std::find(activeSequenceNotes_.begin(), activeSequenceNotes_.end(), note.id);
+                if (activeIt != activeSequenceNotes_.end()) {
+                    if (!trackAudible) {
+                        activeSequenceNotes_.erase(activeIt);
+                        synth.TriggerVoiceNoteOffByNoteId(sid, note.id);
+                        continue;
+                    }
+                    const double noteStartSec = project.BeatsToSeconds(note.startBeat);
+                    double noteEndSec = project.BeatsToSeconds(note.startBeat + note.durationBeats);
+                    if (isPercussion) {
+                        const SIDPatchParams& params = MIDISoundBank::GetInstrumentParams(
+                            track.program, track.channel, note.pitch, note.velocity, sid.GetModel(),
+                            track.customWaveOverride);
+                        const double drumMaxEndSec =
+                            noteStartSec + static_cast<double>(params.maxDrumLengthSec);
+                        noteEndSec = std::min(noteEndSec, drumMaxEndSec);
+                    }
+                    if (sliceEndSec >= noteEndSec) {
+                        activeSequenceNotes_.erase(activeIt);
+                        synth.TriggerVoiceNoteOffByNoteId(sid, note.id);
+                    }
+                    continue;
                 }
-                continue;
             }
 
             if (!trackAudible) {
                 continue;
             }
 
-            if (noteStartSec >= (sliceStartSec - 1e-6) && noteStartSec < (sliceEndSec - 1e-6) &&
-                sliceStartSec < noteEndSec) {
+            const double noteStartSec = project.BeatsToSeconds(note.startBeat);
+            if (noteStartSec < (sliceStartSec - 1e-6) || noteStartSec >= (sliceEndSec - 1e-6)) {
+                continue;
+            }
+
+            double noteEndSec = project.BeatsToSeconds(note.startBeat + note.durationBeats);
+            const SIDPatchParams& params = MIDISoundBank::GetInstrumentParams(
+                track.program, track.channel, note.pitch, note.velocity, sid.GetModel(),
+                track.customWaveOverride);
+
+            if (isPercussion) {
+                const double drumMaxEndSec =
+                    noteStartSec + static_cast<double>(params.maxDrumLengthSec);
+                noteEndSec = std::min(noteEndSec, drumMaxEndSec);
+            }
+
+            if (sliceStartSec < noteEndSec) {
                 const MIDITrackRole effectiveRole =
                     MIDIVoiceAllocator::ResolveTrackRole(track.role, track.channel, mainChannel, bassChannel);
                 PendingNoteOn item;
+                item.startSec = noteStartSec;
                 item.noteId = note.id;
                 item.channel = track.channel;
                 item.program = track.program;
                 item.pitch = note.pitch;
                 item.velocity = note.velocity;
-                item.startSec = noteStartSec;
-                item.role = effectiveRole;
-                item.customWaveOverride = track.customWaveOverride;
-                item.features = params.features;
                 item.priority =
                     MIDIVoiceAllocator::ComputeNotePriority(note.pitch, effectiveRole, false, track.channel);
-                pendingNoteOns.push_back(item);
+                item.features = params.features;
+                item.role = effectiveRole;
+                item.customWaveOverride = track.customWaveOverride;
+                pendingNoteOns_.push_back(item);
             }
         }
     }
 
-    std::sort(pendingNoteOns.begin(), pendingNoteOns.end(), [](const PendingNoteOn& a, const PendingNoteOn& b) {
+    if (pendingNoteOns_.empty()) {
+        return;
+    }
+
+    std::sort(pendingNoteOns_.begin(), pendingNoteOns_.end(), [](const PendingNoteOn& a, const PendingNoteOn& b) {
         if (std::abs(a.startSec - b.startSec) > 1e-6) {
             return a.startSec < b.startSec;
         }
         return a.priority > b.priority;
     });
 
-    for (const auto& item : pendingNoteOns) {
+    for (const auto& item : pendingNoteOns_) {
         const int voiceIdx = synth.AllocateVoice(item.pitch, item.channel, item.startSec, item.features, item.role,
                                                  mainChannel, bassChannel);
         if (voiceIdx >= 0) {
@@ -144,7 +153,7 @@ void MIDISequencerTransport::StepSequencerSlice(Hardware::SID& sid, const MIDIPr
 }
 
 void MIDISequencerTransport::AdvanceStep(Hardware::SID& sid, const MIDIProject& project, double stepSec,
-                                        SIDLiveSynthesizer& synth) {
+                                        SIDLiveSynthesizer& synth, int mainChannel, int bassChannel) {
     if (!playing_) {
         return;
     }
@@ -153,7 +162,7 @@ void MIDISequencerTransport::AdvanceStep(Hardware::SID& sid, const MIDIProject& 
     const double sliceStartSec = playheadSeconds_;
     const double sliceEndSec = sliceStartSec + stepSec;
 
-    StepSequencerSlice(sid, project, sliceStartSec, sliceEndSec, synth);
+    StepSequencerSlice(sid, project, sliceStartSec, sliceEndSec, synth, mainChannel, bassChannel);
 
     playheadSeconds_ = sliceEndSec;
     playheadBeats_ = project.SecondsToBeats(playheadSeconds_);

@@ -1,22 +1,24 @@
 #pragma once
 
-#include <SDL3/SDL.h>
-
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <iostream>
+#include <iosfwd>
+#include <memory>
 #include <mutex>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "Hardware/Core/IBusDevice.h"
+#include "Hardware/Core/SPSCQueue.h"
+#include "Hardware/Audio/ADSRBugMonitor.h"
 #include "Hardware/Audio/Oscillator.h"
 #include "Hardware/Audio/SIDFilter.h"
+#include "Hardware/Audio/SIDResampler.h"
 #include "Hardware/Audio/SIDAudioSink.h"
 #include "Hardware/Audio/SIDTrackerLogger.h"
-#include <memory>
 
 namespace Hardware {
 
@@ -30,7 +32,7 @@ struct SIDProfilingStats {
     std::uint64_t outputNanoseconds = 0;
 };
 
-class SID : public IBusDevice {
+class SID final : public IBusDevice {
    public:
     static constexpr int MAX_SID_VOICES = 3;
     static constexpr double SID_NATIVE_RATE = 1000000.0;
@@ -49,6 +51,7 @@ class SID : public IBusDevice {
     void Reset() override;
     Byte Read(Word addr) override;
     void Write(Word addr, Byte data) override;
+    void EnqueueUIWrite(Word addr, Byte data) noexcept;
     std::string GetName() const override;
 
     void EnableSound(bool enable);
@@ -63,28 +66,32 @@ class SID : public IBusDevice {
     bool SaveState(std::ostream& out) const override;
     bool LoadState(std::istream& inStream) override;
     void Clock() {
-        if (isDormant) [[likely]] {
+        if (isDormant.load(std::memory_order_relaxed)) [[likely]] {
             return;
         }
-        sidCycleAccumulator += static_cast<uint64_t>(SID_NATIVE_RATE);
-        while (sidCycleAccumulator >= cpuClockRateInt) {
-            sidCycleAccumulator -= cpuClockRateInt;
+        const uint64_t rate = cpuClockRateInt.load(std::memory_order_relaxed);
+        uint64_t acc = sidCycleAccumulator + static_cast<uint64_t>(SID_NATIVE_RATE);
+        while (acc >= rate) {
+            acc -= rate;
             ClockSlow();
         }
+        sidCycleAccumulator = acc;
     }
 
     void Clock(uint32_t cycles) {
-        if (isDormant) [[likely]] {
+        if (isDormant.load(std::memory_order_relaxed)) [[likely]] {
             return;
         }
-        sidCycleAccumulator += static_cast<uint64_t>(SID_NATIVE_RATE) * cycles;
-        while (sidCycleAccumulator >= cpuClockRateInt) {
-            sidCycleAccumulator -= cpuClockRateInt;
+        const uint64_t rate = cpuClockRateInt.load(std::memory_order_relaxed);
+        uint64_t acc = sidCycleAccumulator + (static_cast<uint64_t>(SID_NATIVE_RATE) * cycles);
+        while (acc >= rate) {
+            acc -= rate;
             ClockSlow();
         }
+        sidCycleAccumulator = acc;
     }
 
-    [[nodiscard]] bool IsDormant() const { return isDormant; }
+    [[nodiscard]] bool IsDormant() const { return isDormant.load(std::memory_order_relaxed); }
 
     void StartRecording(const std::string& filename);
     void StopRecording();
@@ -101,46 +108,63 @@ class SID : public IBusDevice {
     [[nodiscard]] bool IsVoiceSolo(int index) const;
     void GetAudioSnapshot(std::span<float> outBuffer) const;
     [[nodiscard]] const std::array<std::uint8_t, 0x20>& GetRegisters() const { return registers; }
-    [[nodiscard]] uint8_t GetRegister(size_t reg) const { return registers.at(reg & 0x1F); }
+    [[nodiscard]] uint8_t GetRegister(size_t reg) const { return registers[reg & 0x1FU]; }
     void GetTrackerLog(std::vector<SIDTrackerFrame>& outLog) const;
     void ClearTrackerLog();
+    void SetTrackerLoggingEnabled(bool enabled) noexcept;
 
    private:
-    std::array<std::uint8_t, 0x20> registers{};
-    std::array<Oscillator, MAX_SID_VOICES> voices{};
-    std::uint8_t volumeRegister{0};
-    bool soundEnabled = false;
-    bool emulationPaused = true;
-    
-    SIDModel model = SIDModel::MOS8580;
-    
+    struct UIWriteCommand {
+        Word addr = 0;
+        Byte data = 0;
+    };
+
+    // Hot CL 0 scalars
     uint64_t clockCounter = 0;
-    uint64_t dormantClockAnchor = 0;
-    bool isDormant = true;
-    double clockRate = SID_NATIVE_RATE;
     uint64_t sidCycleAccumulator = 0;
-    uint64_t cpuClockRateInt = 1000000;
-    
+    uint64_t nextTrackerFrameClock = 16666;
+    uint64_t dormantClockAnchor = 0;
+    std::atomic<uint64_t> cpuClockRateInt{1000000};
+    std::atomic<uint64_t> trackerFramePeriod{16666};
+    std::atomic<uint64_t> twoFramesClocks{33333};
+    std::atomic<bool> isDormant{true};
+    std::atomic<bool> soundEnabled{false};
+    std::atomic<bool> emulationPaused{true};
+    std::atomic<SIDModel> model{SIDModel::MOS8580};
+    std::atomic<bool> profilingEnabled{false};
+    std::atomic<uint8_t> effectiveVoiceMask{0x07};
+    std::uint8_t volumeRegister{0};
+    std::uint8_t filterFiltMask{0};
+
+    // Hot CL 1+ synthesis state
+    std::uint8_t filterMode = 0;
     uint8_t voice3OscOutput = 0;
     uint8_t voice3EnvOutput = 0;
+    std::atomic<bool> pendingResamplerClear{false};
+    std::atomic<bool> pendingDormantCheck{false};
+    std::atomic<bool> pendingModelSync{false};
 
-    std::uint8_t filterFiltMask = 0;
-    std::uint8_t filterMode = 0;
+    std::array<Oscillator, MAX_SID_VOICES> voices{};
     SIDFilter filter;
-
     SIDResampler resampler;
-    SIDAudioSink audioSink;
-    SIDTrackerLogger trackerLogger;
 
-    mutable std::mutex sidMutex;
-    bool profilingEnabled = false;
-    SIDProfilingStats profilingStats;
-
+    // Cold section isolated from 1 MHz synthesis cache lines
+    alignas(64) std::array<std::uint8_t, 0x20> registers{};
+    std::array<ADSRBugMonitor, MAX_SID_VOICES> adsrBugMonitors{};
+    SPSCQueue<UIWriteCommand, 64> uiWriteQueue;
     std::atomic<uint8_t> voiceMuteMask{0};
     std::atomic<uint8_t> voiceSoloMask{0};
+    SIDAudioSink audioSink;
+    SIDTrackerLogger trackerLogger;
+    mutable std::mutex sidMutex;
+    SIDProfilingStats profilingStats;
 
     template <bool Profiled>
     void ClockInternal();
+    template <bool Profiled, SIDModel Model>
+    void ClockModel();
+    void ProcessPendingUIWrites() noexcept;
+    void UpdateEffectiveVoiceMask() noexcept;
     void UpdateAudioState();
     void ClockSlow();
     void UpdateDormantState();
@@ -153,9 +177,16 @@ class SID : public IBusDevice {
 }  // namespace Hardware
 
 inline std::string Hardware::SID::GetName() const { return "SID"; }
-inline bool Hardware::SID::IsSoundEnabled() const { return soundEnabled; }
+inline bool Hardware::SID::IsSoundEnabled() const { return soundEnabled.load(std::memory_order_relaxed); }
 inline const Hardware::Oscillator& Hardware::SID::GetVoice(int index) const {
-    return voices.at(index % MAX_SID_VOICES);
+    return voices[static_cast<std::size_t>(index) % MAX_SID_VOICES];
+}
+
+inline void Hardware::SID::UpdateEffectiveVoiceMask() noexcept {
+    const uint8_t solo = voiceSoloMask.load(std::memory_order_relaxed) & 0x07U;
+    const uint8_t mute = voiceMuteMask.load(std::memory_order_relaxed) & 0x07U;
+    const uint8_t base = (solo != 0U) ? solo : 0x07U;
+    effectiveVoiceMask.store(static_cast<uint8_t>(base & ~mute), std::memory_order_release);
 }
 
 inline void Hardware::SID::SetVoiceMute(int index, bool mute) {
@@ -167,6 +198,7 @@ inline void Hardware::SID::SetVoiceMute(int index, bool mute) {
     } else {
         voiceMuteMask.fetch_and(static_cast<uint8_t>(~(1U << index)), std::memory_order_relaxed);
     }
+    UpdateEffectiveVoiceMask();
 }
 
 inline bool Hardware::SID::IsVoiceMuted(int index) const {
@@ -185,6 +217,7 @@ inline void Hardware::SID::SetVoiceSolo(int index, bool solo) {
     } else {
         voiceSoloMask.fetch_and(static_cast<uint8_t>(~(1U << index)), std::memory_order_relaxed);
     }
+    UpdateEffectiveVoiceMask();
 }
 
 inline bool Hardware::SID::IsVoiceSolo(int index) const {

@@ -2,7 +2,6 @@
 
 #include <filesystem>
 #include <iostream>
-#include <ranges>
 #include <stdexcept>
 #include <thread>
 
@@ -28,13 +27,14 @@ void SystemConfigurator::RegisterCartridgeDevice(Emulator& emu, const DeviceConf
     } else if (dev.name == "ESP8266") {
         emu.bus.RegisterDevice(dev.start, dev.end, &emu.esp8266, emu.cartridge.config.espEnabled.value_or(emu.espEnabled), true);
     } else if (dev.name == "GPU") {
-        emu.activeGpu = &emu.gpu;
+        emu.activeGpu.store(&emu.gpu, std::memory_order_relaxed);
         emu.bus.RegisterDevice(dev.start, dev.end, &emu.gpu, emu.cartridge.config.gpuEnabled.value_or(emu.gpuEnabled), true);
     } else if (dev.name == "microDOS-GPU") {
-        emu.activeGpu = &emu.microDosGpu;
+        emu.activeGpu.store(&emu.microDosGpu, std::memory_order_relaxed);
         emu.bus.RegisterDevice(dev.start, dev.end, &emu.microDosGpu, emu.cartridge.config.gpuEnabled.value_or(emu.gpuEnabled), true);
     } else if (dev.name == "LCD") {
         emu.bus.RegisterVirtualDevice(&emu.lcd, true);
+        emu.lcdEnabled = true;
     } else if (dev.name == "SD Card") {
         emu.bus.RegisterDevice(dev.start, dev.end, &emu.sdcard, emu.cartridge.config.sdEnabled.value_or(emu.sdEnabled), true);
         sdCustomMapped = true;
@@ -66,6 +66,7 @@ bool SystemConfigurator::RegisterCartridgeLayout(Emulator& emu) {
 
     if (!lcdCustomMapped) {
         emu.bus.RegisterVirtualDevice(&emu.lcd, true);
+        emu.lcdEnabled = true;
     }
 
     return true;
@@ -82,9 +83,10 @@ void SystemConfigurator::RegisterDefaultLayout(Emulator& emu) {
         emu.sidEnabled = emu.cartridge.config.sidEnabled.value_or(true);
     }
     emu.bus.RegisterDevice(0x4800, 0x481F, &emu.sid, emu.sidEnabled, true);
-    emu.activeGpu = &emu.gpu;
+    emu.activeGpu.store(&emu.gpu, std::memory_order_relaxed);
     emu.bus.RegisterDevice(0x2000, 0x3FFF, &emu.gpu, emu.cartridge.config.gpuEnabled.value_or(emu.gpuEnabled), true);
     emu.bus.RegisterVirtualDevice(&emu.lcd, true);
+    emu.lcdEnabled = true;
 }
 
 void SystemConfigurator::ResetHardwareDevices(Emulator& emu) {
@@ -99,11 +101,12 @@ void SystemConfigurator::ResetHardwareDevices(Emulator& emu) {
     emu.lcd.Reset();
     emu.sdcard.Reset();
     emu.esp8266.Reset();
+    emu.PublishActiveGpuFrame();
 }
 
 void SystemConfigurator::LoadCartridgeVRAMIfPresent(Emulator& emu) {
     if (emu.cartridge.loaded && !emu.cartridge.vramData.empty()) {
-        emu.activeGpu->LoadVRAM(emu.cartridge.vramData);
+        emu.activeGpu.load(std::memory_order_relaxed)->LoadVRAM(emu.cartridge.vramData);
     }
 }
 
@@ -136,6 +139,7 @@ void SystemConfigurator::SetupHardware(Emulator& emu) {
     emu.bus.ClearDevices();
     emu.bus.Init();
     emu.watchpointWriteHookInstalled = false;
+    emu.lcdEnabled = false;
     emu.cpu.SetProfiler(&emu.subroutineProfiler);
     emu.subroutineProfiler.Reset();
     emu.cpu.Reset();

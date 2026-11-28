@@ -1,34 +1,43 @@
 #include "Lexer.h"
 #include <charconv>
-#include <unordered_map>
 
 namespace System::Hardware::Scripting::Lang {
 
-TokenType Lexer::getKeywordType(const std::string& text) {
-    static const std::unordered_map<std::string, TokenType> keywords = {
-        {"let", TokenType::Let},
-        {"if", TokenType::If},
-        {"else", TokenType::Else},
-        {"while", TokenType::While},
-        {"break", TokenType::Break},
-        {"continue", TokenType::Continue},
-        {"true", TokenType::True},
-        {"false", TokenType::False},
-        {"print", TokenType::Print},
-        {"changed", TokenType::Changed}
-    };
-
-    auto it = keywords.find(text);
-    if (it != keywords.end()) {
-        return it->second;
+TokenType Lexer::getKeywordType(std::string_view text) {
+    switch (text.size()) {
+        case 2:
+            if (text == "if") return TokenType::If;
+            break;
+        case 3:
+            if (text == "let") return TokenType::Let;
+            break;
+        case 4:
+            if (text == "else") return TokenType::Else;
+            if (text == "true") return TokenType::True;
+            break;
+        case 5:
+            if (text == "while") return TokenType::While;
+            if (text == "break") return TokenType::Break;
+            if (text == "false") return TokenType::False;
+            if (text == "print") return TokenType::Print;
+            break;
+        case 7:
+            if (text == "changed") return TokenType::Changed;
+            break;
+        case 8:
+            if (text == "continue") return TokenType::Continue;
+            break;
+        default:
+            break;
     }
     return TokenType::Identifier;
 }
 
-Lexer::Lexer(std::string source) : source(std::move(source)) {}
+Lexer::Lexer(std::string_view source) : source(source) {}
 
 std::vector<Token> Lexer::scanTokens() {
     tokens.clear();
+    tokens.reserve(source.size() / 4 + 4);
     start = 0;
     current = 0;
     line = 1;
@@ -47,7 +56,7 @@ std::vector<Token> Lexer::scanTokens() {
     }
 
     tokens.emplace_back(TokenType::Eof, "", line, columnCurrent);
-    return tokens;
+    return std::move(tokens);
 }
 
 void Lexer::scanToken() {
@@ -172,7 +181,7 @@ void Lexer::stringToken() {
 
     advance();
 
-    std::string value = source.substr(start + 1, current - start - 2);
+    std::string_view value = source.substr(start + 1, current - start - 2);
     tokens.push_back(makeToken(TokenType::String, value));
 }
 
@@ -191,33 +200,33 @@ void Lexer::numberToken() {
         }
     }
 
-    std::string numStr = source.substr(start, current - start);
+    std::string_view numView = source.substr(start, current - start);
     int64_t val = 0;
-    std::string_view literalView = (base == 16) ? std::string_view(numStr).substr(2) : std::string_view(numStr);
+    std::string_view literalView = (base == 16) ? numView.substr(2) : numView;
     
     if (!ParseIntegerLiteral(literalView, base, val)) {
         tokens.push_back(errorToken(base == 16 ? "Invalid hex number format." : "Invalid decimal number format."));
         return;
     }
 
-    tokens.emplace_back(TokenType::Number, numStr, line, columnStart, val);
+    tokens.emplace_back(TokenType::Number, std::string(numView), line, columnStart, val);
 }
 
 void Lexer::hexDollarToken() {
     while (isDigit(peek()) || (peek() >= 'a' && peek() <= 'f') || (peek() >= 'A' && peek() <= 'F')) {
         advance();
     }
-    std::string numStr = source.substr(start, current - start);
-    if (numStr.size() <= 1) {
+    std::string_view numView = source.substr(start, current - start);
+    if (numView.size() <= 1) {
         tokens.push_back(errorToken("Expect hex digits after '$'."));
         return;
     }
     int64_t val = 0;
-    if (!ParseIntegerLiteral(std::string_view(numStr).substr(1), 16, val)) {
+    if (!ParseIntegerLiteral(numView.substr(1), 16, val)) {
         tokens.push_back(errorToken("Invalid hex number format."));
         return;
     }
-    tokens.emplace_back(TokenType::Number, numStr, line, columnStart, val);
+    tokens.emplace_back(TokenType::Number, std::string(numView), line, columnStart, val);
 }
 
 void Lexer::identifierToken() {
@@ -225,8 +234,8 @@ void Lexer::identifierToken() {
         advance();
     }
 
-    std::string text = source.substr(start, current - start);
-    tokens.emplace_back(makeToken(getKeywordType(text), text));
+    std::string_view text = source.substr(start, current - start);
+    tokens.push_back(makeToken(getKeywordType(text), text));
 }
 
 bool Lexer::isAlpha(char c) {
@@ -244,15 +253,15 @@ bool Lexer::isAlphaNumeric(char c) {
 }
 
 Token Lexer::makeToken(TokenType type) const {
-    return {type, source.substr(start, current - start), line, columnStart};
+    return {type, std::string(source.substr(start, current - start)), line, columnStart};
 }
 
-Token Lexer::makeToken(TokenType type, const std::string& text) const {
-    return {type, text, line, columnStart};
+Token Lexer::makeToken(TokenType type, std::string_view text) const {
+    return {type, std::string(text), line, columnStart};
 }
 
-Token Lexer::errorToken(const std::string& message) const {
-    return {TokenType::Error, message, line, columnStart};
+Token Lexer::errorToken(std::string_view message) const {
+    return {TokenType::Error, std::string(message), line, columnStart};
 }
 
 } // namespace System::Hardware::Scripting::Lang

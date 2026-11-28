@@ -2,6 +2,7 @@
 #include "Hardware/Core/Bus.h"
 
 #include <algorithm>
+#include <string_view>
 
 namespace Control {
 
@@ -26,7 +27,7 @@ std::uint16_t ReadNumber(ScanType type, std::uint16_t addr, const ReadFn& read) 
     return static_cast<std::uint16_t>(low | (read(static_cast<std::uint16_t>(addr + 1)) << 8U));
 }
 
-bool MatchesText(const std::string& text, std::uint16_t addr, const ReadFn& read) {
+bool MatchesText(std::string_view text, std::uint16_t addr, const ReadFn& read) {
     for (std::size_t i = 0; i < text.size(); ++i) {
         if (read(static_cast<std::uint16_t>(addr + i)) != static_cast<std::uint8_t>(text[i])) {
             return false;
@@ -41,8 +42,14 @@ std::vector<ScanCandidate> FirstScan(const ScanQuery& query, std::uint16_t start
                                      const ReadFn& read) {
     std::vector<ScanCandidate> result;
     const std::size_t size = ScanSize(query);
-    if (size == 0) {
+    if (size == 0 || start > end || static_cast<std::size_t>(end - start) + 1 < size) {
         return result;
+    }
+    const std::size_t totalAddresses = static_cast<std::size_t>(end - start) - size + 2;
+    if (unknown && query.type != ScanType::String) {
+        result.reserve(totalAddresses);
+    } else {
+        result.reserve(std::min<std::size_t>(totalAddresses, 256));
     }
     for (std::size_t addr = start; addr + size - 1 <= end; ++addr) {
         auto address = static_cast<std::uint16_t>(addr);

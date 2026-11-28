@@ -10,13 +10,14 @@ namespace Hardware {
 
 struct DecodedInstruction {
     uint16_t address = 0;
+    uint16_t operandValue = 0;
     uint8_t opcode = 0;
     uint8_t size = 1;
     AddressingMode mode = AddressingMode::Implied;
-    uint16_t operandValue = 0;
-    bool hasOperand = false;
     bool isDataByte = false;
 };
+
+static_assert(sizeof(DecodedInstruction) == 8);
 
 struct DisassembledInstruction {
     std::string address;
@@ -31,7 +32,7 @@ struct DisassembledInstruction {
 
 class Disassembler {
 public:
-    static DecodedInstruction DecodeInstruction(const Bus& bus, uint16_t addr);
+    static DecodedInstruction DecodeInstruction(const Bus& bus, uint16_t addr) noexcept;
     static DisassembledInstruction Disassemble(const Bus& bus, uint16_t addr);
 };
 

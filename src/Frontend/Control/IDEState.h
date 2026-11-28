@@ -14,11 +14,11 @@ enum class IDEMode : std::uint8_t {
 };
 
 struct IDEState {
-    bool open = false;
     std::string code;
     std::string outputLog;
     std::string currentFilePath;
     std::vector<uint8_t> exportBinary;
+    bool open = false;
     bool isCMode = true;
     IDEMode mode = IDEMode::C;
 };

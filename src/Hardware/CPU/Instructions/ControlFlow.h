@@ -136,5 +136,26 @@ inline void WAI::Execute(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void STP::Execute(CPU& cpu, Bus& bus) {}
 
+template <bool Debug>
+inline void JSR::Execute(CPU& cpu, Bus& bus) {
+    Word Dir = cpu.FetchWord<Debug>(bus);
+    Word RetDir = cpu.PC - 1;
+
+    cpu.TraceJSR<Debug>(Dir, RetDir);
+
+    cpu.PushWord<Debug>(RetDir, bus);
+
+    cpu.PC = Dir;
+    cpu.UpdatePagePtr(bus);
+}
+
+template <bool Debug>
+inline void RTS::Execute(CPU& cpu, Bus& bus) {
+    cpu.TraceRTS<Debug>();
+    Word dir = cpu.PopWord<Debug>(bus) + 1;
+    cpu.PC = dir;
+    cpu.UpdatePagePtr(bus);
+}
+
 }  // namespace Hardware::Instructions
 

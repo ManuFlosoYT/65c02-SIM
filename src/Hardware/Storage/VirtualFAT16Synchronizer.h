@@ -14,7 +14,7 @@ class VirtualFAT16Synchronizer {
 public:
     static std::filesystem::path PathFromUtf8(std::string_view str);
     static bool IsProtectedHostPath(const std::filesystem::path& canPath);
-    static std::string GenerateSFN(const std::string& filename, std::set<std::string>& used_sfns);
+    static std::string GenerateSFN(std::string_view filename, std::set<std::string>& used_sfns);
 
     static void InitializeDiskLayout(std::vector<uint8_t>& virtual_disk);
 

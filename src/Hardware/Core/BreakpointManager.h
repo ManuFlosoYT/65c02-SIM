@@ -1,11 +1,12 @@
 #pragma once
+#include <array>
 #include <atomic>
-#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Hardware/Core/BreakpointConditionEvaluator.h"
@@ -37,11 +38,14 @@ class BreakpointManager {
     void NotifyWrite(uint16_t address, uint8_t value);
     void ClearWatchpointHit();
 
-    [[nodiscard]] bool HasAnyBreakpointsFast() const { return hasAnyBreakpoints.load(std::memory_order_relaxed); }
-    [[nodiscard]] bool HasComplexBreakpoints() const { return hasComplexBreakpoints.load(std::memory_order_relaxed); }
-    [[nodiscard]] bool IsPCBreakpoint(uint16_t address) const { return fastPathBreakpoints.test(address); }
+    [[nodiscard]] bool HasAnyBreakpointsFast() const noexcept { return hasAnyBreakpoints.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool HasComplexBreakpoints() const noexcept { return hasComplexBreakpoints.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool IsPCBreakpoint(uint16_t address) const noexcept {
+        return (pcBreakpointMask[address >> 6].load(std::memory_order_relaxed) & (1ULL << (address & 63U))) != 0;
+    }
+    [[nodiscard]] uint64_t GetVersion() const noexcept { return version.load(std::memory_order_acquire); }
 
-    static bool ValidateExpression(const std::string& expr, std::string* outError = nullptr) {
+    static bool ValidateExpression(std::string_view expr, std::string* outError = nullptr) {
         return BreakpointConditionEvaluator::ValidateExpression(expr, outError);
     }
 
@@ -50,25 +54,23 @@ class BreakpointManager {
    private:
     void UpdateFastPath();
 
-    mutable std::recursive_mutex bpMutex;
-    std::vector<Breakpoint> breakpoints;
-    uint32_t nextId = 1;
-
-    std::atomic<bool> hasAnyBreakpoints{false};
+    // Hot read-mostly state isolated from bpMutex and mutated vectors
+    alignas(64) std::atomic<bool> hasAnyBreakpoints{false};
     std::atomic<bool> hasComplexBreakpoints{false};
     std::atomic<bool> hasWatchpoints{false};
-    std::bitset<65536> fastPathBreakpoints;
+    std::atomic<uint64_t> version{0};
+    std::array<std::atomic<uint64_t>, 1024> pcBreakpointMask{};
+    std::array<std::atomic<uint64_t>, 1024> watchpointWriteMask{};
+
+    alignas(64) mutable std::mutex bpMutex;
+    std::vector<Breakpoint> breakpoints;
     std::vector<std::size_t> simplePCBreakpointIndices;
     std::vector<std::size_t> complexBreakpointIndices;
-
-    bool watchpointTriggered = false;
+    uint32_t nextId = 1;
     uint16_t watchpointAddress = 0;
+    bool watchpointTriggered = false;
 
     mutable BreakpointConditionEvaluator conditionEvaluator;
-
-    [[nodiscard]] bool EvaluateCondition(const BreakCondition& cond, const CPU& cpu, const Bus& bus) const;
-    [[nodiscard]] bool CheckBreakpoint(const Breakpoint& breakpoint, const CPU& cpu, const Bus& bus) const;
-    static bool Compare(CompareOp compareOp, uint16_t lhs, uint16_t rhs);
 };
 
 }  // namespace Hardware

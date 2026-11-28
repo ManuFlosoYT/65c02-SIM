@@ -33,9 +33,8 @@ void VIA::Reset() {
     ca2_out = true;
     cb1_out = true;
     cb2_out = true;
-    ca2_pulse_pending = false;
-    cb1_pulse_pending = false;
-    cb2_pulse_pending = false;
+    slowFlags = 0;
+    t2Step = 1;
     UpdateAnyActive();
 }
 
@@ -70,7 +69,7 @@ Byte VIA::Read(Word address) {
                 UpdateCA2Output(false);
             } else if (ca2_mode == 5) {
                 UpdateCA2Output(false);
-                ca2_pulse_pending = true;
+                slowFlags |= SLOW_CA2_PULSE;
                 UpdateAnyActive();
             }
             
@@ -199,7 +198,7 @@ void VIA::Write(Word address, Byte data) {
                 UpdateCB2Output(false);
             } else if (cb2_mode == 5) {
                 UpdateCB2Output(false);
-                cb2_pulse_pending = true;
+                slowFlags |= SLOW_CB2_PULSE;
                 UpdateAnyActive();
             }
             break;
@@ -219,7 +218,7 @@ void VIA::Write(Word address, Byte data) {
                 UpdateCA2Output(false);
             } else if (ca2_mode == 5) {
                 UpdateCA2Output(false);
-                ca2_pulse_pending = true;
+                slowFlags |= SLOW_CA2_PULSE;
                 UpdateAnyActive();
             }
             break;
@@ -277,6 +276,7 @@ void VIA::Write(Word address, Byte data) {
             Byte old_acr = acr;
             Byte old_pins = (irb & ~ddrb) | (GetEffectiveORB() & ddrb);
             acr = data;
+            t2Step = ((acr & 0x20) == 0) ? 1 : 0;
             Byte new_pins = (irb & ~ddrb) | (GetEffectiveORB() & ddrb);
             if (port_b_callback && (old_pins != new_pins)) {
                 port_b_callback(new_pins);
@@ -324,26 +324,23 @@ void VIA::Write(Word address, Byte data) {
 
 void VIA::ClockSlow() {
     bool need_update = false;
-    if (ca2_pulse_pending || cb1_pulse_pending || cb2_pulse_pending) [[unlikely]] {
-        if (ca2_pulse_pending) {
+    if ((slowFlags & SLOW_PULSE_MASK) != 0) [[unlikely]] {
+        if ((slowFlags & SLOW_CA2_PULSE) != 0) {
             UpdateCA2Output(true);
-            ca2_pulse_pending = false;
         }
-        if (cb1_pulse_pending) {
+        if ((slowFlags & SLOW_CB1_PULSE) != 0) {
             UpdateCB1Output(true);
-            cb1_pulse_pending = false;
         }
-        if (cb2_pulse_pending) {
+        if ((slowFlags & SLOW_CB2_PULSE) != 0) {
             UpdateCB2Output(true);
-            cb2_pulse_pending = false;
         }
+        slowFlags &= static_cast<uint8_t>(~SLOW_PULSE_MASK);
         need_update = true;
     }
 
-    const bool t1_underflowed = (timer1.t1c == 0);
-    HandleTimer1();
+    const bool t1_underflowed = HandleTimer1();
     const bool t2_underflowed = HandleTimer2();
-    if (shiftRegister.sr_active) [[unlikely]] {
+    if ((slowFlags & SLOW_SR_ACTIVE) != 0) [[unlikely]] {
         HandleShiftRegister(t2_underflowed);
         need_update = true;
     }
@@ -351,19 +348,6 @@ void VIA::ClockSlow() {
         UpdateAnyActive();
     }
 }
-
-void VIA::UpdateIRQ() {
-    if (((ifr & ier) & 0x7F) != 0) {
-        ifr |= 0x80;
-    } else {
-        ifr &= 0x7F;
-    }
-}
-
-Byte VIA::GetPortA() const { return (ira & ~ddra) | (ora & ddra); }
-Byte VIA::GetPortB() const { return (irb & ~ddrb) | (GetEffectiveORB() & ddrb); }
-
-void VIA::SetInputA(Byte val) { ira = val; }
 
 void VIA::SetCA1(bool val) {
     bool old_ca1 = ca1_in;
@@ -492,9 +476,6 @@ void VIA::SetCB2(bool val) {
     }
 }
 
-Byte VIA::GetDDRB() const { return ddrb; }
-Byte VIA::GetT1L_L() const { return timer1.t1l_l; }
-
 bool VIA::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, orb);
     ISerializable::Serialize(out, ora);
@@ -530,6 +511,9 @@ bool VIA::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, ca2_out);
     ISerializable::Serialize(out, cb1_out);
     ISerializable::Serialize(out, cb2_out);
+    const bool ca2_pulse_pending = (slowFlags & SLOW_CA2_PULSE) != 0;
+    const bool cb1_pulse_pending = (slowFlags & SLOW_CB1_PULSE) != 0;
+    const bool cb2_pulse_pending = (slowFlags & SLOW_CB2_PULSE) != 0;
     ISerializable::Serialize(out, ca2_pulse_pending);
     ISerializable::Serialize(out, cb1_pulse_pending);
     ISerializable::Serialize(out, cb2_pulse_pending);
@@ -571,9 +555,17 @@ bool VIA::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, ca2_out);
     ISerializable::Deserialize(inStream, cb1_out);
     ISerializable::Deserialize(inStream, cb2_out);
+    bool ca2_pulse_pending = false;
+    bool cb1_pulse_pending = false;
+    bool cb2_pulse_pending = false;
     ISerializable::Deserialize(inStream, ca2_pulse_pending);
     ISerializable::Deserialize(inStream, cb1_pulse_pending);
     ISerializable::Deserialize(inStream, cb2_pulse_pending);
+    slowFlags = static_cast<uint8_t>(
+        (ca2_pulse_pending ? SLOW_CA2_PULSE : 0U) |
+        (cb1_pulse_pending ? SLOW_CB1_PULSE : 0U) |
+        (cb2_pulse_pending ? SLOW_CB2_PULSE : 0U));
+    t2Step = ((acr & 0x20) == 0) ? 1 : 0;
     UpdateAnyActive();
     UpdateIRQ();
     return inStream.good();

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <functional>
+#include <atomic>
 
 namespace Core {
 class Emulator;
@@ -17,7 +17,7 @@ public:
     static void Register(
         System::Hardware::Scripting::Lang::Interpreter& interp,
         Core::Emulator& emu,
-        std::function<bool()> abortCheck = nullptr
+        const std::atomic<bool>* abortFlag = nullptr
     );
 };
 

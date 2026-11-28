@@ -22,6 +22,46 @@ namespace GUI {
 
 namespace {
 
+struct DebugTelemetrySync {
+    const Backend::IEmulatorBackend* backend = nullptr;
+    bool profiling = false;
+    bool heatmap = false;
+    bool logicAnalyzer = false;
+
+    void Update(Backend::IEmulatorBackend* current, bool wantProfiling, bool wantHeatmap, bool wantLogicAnalyzer) {
+        if (current == nullptr) {
+            backend = nullptr;
+            profiling = false;
+            heatmap = false;
+            logicAnalyzer = false;
+            return;
+        }
+        if (current != backend) {
+            backend = current;
+            profiling = false;
+            heatmap = false;
+            logicAnalyzer = false;
+        }
+        if (wantProfiling != profiling) {
+            current->SetProfilingEnabled(wantProfiling);
+            profiling = wantProfiling;
+        }
+        if (wantHeatmap != heatmap) {
+            current->SetHeatmapEnabled(wantHeatmap);
+            heatmap = wantHeatmap;
+        }
+        if (wantLogicAnalyzer != logicAnalyzer) {
+            current->SetLogicAnalyzerEnabled(wantLogicAnalyzer);
+            logicAnalyzer = wantLogicAnalyzer;
+        }
+    }
+};
+
+DebugTelemetrySync& GetTelemetrySync() {
+    static DebugTelemetrySync sync;
+    return sync;
+}
+
 void DrawDebugSidebar(Control::AppState& state, float sidebarWidth) {
     constexpr std::array<const char*, 10> modes = {"Settings", "Disassembly", "Profiler", "Debugger", "Breakpoints",
                                                    "Memory Layout", "Data Inspector", "Logic Analyzer", "Network Sniffer",
@@ -155,22 +195,14 @@ void DrawDebugControlButtons(Control::AppState& state, float sidebarWidth) {
 
 void DrawDebugMenu(Control::AppState& state) {
     if (!state.debugger.open) {
-        if (state.backend) {
-            state.backend->SetProfilingEnabled(false);
-            state.backend->SetHeatmapEnabled(false);
-            state.backend->SetLogicAnalyzerEnabled(false);
-        }
+        GetTelemetrySync().Update(state.backend.get(), false, false, false);
         return;
     }
 
     ImVec2 vpSize = ImGui::GetMainViewport()->Size;
     ImGui::SetNextWindowSize(ImVec2(vpSize.x * 0.75F, vpSize.y * 0.75F), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Debug Menu", &state.debugger.open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
-        if (state.backend) {
-            state.backend->SetProfilingEnabled(false);
-            state.backend->SetHeatmapEnabled(false);
-            state.backend->SetLogicAnalyzerEnabled(false);
-        }
+        GetTelemetrySync().Update(state.backend.get(), false, false, false);
         ImGui::End();
         return;
     }
@@ -188,12 +220,11 @@ void DrawDebugMenu(Control::AppState& state) {
 
     ImGui::BeginChild("DebugContent", ImVec2(0, 0), ImGuiChildFlags_None);
 
-    if (state.backend) {
-        state.backend->SetProfilingEnabled(state.debugger.open && state.debugger.mode == Control::DebuggerMode::Profiler);
-        state.backend->SetHeatmapEnabled(state.debugger.open && state.debugger.mode == Control::DebuggerMode::Debugger &&
-                                         state.debugger.heatmapEnabled);
-        state.backend->SetLogicAnalyzerEnabled(state.debugger.open && state.debugger.mode == Control::DebuggerMode::LogicAnalyzer);
-    }
+    GetTelemetrySync().Update(
+        state.backend.get(),
+        state.debugger.open && state.debugger.mode == Control::DebuggerMode::Profiler,
+        state.debugger.open && state.debugger.mode == Control::DebuggerMode::Debugger && state.debugger.heatmapEnabled,
+        state.debugger.open && state.debugger.mode == Control::DebuggerMode::LogicAnalyzer);
 
     if (state.debugger.mode == Control::DebuggerMode::Settings) {
         DrawSettingsContent(state);

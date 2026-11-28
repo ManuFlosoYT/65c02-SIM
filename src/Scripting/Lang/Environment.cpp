@@ -2,19 +2,32 @@
 
 namespace System::Hardware::Scripting::Lang {
 
-Environment::Environment() : enclosing(nullptr) {}
-
 Environment::Environment(std::shared_ptr<Environment> enclosing)
-    : enclosing(std::move(enclosing)) {}
+    : enclosingShared(std::move(enclosing)), enclosing(enclosingShared.get()) {}
 
-void Environment::define(const std::string& name, Value value) {
-    values[name] = std::move(value);
+Environment::Environment(Environment* enclosing) : enclosing(enclosing) {}
+
+void Environment::reset(Environment* newEnclosing) {
+    enclosingShared.reset();
+    enclosing = newEnclosing;
+    values.clear();
+}
+
+void Environment::define(std::string_view name, Value value) {
+    for (auto& [k, v] : values) {
+        if (k == name) {
+            v = std::move(value);
+            return;
+        }
+    }
+    values.emplace_back(std::string(name), std::move(value));
 }
 
 Value Environment::get(const Token& name) {
-    auto it = values.find(name.lexeme);
-    if (it != values.end()) {
-        return it->second;
+    for (const auto& [k, v] : values) {
+        if (k == name.lexeme) {
+            return v;
+        }
     }
 
     if (enclosing != nullptr) {
@@ -25,10 +38,11 @@ Value Environment::get(const Token& name) {
 }
 
 void Environment::assign(const Token& name, const Value& value) {
-    auto it = values.find(name.lexeme);
-    if (it != values.end()) {
-        it->second = value;
-        return;
+    for (auto& [k, v] : values) {
+        if (k == name.lexeme) {
+            v = value;
+            return;
+        }
     }
 
     if (enclosing != nullptr) {

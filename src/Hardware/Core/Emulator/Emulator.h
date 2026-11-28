@@ -4,7 +4,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -41,7 +40,7 @@ namespace Core {
 
 using namespace Hardware;
 
-class Emulator : public Backend::IEmulatorBackend {
+class Emulator final : public Backend::IEmulatorBackend {
    public:
     friend class EmulationEngine;
     friend class SavestateManager;
@@ -168,8 +167,8 @@ class Emulator : public Backend::IEmulatorBackend {
     [[nodiscard]] bool IsAutoReloadEnabled() const override;
 
     [[nodiscard]] SavestateLoadResult GetLastLoadResult() const override;
-    [[nodiscard]] std::string GetLastLoadVersion() const override;
-    [[nodiscard]] std::string GetCurrentBinPath() const override;
+    [[nodiscard]] const std::string& GetLastLoadVersion() const override;
+    [[nodiscard]] const std::string& GetCurrentBinPath() const override;
 
     void SetCartridge(const Cartridge& cart) override { cartridge = cart; }
     [[nodiscard]] const Cartridge& GetCartridge() const override { return cartridge; }
@@ -190,6 +189,7 @@ class Emulator : public Backend::IEmulatorBackend {
 
     int ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
                      uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode);
+    void PublishActiveGpuFrame() noexcept;
     void SaveInternalState(std::ostream& stateStream);
     bool LoadInternalState(std::istream& stateStream);
 
@@ -199,37 +199,56 @@ class Emulator : public Backend::IEmulatorBackend {
     friend class EmulationEngine;
     friend class BinaryFileWatcher;
 
+    enum class GpuMode : uint8_t { None, Standard, MicroDos };
+
+    [[nodiscard]] GpuMode GetActiveGpuMode() const noexcept {
+        if (!gpuEnabled) {
+            return GpuMode::None;
+        }
+        return (activeGpu.load(std::memory_order_relaxed) == &microDosGpu) ? GpuMode::MicroDos : GpuMode::Standard;
+    }
+
     std::atomic<bool> pendingIRQ{false};
     std::atomic<bool> pendingNMI{false};
     std::atomic<bool> pendingInterruptAny{false};
 
     void HandleVIAPortB(Byte val);
     void EnsureWatchpointWriteHook();
-    
-    template <bool Debug, bool CycleAccurateMode>
-    void RunCPUTick(int& res, bool& cpuStepped);
-    void SyncHardwareCycles(bool cpuStepped, bool isNewInstruction, int ips);
-    template <bool Debug, bool CycleAccurateMode>
+
+    template <bool Debug, bool CycleAccurateMode, GpuMode Mode>
+    inline void RunCPUTick(int& res, bool& cpuStepped);
+    template <GpuMode Mode>
+    inline void SyncHardwareCycles(bool cpuStepped, bool isNewInstruction, int ips);
+    template <bool Debug, bool CycleAccurateMode, GpuMode Mode>
     int StepInternal(int ips);
+    template <GpuMode Mode, bool CycleAccurateMode>
+    int ProcessBatchImpl(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
+                         uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode, int ips);
     template <bool Debug>
     void HandleInterrupts();
-    template <bool Debug>
-    void HandleSerialInput();
+    void HandleSerialInput(int ips);
 
     struct ConsoleSerializable : public ISerializable {
         bool SaveState(std::ostream& out) const override { return Console::SaveState(out); }
         bool LoadState(std::istream& inStream) override { return Console::LoadState(inStream); }
     };
 
+    struct CPUSerializable final : public ISerializable {
+        explicit CPUSerializable(CPU& target) noexcept : cpu(target) {}
+        bool SaveState(std::ostream& out) const override { return cpu.SaveState(out); }
+        bool LoadState(std::istream& inStream) override { return cpu.LoadState(inStream); }
+        CPU& cpu;
+    };
+
     Bus bus;
-    CPU cpu;
+    alignas(64) CPU cpu;
     LCD lcd;
     RAM ram;
     ROM rom;
     ACIA acia;
     GPU gpu;
     Hardware::MicroDosGPU microDosGpu;
-    Hardware::GPU* activeGpu = &gpu;
+    std::atomic<Hardware::GPU*> activeGpu{&gpu};
     Hardware::SID sid;
     Hardware::VIA via;
     Hardware::SDCard sdcard;
@@ -242,10 +261,12 @@ class Emulator : public Backend::IEmulatorBackend {
     bool watchpointWriteHookInstalled = false;
 
     ConsoleSerializable consoleSerializable;
-    std::vector<ISerializable*> components;
+    CPUSerializable cpuSerializable{cpu};
+    std::array<ISerializable*, 13> components{};
 
     SerialIOBridge serialBridge;
     bool gpuEnabled = false;
+    bool lcdEnabled = true;
     bool sidEnabled = true;
     bool sidEnabledOverride = false;
     bool espEnabled = false;
@@ -273,8 +294,11 @@ inline const Hardware::CPU& Core::Emulator::GetCPU() const { return cpu; }
 inline Hardware::CPU& Core::Emulator::GetCPU() { return cpu; }
 inline const Hardware::Bus& Core::Emulator::GetMem() const { return bus; }
 inline Hardware::Bus& Core::Emulator::GetMem() { return bus; }
-inline const Hardware::GPU& Core::Emulator::GetGPU() const { return *activeGpu; }
-inline Hardware::GPU& Core::Emulator::GetGPU() { return *activeGpu; }
+inline const Hardware::GPU& Core::Emulator::GetGPU() const { return *activeGpu.load(std::memory_order_relaxed); }
+inline Hardware::GPU& Core::Emulator::GetGPU() { return *activeGpu.load(std::memory_order_relaxed); }
+inline void Core::Emulator::PublishActiveGpuFrame() noexcept {
+    activeGpu.load(std::memory_order_relaxed)->PublishFrameIfDirty();
+}
 inline Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() { return microDosGpu; }
 inline const Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() const { return microDosGpu; }
 inline void Core::Emulator::SetGPUEnabled(bool enabled) { 
@@ -359,8 +383,8 @@ inline void Core::Emulator::SetAutoReload(bool enabled) { engine.SetAutoReload(e
 inline bool Core::Emulator::IsAutoReloadEnabled() const { return engine.IsAutoReloadEnabled(); }
 
 inline Core::SavestateLoadResult Core::Emulator::GetLastLoadResult() const { return savestateManager.GetLastLoadResult(); }
-inline std::string Core::Emulator::GetLastLoadVersion() const { return savestateManager.GetLastLoadVersion(); }
-inline std::string Core::Emulator::GetCurrentBinPath() const { return currentBinPath; }
+inline const std::string& Core::Emulator::GetLastLoadVersion() const { return savestateManager.GetLastLoadVersion(); }
+inline const std::string& Core::Emulator::GetCurrentBinPath() const { return currentBinPath; }
 
 inline bool Core::Emulator::SaveState(const std::string& filename) { return savestateManager.SaveState(filename); }
 inline bool Core::Emulator::LoadState(const std::string& filename, bool forceLoad) { return savestateManager.LoadState(filename, forceLoad); }

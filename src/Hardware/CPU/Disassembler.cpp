@@ -1,13 +1,32 @@
 #include "Disassembler.h"
 
-#include <iomanip>
-#include <sstream>
+#include <array>
+#include <cstddef>
+#include <utility>
 
 #include "Hardware/CPU/Instructions/InstructionSet.h"
 
 namespace Hardware {
 
-DecodedInstruction Disassembler::DecodeInstruction(const Bus& bus, uint16_t addr) {
+namespace {
+
+constexpr char kHex[] = "0123456789ABCDEF";
+
+inline void FormatHex2(char* dst, uint8_t val) noexcept {
+    dst[0] = kHex[(val >> 4) & 0x0FU];
+    dst[1] = kHex[val & 0x0FU];
+}
+
+inline void FormatHex4(char* dst, uint16_t val) noexcept {
+    dst[0] = kHex[(val >> 12) & 0x0FU];
+    dst[1] = kHex[(val >> 8) & 0x0FU];
+    dst[2] = kHex[(val >> 4) & 0x0FU];
+    dst[3] = kHex[val & 0x0FU];
+}
+
+}  // namespace
+
+DecodedInstruction Disassembler::DecodeInstruction(const Bus& bus, uint16_t addr) noexcept {
     DecodedInstruction inst;
     inst.address = addr;
     inst.size = 1;
@@ -19,21 +38,19 @@ DecodedInstruction Disassembler::DecodeInstruction(const Bus& bus, uint16_t addr
     if (!isOpcode && isData) {
         inst.opcode = bus.ReadDirect(addr);
         inst.isDataByte = true;
-        inst.hasOperand = false;
         inst.operandValue = inst.opcode;
         inst.mode = AddressingMode::Implied;
         return inst;
     }
 
     inst.opcode = bus.ReadDirect(addr);
-    const InstructionInfo& info = OpcodeTable.at(inst.opcode);
+    const InstructionInfo& info = OpcodeTable[inst.opcode];
     inst.mode = info.mode;
 
     switch (info.mode) {
         case AddressingMode::Implied:
         case AddressingMode::Accumulator:
             inst.size = 1;
-            inst.hasOperand = false;
             inst.operandValue = 0;
             break;
         case AddressingMode::Immediate:
@@ -44,7 +61,6 @@ DecodedInstruction Disassembler::DecodeInstruction(const Bus& bus, uint16_t addr
         case AddressingMode::IndirectY:
         case AddressingMode::ZeroPageIndirect:
             inst.size = 2;
-            inst.hasOperand = true;
             inst.operandValue = bus.ReadDirect(addr + 1);
             break;
         case AddressingMode::Absolute:
@@ -53,7 +69,6 @@ DecodedInstruction Disassembler::DecodeInstruction(const Bus& bus, uint16_t addr
         case AddressingMode::Indirect:
         case AddressingMode::AbsoluteIndexedIndirect: {
             inst.size = 3;
-            inst.hasOperand = true;
             uint8_t low = bus.ReadDirect(addr + 1);
             uint8_t high = bus.ReadDirect(addr + 2);
             inst.operandValue = static_cast<uint16_t>(low | (high << 8));
@@ -61,18 +76,18 @@ DecodedInstruction Disassembler::DecodeInstruction(const Bus& bus, uint16_t addr
         }
         case AddressingMode::Relative: {
             inst.size = 2;
-            inst.hasOperand = true;
             auto offset = static_cast<int8_t>(bus.ReadDirect(addr + 1));
             inst.operandValue = static_cast<uint16_t>(addr + 2 + offset);
             break;
         }
         case AddressingMode::ZeroPageRelative: {
             inst.size = 3;
-            inst.hasOperand = true;
             auto rel = static_cast<int8_t>(bus.ReadDirect(addr + 2));
             inst.operandValue = static_cast<uint16_t>(addr + 3 + rel);
             break;
         }
+        default:
+            std::unreachable();
     }
     return inst;
 }
@@ -83,136 +98,223 @@ DisassembledInstruction Disassembler::Disassemble(const Bus& bus, uint16_t addr)
     DisassembledInstruction inst;
     inst.size = decoded.size;
     inst.operandValue = decoded.operandValue;
-    inst.hasOperand = decoded.hasOperand;
+    inst.hasOperand = decoded.size > 1;
     inst.mode = decoded.mode;
 
-    std::stringstream ssAddr;
-    ssAddr << std::hex << std::uppercase << std::setw(4) << std::setfill('0') << addr;
-    inst.address = ssAddr.str();
+    std::array<char, 4> addrBuf{};
+    FormatHex4(addrBuf.data(), addr);
+    inst.address.assign(addrBuf.data(), 4);
 
     if (decoded.isDataByte) {
-        std::stringstream ssBytes;
-        ssBytes << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << static_cast<int>(decoded.opcode) << " ";
-        inst.bytes = ssBytes.str();
+        std::array<char, 3> byteBuf{};
+        FormatHex2(byteBuf.data(), decoded.opcode);
+        byteBuf[2] = ' ';
+        inst.bytes.assign(byteBuf.data(), 3);
         inst.mnemonic = ".byte";
-        std::stringstream ssOperands;
-        ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << static_cast<int>(decoded.opcode);
-        inst.operands = ssOperands.str();
+        std::array<char, 3> opBuf{};
+        opBuf[0] = '$';
+        FormatHex2(opBuf.data() + 1, decoded.opcode);
+        inst.operands.assign(opBuf.data(), 3);
         return inst;
     }
 
-    const InstructionInfo& info = OpcodeTable.at(decoded.opcode);
+    const InstructionInfo& info = OpcodeTable[decoded.opcode];
     inst.mnemonic = info.mnemonic;
 
-    std::stringstream ssBytes;
-    ssBytes << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << static_cast<int>(decoded.opcode) << " ";
+    std::array<char, 8> byteBuf{};
+    FormatHex2(byteBuf.data(), decoded.opcode);
+    byteBuf[2] = ' ';
+    std::size_t byteLen = 3;
 
-    std::stringstream ssOperands;
+    std::array<char, 12> opBuf{};
+    std::size_t opLen = 0;
+
     switch (decoded.mode) {
         case AddressingMode::Implied:
             break;
         case AddressingMode::Accumulator:
-            ssOperands << "A";
+            opBuf[0] = 'A';
+            opLen = 1;
             break;
         case AddressingMode::Immediate: {
-            uint8_t val = static_cast<uint8_t>(decoded.operandValue);
-            ssBytes << std::setw(2) << static_cast<int>(val);
-            ssOperands << "#$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(val);
+            const auto val = static_cast<uint8_t>(decoded.operandValue);
+            FormatHex2(byteBuf.data() + 3, val);
+            byteLen = 5;
+            opBuf[0] = '#';
+            opBuf[1] = '$';
+            FormatHex2(opBuf.data() + 2, val);
+            opLen = 4;
             break;
         }
         case AddressingMode::ZeroPage: {
-            uint8_t val = static_cast<uint8_t>(decoded.operandValue);
-            ssBytes << std::setw(2) << static_cast<int>(val);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(val);
+            const auto val = static_cast<uint8_t>(decoded.operandValue);
+            FormatHex2(byteBuf.data() + 3, val);
+            byteLen = 5;
+            opBuf[0] = '$';
+            FormatHex2(opBuf.data() + 1, val);
+            opLen = 3;
             break;
         }
         case AddressingMode::ZeroPageX: {
-            uint8_t val = static_cast<uint8_t>(decoded.operandValue);
-            ssBytes << std::setw(2) << static_cast<int>(val);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(val) << ",X";
+            const auto val = static_cast<uint8_t>(decoded.operandValue);
+            FormatHex2(byteBuf.data() + 3, val);
+            byteLen = 5;
+            opBuf[0] = '$';
+            FormatHex2(opBuf.data() + 1, val);
+            opBuf[3] = ',';
+            opBuf[4] = 'X';
+            opLen = 5;
             break;
         }
         case AddressingMode::ZeroPageY: {
-            uint8_t val = static_cast<uint8_t>(decoded.operandValue);
-            ssBytes << std::setw(2) << static_cast<int>(val);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(val) << ",Y";
+            const auto val = static_cast<uint8_t>(decoded.operandValue);
+            FormatHex2(byteBuf.data() + 3, val);
+            byteLen = 5;
+            opBuf[0] = '$';
+            FormatHex2(opBuf.data() + 1, val);
+            opBuf[3] = ',';
+            opBuf[4] = 'Y';
+            opLen = 5;
             break;
         }
         case AddressingMode::Absolute: {
-            uint8_t low = static_cast<uint8_t>(decoded.operandValue & 0xFF);
-            uint8_t high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFF);
-            ssBytes << std::setw(2) << static_cast<int>(low) << " " << std::setw(2) << static_cast<int>(high);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(high) << std::setw(2) << static_cast<int>(low);
+            const auto low = static_cast<uint8_t>(decoded.operandValue & 0xFFU);
+            const auto high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFFU);
+            FormatHex2(byteBuf.data() + 3, low);
+            byteBuf[5] = ' ';
+            FormatHex2(byteBuf.data() + 6, high);
+            byteLen = 8;
+            opBuf[0] = '$';
+            FormatHex4(opBuf.data() + 1, decoded.operandValue);
+            opLen = 5;
             break;
         }
         case AddressingMode::AbsoluteX: {
-            uint8_t low = static_cast<uint8_t>(decoded.operandValue & 0xFF);
-            uint8_t high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFF);
-            ssBytes << std::setw(2) << static_cast<int>(low) << " " << std::setw(2) << static_cast<int>(high);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(high) << std::setw(2) << static_cast<int>(low)
-                       << ",X";
+            const auto low = static_cast<uint8_t>(decoded.operandValue & 0xFFU);
+            const auto high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFFU);
+            FormatHex2(byteBuf.data() + 3, low);
+            byteBuf[5] = ' ';
+            FormatHex2(byteBuf.data() + 6, high);
+            byteLen = 8;
+            opBuf[0] = '$';
+            FormatHex4(opBuf.data() + 1, decoded.operandValue);
+            opBuf[5] = ',';
+            opBuf[6] = 'X';
+            opLen = 7;
             break;
         }
         case AddressingMode::AbsoluteY: {
-            uint8_t low = static_cast<uint8_t>(decoded.operandValue & 0xFF);
-            uint8_t high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFF);
-            ssBytes << std::setw(2) << static_cast<int>(low) << " " << std::setw(2) << static_cast<int>(high);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(high) << std::setw(2) << static_cast<int>(low)
-                       << ",Y";
+            const auto low = static_cast<uint8_t>(decoded.operandValue & 0xFFU);
+            const auto high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFFU);
+            FormatHex2(byteBuf.data() + 3, low);
+            byteBuf[5] = ' ';
+            FormatHex2(byteBuf.data() + 6, high);
+            byteLen = 8;
+            opBuf[0] = '$';
+            FormatHex4(opBuf.data() + 1, decoded.operandValue);
+            opBuf[5] = ',';
+            opBuf[6] = 'Y';
+            opLen = 7;
             break;
         }
         case AddressingMode::Indirect: {
-            uint8_t low = static_cast<uint8_t>(decoded.operandValue & 0xFF);
-            uint8_t high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFF);
-            ssBytes << std::setw(2) << static_cast<int>(low) << " " << std::setw(2) << static_cast<int>(high);
-            ssOperands << "($" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(high) << std::setw(2) << static_cast<int>(low)
-                       << ")";
+            const auto low = static_cast<uint8_t>(decoded.operandValue & 0xFFU);
+            const auto high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFFU);
+            FormatHex2(byteBuf.data() + 3, low);
+            byteBuf[5] = ' ';
+            FormatHex2(byteBuf.data() + 6, high);
+            byteLen = 8;
+            opBuf[0] = '(';
+            opBuf[1] = '$';
+            FormatHex4(opBuf.data() + 2, decoded.operandValue);
+            opBuf[6] = ')';
+            opLen = 7;
             break;
         }
         case AddressingMode::IndirectX: {
-            uint8_t val = static_cast<uint8_t>(decoded.operandValue);
-            ssBytes << std::setw(2) << static_cast<int>(val);
-            ssOperands << "($" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(val) << ",X)";
+            const auto val = static_cast<uint8_t>(decoded.operandValue);
+            FormatHex2(byteBuf.data() + 3, val);
+            byteLen = 5;
+            opBuf[0] = '(';
+            opBuf[1] = '$';
+            FormatHex2(opBuf.data() + 2, val);
+            opBuf[4] = ',';
+            opBuf[5] = 'X';
+            opBuf[6] = ')';
+            opLen = 7;
             break;
         }
         case AddressingMode::IndirectY: {
-            uint8_t val = static_cast<uint8_t>(decoded.operandValue);
-            ssBytes << std::setw(2) << static_cast<int>(val);
-            ssOperands << "($" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(val) << "),Y";
+            const auto val = static_cast<uint8_t>(decoded.operandValue);
+            FormatHex2(byteBuf.data() + 3, val);
+            byteLen = 5;
+            opBuf[0] = '(';
+            opBuf[1] = '$';
+            FormatHex2(opBuf.data() + 2, val);
+            opBuf[4] = ')';
+            opBuf[5] = ',';
+            opBuf[6] = 'Y';
+            opLen = 7;
             break;
         }
         case AddressingMode::Relative: {
-            uint8_t offsetByte = bus.ReadDirect(addr + 1);
-            ssBytes << std::setw(2) << static_cast<int>(offsetByte);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(4) << decoded.operandValue;
+            const auto offsetByte = static_cast<uint8_t>(decoded.operandValue - static_cast<uint16_t>(addr + 2));
+            FormatHex2(byteBuf.data() + 3, offsetByte);
+            byteLen = 5;
+            opBuf[0] = '$';
+            FormatHex4(opBuf.data() + 1, decoded.operandValue);
+            opLen = 5;
             break;
         }
         case AddressingMode::ZeroPageIndirect: {
-            uint8_t val = static_cast<uint8_t>(decoded.operandValue);
-            ssBytes << std::setw(2) << static_cast<int>(val);
-            ssOperands << "($" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(val) << ")";
+            const auto val = static_cast<uint8_t>(decoded.operandValue);
+            FormatHex2(byteBuf.data() + 3, val);
+            byteLen = 5;
+            opBuf[0] = '(';
+            opBuf[1] = '$';
+            FormatHex2(opBuf.data() + 2, val);
+            opBuf[4] = ')';
+            opLen = 5;
             break;
         }
         case AddressingMode::AbsoluteIndexedIndirect: {
-            uint8_t low = static_cast<uint8_t>(decoded.operandValue & 0xFF);
-            uint8_t high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFF);
-            ssBytes << std::setw(2) << static_cast<int>(low) << " " << std::setw(2) << static_cast<int>(high);
-            ssOperands << "($" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(high) << std::setw(2) << static_cast<int>(low)
-                       << ",X)";
+            const auto low = static_cast<uint8_t>(decoded.operandValue & 0xFFU);
+            const auto high = static_cast<uint8_t>((decoded.operandValue >> 8) & 0xFFU);
+            FormatHex2(byteBuf.data() + 3, low);
+            byteBuf[5] = ' ';
+            FormatHex2(byteBuf.data() + 6, high);
+            byteLen = 8;
+            opBuf[0] = '(';
+            opBuf[1] = '$';
+            FormatHex4(opBuf.data() + 2, decoded.operandValue);
+            opBuf[6] = ',';
+            opBuf[7] = 'X';
+            opBuf[8] = ')';
+            opLen = 9;
             break;
         }
         case AddressingMode::ZeroPageRelative: {
-            uint8_t zpg = bus.ReadDirect(addr + 1);
-            uint8_t rel = bus.ReadDirect(addr + 2);
-            ssBytes << std::setw(2) << static_cast<int>(zpg) << " " << std::setw(2) << static_cast<int>(rel);
-            ssOperands << "$" << std::hex << std::uppercase << std::setw(2) << static_cast<int>(zpg) << ", $" << std::hex
-                       << std::uppercase << std::setw(4) << decoded.operandValue;
+            const uint8_t zpg = bus.ReadDirect(addr + 1);
+            const auto rel = static_cast<uint8_t>(decoded.operandValue - static_cast<uint16_t>(addr + 3));
+            FormatHex2(byteBuf.data() + 3, zpg);
+            byteBuf[5] = ' ';
+            FormatHex2(byteBuf.data() + 6, rel);
+            byteLen = 8;
+            opBuf[0] = '$';
+            FormatHex2(opBuf.data() + 1, zpg);
+            opBuf[3] = ',';
+            opBuf[4] = ' ';
+            opBuf[5] = '$';
+            FormatHex4(opBuf.data() + 6, decoded.operandValue);
+            opLen = 10;
             break;
         }
+        default:
+            std::unreachable();
     }
 
-    inst.bytes = ssBytes.str();
-    inst.operands = ssOperands.str();
+    inst.bytes.assign(byteBuf.data(), byteLen);
+    inst.operands.assign(opBuf.data(), opLen);
 
     return inst;
 }

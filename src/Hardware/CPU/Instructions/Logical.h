@@ -166,7 +166,7 @@ public:
     static void ExecuteABSX(CPU& cpu, Bus& bus);
 
 private:
-    static void SetFlags(CPU& cpu, Byte val, Byte oldA);
+    static void SetFlags(CPU& cpu, Byte val, Byte oldA, Byte oldC);
 };
 
 }  // namespace Hardware::Instructions
@@ -178,7 +178,7 @@ namespace Hardware::Instructions {
 
 inline void AND::SetFlags(CPU& cpu) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
 }
 
 template <bool Debug>
@@ -219,7 +219,7 @@ inline void AND::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -232,7 +232,7 @@ inline void AND::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -258,7 +258,7 @@ inline void AND::ExecuteINDY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.ReadWordZP<Debug>(ZP_Dir, bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     cpu.A = cpu.ReadByte<Debug>(effectiveAddr, bus) & cpu.A;
     SetFlags(cpu);
@@ -276,7 +276,7 @@ inline void AND::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 
 inline void ORA::SetFlags(CPU& cpu) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
 }
 
 template <bool Debug>
@@ -317,7 +317,7 @@ inline void ORA::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -330,7 +330,7 @@ inline void ORA::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -356,7 +356,7 @@ inline void ORA::ExecuteINDY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.ReadWordZP<Debug>(ZP_Dir, bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     cpu.A = cpu.ReadByte<Debug>(effectiveAddr, bus) | cpu.A;
     SetFlags(cpu);
@@ -374,7 +374,7 @@ inline void ORA::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 
 inline void EOR::SetFlags(CPU& cpu) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
 }
 
 template <bool Debug>
@@ -415,7 +415,7 @@ inline void EOR::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -428,7 +428,7 @@ inline void EOR::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -454,7 +454,7 @@ inline void EOR::ExecuteINDY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.ReadWordZP<Debug>(ZP_Dir, bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     cpu.A = cpu.ReadByte<Debug>(effectiveAddr, bus) ^ cpu.A;
     SetFlags(cpu);
@@ -471,8 +471,8 @@ inline void EOR::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 }
 
 inline void BIT::SetFlags(CPU& cpu, Byte val) {
-    cpu.N = (val & 0b10000000) > 0;
-    cpu.V = (val & 0b01000000) > 0;
+    cpu.N = val >> 7;
+    cpu.V = (val >> 6) & 1U;
 }
 
 template <bool Debug>
@@ -515,7 +515,7 @@ inline void BIT::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
     Byte dato = cpu.ReadByte<Debug>(Dir, bus);
@@ -526,239 +526,219 @@ inline void BIT::ExecuteABSX(CPU& cpu, Bus& bus) {
 
 inline void ASL::SetFlags(CPU& cpu, Byte val, Byte oldA) {
     cpu.Z = (val == 0);
-    cpu.N = (val & 0b10000000) > 0;
-    cpu.C = (oldA & 0b10000000) > 0;
+    cpu.N = val >> 7;
+    cpu.C = oldA >> 7;
 }
 
 template <bool Debug>
 inline void ASL::ExecuteAccumulator(CPU& cpu, Bus& bus) {
     Byte oldA = cpu.A;
-    cpu.A <<= 1;
-
-    SetFlags(cpu, cpu.A, oldA);
+    Byte res = static_cast<Byte>(oldA << 1);
+    cpu.A = res;
+    SetFlags(cpu, res, oldA);
 }
 
 template <bool Debug>
 inline void ASL::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    dato <<= 1;
-    bus.Write<Debug>(ZP_Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = static_cast<Byte>(oldA << 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
 inline void ASL::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     ZP_Dir += cpu.X;
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    dato <<= 1;
-    bus.Write<Debug>(ZP_Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = static_cast<Byte>(oldA << 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
 inline void ASL::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = cpu.FetchWord<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    Byte oldA = dato;
-    dato <<= 1;
-    bus.Write<Debug>(Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
+    Byte dato = static_cast<Byte>(oldA << 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(Dir, dato);
 }
 
 template <bool Debug>
 inline void ASL::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
-    Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte oldA = dato;
-    dato <<= 1;
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
+    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
+    Byte dato = static_cast<Byte>(oldA << 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(effectiveAddr, dato);
 }
 
 inline void LSR::SetFlags(CPU& cpu, Byte val, Byte oldA) {
     cpu.Z = (val == 0);
-    cpu.N = (val & 0b10000000) > 0;
-    cpu.C = (oldA & 0b00000001) > 0;
+    cpu.N = 0;
+    cpu.C = oldA & 1U;
 }
 
 template <bool Debug>
 inline void LSR::ExecuteAccumulator(CPU& cpu, Bus& bus) {
     Byte oldA = cpu.A;
-    cpu.A >>= 1;
-
-    SetFlags(cpu, cpu.A, oldA);
+    Byte res = static_cast<Byte>(oldA >> 1);
+    cpu.A = res;
+    SetFlags(cpu, res, oldA);
 }
 
 template <bool Debug>
 inline void LSR::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    dato >>= 1;
-    bus.Write<Debug>(ZP_Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = static_cast<Byte>(oldA >> 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
 inline void LSR::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     ZP_Dir += cpu.X;
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    dato >>= 1;
-    bus.Write<Debug>(ZP_Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = static_cast<Byte>(oldA >> 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
 inline void LSR::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = cpu.FetchWord<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    Byte oldA = dato;
-    dato >>= 1;
-    bus.Write<Debug>(Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
+    Byte dato = static_cast<Byte>(oldA >> 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(Dir, dato);
 }
 
 template <bool Debug>
 inline void LSR::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
-    Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte oldA = dato;
-    dato >>= 1;
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
+    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
+    Byte dato = static_cast<Byte>(oldA >> 1);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(effectiveAddr, dato);
 }
 
 inline void ROL::SetFlags(CPU& cpu, Byte val, Byte oldA) {
     cpu.Z = (val == 0);
-    cpu.N = (val & 0b10000000) > 0;
-    cpu.C = (oldA & 0b10000000) > 0;
+    cpu.N = val >> 7;
+    cpu.C = oldA >> 7;
 }
 
 template <bool Debug>
 inline void ROL::ExecuteAccumulator(CPU& cpu, Bus& bus) {
     Byte oldA = cpu.A;
-    Byte oldCarry = cpu.C ? 1 : 0;
-    cpu.A = (oldA << 1) | oldCarry;
-    SetFlags(cpu, cpu.A, oldA);
+    Byte res = static_cast<Byte>((oldA << 1) | cpu.C);
+    cpu.A = res;
+    SetFlags(cpu, res, oldA);
 }
 
 template <bool Debug>
 inline void ROL::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 1 : 0;
-    dato = (dato << 1) | oldCarry;
-    bus.Write<Debug>(ZP_Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
 inline void ROL::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     ZP_Dir += cpu.X;
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 1 : 0;
-    dato = (dato << 1) | oldCarry;
-    bus.Write<Debug>(ZP_Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(ZP_Dir, dato);
 }
 
 template <bool Debug>
 inline void ROL::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = cpu.FetchWord<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 1 : 0;
-    dato = (dato << 1) | oldCarry;
-    bus.Write<Debug>(Dir, dato);
+    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
+    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(Dir, dato);
 }
 
 template <bool Debug>
 inline void ROL::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
-    Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 1 : 0;
-    dato = (dato << 1) | oldCarry;
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
+    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
+    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
     SetFlags(cpu, dato, oldA);
+    bus.Write<Debug>(effectiveAddr, dato);
 }
 
-inline void ROR::SetFlags(CPU& cpu, Byte val, Byte oldA) {
+inline void ROR::SetFlags(CPU& cpu, Byte val, Byte oldA, Byte oldC) {
     cpu.Z = (val == 0);
-    cpu.N = (val & 0b10000000) > 0;
-    cpu.C = (oldA & 0b00000001) > 0;
+    cpu.N = oldC;
+    cpu.C = oldA & 1U;
 }
 
 template <bool Debug>
 inline void ROR::ExecuteAccumulator(CPU& cpu, Bus& bus) {
     Byte oldA = cpu.A;
-    Byte oldCarry = cpu.C ? 0x80 : 0;
-    cpu.A = (oldA >> 1) | oldCarry;
-
-    SetFlags(cpu, cpu.A, oldA);
+    Byte oldC = cpu.C;
+    Byte res = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+    cpu.A = res;
+    SetFlags(cpu, res, oldA, oldC);
 }
 
 template <bool Debug>
 inline void ROR::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 0x80 : 0;
-    dato = (dato >> 1) | oldCarry;
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte oldC = cpu.C;
+    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+    SetFlags(cpu, dato, oldA, oldC);
     bus.Write<Debug>(ZP_Dir, dato);
-    SetFlags(cpu, dato, oldA);
 }
 
 template <bool Debug>
 inline void ROR::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     ZP_Dir += cpu.X;
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 0x80 : 0;
-    dato = (dato >> 1) | oldCarry;
+    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte oldC = cpu.C;
+    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+    SetFlags(cpu, dato, oldA, oldC);
     bus.Write<Debug>(ZP_Dir, dato);
-    SetFlags(cpu, dato, oldA);
 }
 
 template <bool Debug>
 inline void ROR::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = cpu.FetchWord<Debug>(bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 0x80 : 0;
-    dato = (dato >> 1) | oldCarry;
+    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
+    Byte oldC = cpu.C;
+    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+    SetFlags(cpu, dato, oldA, oldC);
     bus.Write<Debug>(Dir, dato);
-    SetFlags(cpu, dato, oldA);
 }
 
 template <bool Debug>
 inline void ROR::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
-    Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte oldA = dato;
-    Byte oldCarry = cpu.C ? 0x80 : 0;
-    dato = (dato >> 1) | oldCarry;
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
+    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
+    Byte oldC = cpu.C;
+    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+    SetFlags(cpu, dato, oldA, oldC);
     bus.Write<Debug>(effectiveAddr, dato);
-    SetFlags(cpu, dato, oldA);
 }
 
 }  // namespace Hardware::Instructions

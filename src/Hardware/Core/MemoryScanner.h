@@ -28,10 +28,10 @@ struct ScanQuery {
 
 struct ScannerState {
     ScanQuery query;
+    std::vector<ScanCandidate> candidates;
     std::uint16_t startAddr = 0x0000;
     std::uint16_t endAddr = 0xFFFF;
     bool unknown = false;
-    std::vector<ScanCandidate> candidates;
     bool scanned = false;
     char text[64] = "";
 

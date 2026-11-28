@@ -51,16 +51,16 @@ Logger& Logger::Instance() {
 }
 
 void Logger::SetLevel(LogLevel level) noexcept {
-    m_level = level;
+    m_level.store(level, std::memory_order_relaxed);
 }
 
 LogLevel Logger::GetLevel() const noexcept {
-    return m_level;
+    return m_level.load(std::memory_order_relaxed);
 }
 
 void Logger::SetMode(LogMode mode) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_mode = mode;
+    m_mode.store(mode, std::memory_order_relaxed);
     m_sinks.clear();
     if (mode == LogMode::Discard) {
         m_sinks.push_back(std::make_shared<NullSink>());
@@ -70,7 +70,7 @@ void Logger::SetMode(LogMode mode) {
 }
 
 LogMode Logger::GetMode() const noexcept {
-    return m_mode;
+    return m_mode.load(std::memory_order_relaxed);
 }
 
 void Logger::AddSink(std::shared_ptr<ILogSink> sink) {
@@ -79,25 +79,21 @@ void Logger::AddSink(std::shared_ptr<ILogSink> sink) {
     }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sinks.push_back(std::move(sink));
-    m_mode = LogMode::Custom;
+    m_mode.store(LogMode::Custom, std::memory_order_relaxed);
 }
 
 void Logger::ClearSinks() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sinks.clear();
-    m_mode = LogMode::Custom;
+    m_mode.store(LogMode::Custom, std::memory_order_relaxed);
 }
 
 void Logger::SetFileSink(const std::string& path) {
     AddSink(std::make_shared<FileSink>(path));
 }
 
-bool Logger::ShouldLog(LogLevel level) const noexcept {
-    return level >= m_level && m_level != LogLevel::Off;
-}
-
 void Logger::Log(LogLevel level, std::string_view message) {
-    if (!ShouldLog(level)) {
+    if (!ShouldLog(level)) [[likely]] {
         return;
     }
     std::lock_guard<std::mutex> lock(m_mutex);

@@ -2,12 +2,14 @@
 #include "Hardware/Storage/VirtualFATPlatform.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstring>
-#include <cstdlib>
 #include <fstream>
-#include <iostream>
+#include <unordered_map>
 
 namespace Hardware {
 
@@ -19,24 +21,25 @@ std::filesystem::path VirtualFAT16Synchronizer::PathFromUtf8(std::string_view st
 
 namespace {
 
-bool IsPathContained(const std::filesystem::path& target, const std::filesystem::path& base_dir) {
+bool IsPathContainedNorm(const std::filesystem::path& norm_target, const std::filesystem::path& norm_base) {
+    auto it_base = norm_base.begin();
+    auto it_target = norm_target.begin();
+    while (it_base != norm_base.end()) {
+        if (it_target == norm_target.end() || !Platform::ComponentEquals(it_base->string(), it_target->string())) {
+            return false;
+        }
+        ++it_base;
+        ++it_target;
+    }
+    return true;
+}
+
+bool IsPathContained(const std::filesystem::path& target, const std::filesystem::path& norm_base) {
     try {
         std::error_code ec;
-        std::filesystem::path norm_base = std::filesystem::canonical(base_dir, ec);
-        if (ec) return false;
         std::filesystem::path norm_target = std::filesystem::weakly_canonical(target, ec);
         if (ec) return false;
-
-        auto it_base = norm_base.begin();
-        auto it_target = norm_target.begin();
-        while (it_base != norm_base.end()) {
-            if (it_target == norm_target.end() || !Platform::ComponentEquals(it_base->string(), it_target->string())) {
-                return false;
-            }
-            ++it_base;
-            ++it_target;
-        }
-        return true;
+        return IsPathContainedNorm(norm_target, norm_base);
     } catch (...) {
         return false;
     }
@@ -67,71 +70,86 @@ void GetDosDateTime(const std::filesystem::file_time_type& ft, uint16_t& dosDate
 
 }  // namespace
 
-std::string VirtualFAT16Synchronizer::GenerateSFN(const std::string& filename, std::set<std::string>& used_sfns) {
-    std::string base;
-    std::string ext;
-    size_t last_dot = filename.find_last_of('.');
-    if (last_dot != std::string::npos && last_dot > 0) {
+std::string VirtualFAT16Synchronizer::GenerateSFN(std::string_view filename, std::set<std::string>& used_sfns) {
+    std::string_view base;
+    std::string_view ext;
+    const size_t last_dot = filename.find_last_of('.');
+    if (last_dot != std::string_view::npos && last_dot > 0) {
         base = filename.substr(0, last_dot);
         ext = filename.substr(last_dot + 1);
     } else {
         base = filename;
     }
 
-    auto cleanPart = [](const std::string& str) {
-        std::string res;
-        for (char c : str) {
-            unsigned char uc = static_cast<unsigned char>(c);
-            if (std::isalnum(uc) || c == '_' || c == '-' || c == '$' || c == '~') {
-                res += static_cast<char>(std::toupper(uc));
+    std::array<char, 8> clean_base{};
+    size_t clean_base_len = 0;
+    bool base_overflow = false;
+    for (char c : base) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (std::isalnum(uc) || c == '_' || c == '-' || c == '$' || c == '~') {
+            if (clean_base_len < 8) {
+                clean_base[clean_base_len++] = static_cast<char>(std::toupper(uc));
+            } else {
+                base_overflow = true;
+                break;
             }
         }
-        return res;
-    };
-
-    std::string clean_base = cleanPart(base);
-    std::string clean_ext = cleanPart(ext);
-
-    if (clean_base.empty()) {
-        clean_base = "FILE";
-    }
-    if (clean_ext.size() > 3) {
-        clean_ext = clean_ext.substr(0, 3);
     }
 
-    bool fits = (clean_base.size() <= 8 && clean_ext.size() <= 3 && base.find('.') == std::string::npos);
-    if (fits) {
-        std::string candidate_base = clean_base;
-        candidate_base.resize(8, ' ');
-        std::string candidate_ext = clean_ext;
-        candidate_ext.resize(3, ' ');
-        std::string sfn = candidate_base + candidate_ext;
-        if (used_sfns.find(sfn) == used_sfns.end()) {
-            used_sfns.insert(sfn);
+    std::array<char, 3> clean_ext{};
+    size_t clean_ext_len = 0;
+    for (char c : ext) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (std::isalnum(uc) || c == '_' || c == '-' || c == '$' || c == '~') {
+            if (clean_ext_len < 3) {
+                clean_ext[clean_ext_len++] = static_cast<char>(std::toupper(uc));
+            } else {
+                break;
+            }
+        }
+    }
+
+    if (clean_base_len == 0) {
+        constexpr std::string_view kDefaultBase = "FILE";
+        std::memcpy(clean_base.data(), kDefaultBase.data(), kDefaultBase.size());
+        clean_base_len = kDefaultBase.size();
+    }
+
+    std::array<char, 11> buf{};
+    buf.fill(' ');
+    std::memcpy(buf.data() + 8, clean_ext.data(), clean_ext_len);
+
+    if (!base_overflow && base.find('.') == std::string_view::npos) {
+        std::memcpy(buf.data(), clean_base.data(), clean_base_len);
+        std::string sfn(buf.data(), buf.size());
+        if (used_sfns.insert(sfn).second) {
             return sfn;
         }
     }
 
-    int counter = 1;
-    while (counter < 1000) {
-        std::string tag = "~" + std::to_string(counter);
-        size_t max_base_len = 8 - tag.size();
-        std::string candidate_base = clean_base.substr(0, std::min(clean_base.size(), max_base_len)) + tag;
-        candidate_base.resize(8, ' ');
-        std::string candidate_ext = clean_ext;
-        candidate_ext.resize(3, ' ');
-        std::string sfn = candidate_base + candidate_ext;
-        if (used_sfns.find(sfn) == used_sfns.end()) {
-            used_sfns.insert(sfn);
+    for (int counter = 1; counter < 1000; ++counter) {
+        std::array<char, 5> tag{};
+        tag[0] = '~';
+        auto [ptr, ec] = std::to_chars(tag.data() + 1, tag.data() + tag.size(), counter);
+        (void)ec;
+        const size_t tag_len = static_cast<size_t>(ptr - tag.data());
+        const size_t prefix_len = std::min<size_t>(clean_base_len, 8 - tag_len);
+
+        std::fill_n(buf.data(), 8, ' ');
+        std::memcpy(buf.data(), clean_base.data(), prefix_len);
+        std::memcpy(buf.data() + prefix_len, tag.data(), tag_len);
+        std::string sfn(buf.data(), buf.size());
+        if (used_sfns.insert(sfn).second) {
             return sfn;
         }
-        counter++;
     }
 
-    std::string fallback = clean_base.substr(0, 6) + "~9";
-    fallback.resize(8, ' ');
-    clean_ext.resize(3, ' ');
-    std::string sfn = fallback + clean_ext;
+    std::fill_n(buf.data(), 8, ' ');
+    const size_t prefix_len = std::min<size_t>(clean_base_len, 6);
+    std::memcpy(buf.data(), clean_base.data(), prefix_len);
+    buf[prefix_len] = '~';
+    buf[prefix_len + 1] = '9';
+    std::string sfn(buf.data(), buf.size());
     used_sfns.insert(sfn);
     return sfn;
 }
@@ -231,7 +249,7 @@ bool VirtualFAT16Synchronizer::Build(std::vector<uint8_t>& virtual_disk,
 
     uint16_t next_free_cluster = 2;
 
-    auto writeDirEntryAt = [&virtual_disk](size_t offset, const std::string& sfn11, uint8_t attr,
+    auto writeDirEntryAt = [&virtual_disk](size_t offset, std::string_view sfn11, uint8_t attr,
                                            uint16_t date, uint16_t time, uint16_t first_cluster, uint32_t size) {
         if (offset + 32 <= virtual_disk.size()) {
             std::memcpy(&virtual_disk[offset], sfn11.data(), 11);
@@ -265,6 +283,12 @@ bool VirtualFAT16Synchronizer::Build(std::vector<uint8_t>& virtual_disk,
         uint16_t parent_cluster = 0;
     };
 
+    std::error_code ec_root;
+    std::filesystem::path root_host = std::filesystem::canonical(hostFolder, ec_root);
+    if (ec_root) {
+        root_host = hostFolder;
+    }
+
     auto buildDir = [&](auto& self, const std::filesystem::path& dir_path, uint16_t dir_cluster, uint16_t parent_cluster) -> void {
         std::vector<std::filesystem::directory_entry> items;
         try {
@@ -275,7 +299,7 @@ bool VirtualFAT16Synchronizer::Build(std::vector<uint8_t>& virtual_disk,
                     continue;
                 }
                 if (std::filesystem::is_symlink(entry.symlink_status())) {
-                    if (!IsPathContained(entry.path(), hostFolder)) {
+                    if (!IsPathContained(entry.path(), root_host)) {
                         continue;
                     }
                 }
@@ -293,7 +317,7 @@ bool VirtualFAT16Synchronizer::Build(std::vector<uint8_t>& virtual_disk,
         size_t entry_index = 0;
         uint16_t current_dir_cluster = dir_cluster;
 
-        auto writeNextEntry = [&](const std::string& sfn11, uint8_t attr, uint16_t date, uint16_t time, uint16_t first_clus, uint32_t size) {
+        auto writeNextEntry = [&](std::string_view sfn11, uint8_t attr, uint16_t date, uint16_t time, uint16_t first_clus, uint32_t size) {
             if (dir_cluster == 0) {
                 if (entry_index < 512) {
                     size_t offset = 34816 + entry_index * 32;
@@ -361,16 +385,13 @@ bool VirtualFAT16Synchronizer::Build(std::vector<uint8_t>& virtual_disk,
                         continue;
                     }
                     first_clus = next_free_cluster;
+                    const size_t base_disk_offset = 51200 + static_cast<size_t>(first_clus - 2) * 4096;
                     std::ifstream fin(item.path(), std::ios::binary);
-                    uint32_t remaining = static_cast<uint32_t>(fsize);
+                    fin.read(reinterpret_cast<char*>(&virtual_disk[base_disk_offset]), static_cast<std::streamsize>(fsize));
                     for (uint32_t c = 0; c < clusters_needed; ++c) {
                         uint16_t cur_clus = next_free_cluster++;
                         uint16_t next_clus = (c + 1 < clusters_needed) ? next_free_cluster : 0xFFFF;
                         setFatEntry(cur_clus, next_clus);
-                        size_t disk_offset = 51200 + static_cast<size_t>(cur_clus - 2) * 4096;
-                        size_t to_read = std::min<size_t>(remaining, 4096);
-                        fin.read(reinterpret_cast<char*>(&virtual_disk[disk_offset]), static_cast<std::streamsize>(to_read));
-                        remaining -= static_cast<uint32_t>(to_read);
                     }
                 }
                 writeNextEntry(sfn, 0x20, date, time, first_clus, static_cast<uint32_t>(fsize));
@@ -382,11 +403,6 @@ bool VirtualFAT16Synchronizer::Build(std::vector<uint8_t>& virtual_disk,
         }
     };
 
-    std::error_code ec_root;
-    std::filesystem::path root_host = std::filesystem::canonical(hostFolder, ec_root);
-    if (ec_root) {
-        root_host = hostFolder;
-    }
     buildDir(buildDir, root_host, 0, 0);
     return true;
 }
@@ -413,180 +429,213 @@ void VirtualFAT16Synchronizer::Extract(const std::vector<uint8_t>& virtual_disk,
         return static_cast<uint16_t>(virtual_disk[offset] | (virtual_disk[offset + 1] << 8));
     };
 
-    auto readClusterChain = [&virtual_disk, &getFatEntry](uint16_t start_cluster) {
-        std::vector<size_t> entry_offsets;
-        uint16_t clus = start_cluster;
-        std::set<uint16_t> visited;
-        while (clus >= 2 && clus < 0xFFF8) {
-            if (!visited.insert(clus).second) {
-                break;
-            }
-            size_t clus_offset = 51200 + static_cast<size_t>(clus - 2) * 4096;
-            if (clus_offset + 4096 > virtual_disk.size()) {
-                break;
-            }
-            for (size_t i = 0; i < 128; ++i) {
-                entry_offsets.push_back(clus_offset + i * 32);
-            }
-            clus = getFatEntry(clus);
-        }
-        return entry_offsets;
-    };
-
     std::set<std::filesystem::path> synced_paths;
 
-    auto processEntries = [&](auto& self, const std::vector<size_t>& entry_offsets, const std::filesystem::path& host_dir) -> void {
-        for (size_t offset : entry_offsets) {
-            if (offset + 32 > virtual_disk.size()) {
-                break;
+    auto processDir = [&](auto& self, uint16_t start_cluster, const std::filesystem::path& host_dir) -> void {
+        bool dirMapBuilt = false;
+        std::unordered_map<std::string, std::string> lowerToNameMap;
+        std::string sfnKeyPrefix = host_dir.string();
+        sfnKeyPrefix.push_back('/');
+
+        auto lookupCaseInsensitiveName = [&](std::string_view sfnName) -> std::string {
+            if (!dirMapBuilt) {
+                dirMapBuilt = true;
+                std::error_code ec_dir;
+                if (std::filesystem::exists(host_dir, ec_dir)) {
+                    for (const auto& dirEntry : std::filesystem::directory_iterator(
+                             host_dir, std::filesystem::directory_options::skip_permission_denied, ec_dir)) {
+                        std::string curName = dirEntry.path().filename().string();
+                        std::string lower = curName;
+                        for (char& ch : lower) {
+                            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        }
+                        lowerToNameMap.try_emplace(std::move(lower), std::move(curName));
+                    }
+                }
             }
-            uint8_t first_byte = virtual_disk[offset];
+            std::string key(sfnName);
+            for (char& ch : key) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            auto found = lowerToNameMap.find(key);
+            if (found != lowerToNameMap.end()) {
+                return found->second;
+            }
+            return std::string(sfnName);
+        };
+
+        auto processEntry = [&](size_t offset) -> bool {
+            if (offset + 32 > virtual_disk.size()) {
+                return false;
+            }
+            const uint8_t first_byte = virtual_disk[offset];
             if (first_byte == 0x00) {
-                break;
+                return false;
             }
             if (first_byte == 0xE5 || first_byte == 0x2E) {
-                continue;
+                return true;
             }
-            uint8_t attr = virtual_disk[offset + 11];
+            const uint8_t attr = virtual_disk[offset + 11];
             if (attr == 0x0F || (attr & 0x08) != 0) {
-                continue;
+                return true;
             }
 
-            std::string name;
-            for (int i = 0; i < 8; ++i) {
-                char c = static_cast<char>(virtual_disk[offset + i]);
+            std::array<char, 13> sfnNameBuf{};
+            size_t nameLen = 0;
+            for (size_t i = 0; i < 8; ++i) {
+                const char c = static_cast<char>(virtual_disk[offset + i]);
                 if (c != ' ') {
-                    name += c;
+                    sfnNameBuf[nameLen++] = c;
                 }
             }
-            std::string ext;
-            for (int i = 8; i < 11; ++i) {
-                char c = static_cast<char>(virtual_disk[offset + i]);
+            if (nameLen == 0) {
+                return true;
+            }
+            size_t totalLen = nameLen;
+            bool hasExt = false;
+            for (size_t i = 8; i < 11; ++i) {
+                const char c = static_cast<char>(virtual_disk[offset + i]);
                 if (c != ' ') {
-                    ext += c;
+                    if (!hasExt) {
+                        sfnNameBuf[totalLen++] = '.';
+                        hasExt = true;
+                    }
+                    sfnNameBuf[totalLen++] = c;
                 }
             }
-            if (name.empty()) {
-                continue;
-            }
-            std::string sfn_name = ext.empty() ? name : (name + "." + ext);
+            const std::string_view sfn_name(sfnNameBuf.data(), totalLen);
 
-            std::string sfn(reinterpret_cast<const char*>(&virtual_disk[offset]), 11);
+            std::string sfnKey = sfnKeyPrefix;
+            sfnKey.append(reinterpret_cast<const char*>(&virtual_disk[offset]), 11);
             std::filesystem::path host_target;
-            auto it = sfnToHostMap.find(host_dir.string() + "/" + sfn);
-            if (it != sfnToHostMap.end() && std::filesystem::exists(it->second)) {
+            std::error_code ec_local;
+            auto it = sfnToHostMap.find(sfnKey);
+            if (it != sfnToHostMap.end() && std::filesystem::exists(it->second, ec_local)) {
                 host_target = it->second;
             } else {
-                std::string target_name = sfn_name;
-                if (std::filesystem::exists(host_dir)) {
-                    for (const auto& entry : std::filesystem::directory_iterator(host_dir, std::filesystem::directory_options::skip_permission_denied)) {
-                        std::string cur_name = entry.path().filename().string();
-                        if (cur_name.size() == sfn_name.size()) {
-                            bool match = true;
-                            for (size_t i = 0; i < sfn_name.size(); ++i) {
-                                if (std::tolower(static_cast<unsigned char>(cur_name[i])) !=
-                                    std::tolower(static_cast<unsigned char>(sfn_name[i]))) {
-                                    match = false;
-                                    break;
-                                }
-                            }
-                            if (match) {
-                                target_name = cur_name;
-                                break;
-                            }
-                        }
-                    }
-                }
-                host_target = host_dir / target_name;
+                host_target = host_dir / lookupCaseInsensitiveName(sfn_name);
             }
 
-            std::filesystem::path weakly_target = std::filesystem::weakly_canonical(host_target, ec);
-            if (ec || !IsPathContained(weakly_target, root_host)) {
-                continue;
+            std::filesystem::path weakly_target = std::filesystem::weakly_canonical(host_target, ec_local);
+            if (ec_local || !IsPathContainedNorm(weakly_target, root_host)) {
+                return true;
             }
 
-            uint16_t first_cluster = static_cast<uint16_t>(virtual_disk[offset + 26] | (virtual_disk[offset + 27] << 8));
-            uint32_t file_size = static_cast<uint32_t>(virtual_disk[offset + 28] | (virtual_disk[offset + 29] << 8) |
-                                                        (virtual_disk[offset + 30] << 16) | (virtual_disk[offset + 31] << 24));
+            const uint16_t first_cluster = static_cast<uint16_t>(virtual_disk[offset + 26] | (virtual_disk[offset + 27] << 8));
+            const uint32_t file_size = static_cast<uint32_t>(virtual_disk[offset + 28] | (virtual_disk[offset + 29] << 8) |
+                                                             (virtual_disk[offset + 30] << 16) | (virtual_disk[offset + 31] << 24));
+
+            if (allowDeletion) {
+                synced_paths.insert(weakly_target);
+            }
 
             if ((attr & 0x10) != 0) {
-                std::filesystem::create_directories(host_target, ec);
-                synced_paths.insert(weakly_target);
-                std::error_code ec_c;
-                std::filesystem::path can_target = std::filesystem::canonical(host_target, ec_c);
-                if (!ec_c) {
-                    synced_paths.insert(can_target);
-                }
+                std::filesystem::create_directories(host_target, ec_local);
                 if (first_cluster >= 2) {
-                    std::vector<size_t> sub_offsets = readClusterChain(first_cluster);
-                    self(self, sub_offsets, host_target);
+                    self(self, first_cluster, host_target);
                 }
             } else {
-                synced_paths.insert(weakly_target);
-                std::error_code ec_c;
-                std::filesystem::path can_target = std::filesystem::canonical(host_target, ec_c);
-                if (!ec_c) {
-                    synced_paths.insert(can_target);
-                }
-                std::vector<uint8_t> file_data;
-                file_data.reserve(file_size);
-                uint16_t cur = first_cluster;
-                uint32_t left = file_size;
-                std::set<uint16_t> visited;
-                while (cur >= 2 && cur < 0xFFF8 && left > 0) {
-                    if (!visited.insert(cur).second) {
-                        break;
-                    }
-                    size_t clus_offset = 51200 + static_cast<size_t>(cur - 2) * 4096;
-                    if (clus_offset >= virtual_disk.size()) {
-                        break;
-                    }
-                    size_t chunk = std::min<size_t>(left, 4096);
-                    if (clus_offset + chunk > virtual_disk.size()) {
-                        break;
-                    }
-                    file_data.insert(file_data.end(), virtual_disk.begin() + clus_offset,
-                                     virtual_disk.begin() + clus_offset + chunk);
-                    left -= static_cast<uint32_t>(chunk);
-                    cur = getFatEntry(cur);
-                }
-
                 bool need_write = true;
-                if (std::filesystem::exists(host_target, ec) && std::filesystem::is_regular_file(host_target, ec)) {
-                    if (std::filesystem::file_size(host_target, ec) == file_data.size()) {
-                        std::ifstream in_check(host_target, std::ios::binary);
-                        std::vector<uint8_t> existing_data(file_data.size());
-                        if (in_check.read(reinterpret_cast<char*>(existing_data.data()),
-                                         static_cast<std::streamsize>(file_data.size()))) {
-                            if (existing_data == file_data) {
-                                need_write = false;
-                            }
-                        } else if (file_data.empty()) {
+                if (std::filesystem::is_regular_file(host_target, ec_local) && !ec_local) {
+                    const uintmax_t host_size = std::filesystem::file_size(host_target, ec_local);
+                    if (!ec_local && host_size == file_size) {
+                        if (file_size == 0) {
                             need_write = false;
+                        } else {
+                            std::ifstream in_check(host_target, std::ios::binary);
+                            if (in_check.is_open()) {
+                                std::array<char, 4096> host_buf{};
+                                std::bitset<8192> visited;
+                                uint16_t cur = first_cluster;
+                                uint32_t left = file_size;
+                                bool match = true;
+                                while (cur >= 2 && cur < 0xFFF8 && left > 0) {
+                                    if (cur >= visited.size() || visited.test(cur)) {
+                                        match = false;
+                                        break;
+                                    }
+                                    visited.set(cur);
+                                    const size_t clus_offset = 51200 + static_cast<size_t>(cur - 2) * 4096;
+                                    const size_t chunk = std::min<size_t>(left, 4096);
+                                    if (clus_offset + chunk > virtual_disk.size()) {
+                                        match = false;
+                                        break;
+                                    }
+                                    in_check.read(host_buf.data(), static_cast<std::streamsize>(chunk));
+                                    if (!in_check || std::memcmp(host_buf.data(), &virtual_disk[clus_offset], chunk) != 0) {
+                                        match = false;
+                                        break;
+                                    }
+                                    left -= static_cast<uint32_t>(chunk);
+                                    cur = getFatEntry(cur);
+                                }
+                                if (match && left == 0) {
+                                    need_write = false;
+                                }
+                            }
                         }
                     }
                 }
 
                 if (need_write) {
-                    std::filesystem::create_directories(host_target.parent_path(), ec);
+                    std::filesystem::create_directories(host_target.parent_path(), ec_local);
                     std::ofstream out_file(host_target, std::ios::binary | std::ios::trunc);
                     if (out_file.is_open()) {
-                        if (!file_data.empty()) {
-                            out_file.write(reinterpret_cast<const char*>(file_data.data()),
-                                           static_cast<std::streamsize>(file_data.size()));
+                        std::bitset<8192> visited;
+                        uint16_t cur = first_cluster;
+                        uint32_t left = file_size;
+                        while (cur >= 2 && cur < 0xFFF8 && left > 0) {
+                            if (cur >= visited.size() || visited.test(cur)) {
+                                break;
+                            }
+                            visited.set(cur);
+                            const size_t clus_offset = 51200 + static_cast<size_t>(cur - 2) * 4096;
+                            const size_t chunk = std::min<size_t>(left, 4096);
+                            if (clus_offset + chunk > virtual_disk.size()) {
+                                break;
+                            }
+                            out_file.write(reinterpret_cast<const char*>(&virtual_disk[clus_offset]),
+                                           static_cast<std::streamsize>(chunk));
+                            left -= static_cast<uint32_t>(chunk);
+                            cur = getFatEntry(cur);
                         }
                     }
                 }
             }
+            return true;
+        };
+
+        if (start_cluster == 0) {
+            for (size_t i = 0; i < 512; ++i) {
+                if (!processEntry(34816 + i * 32)) {
+                    break;
+                }
+            }
+        } else {
+            std::bitset<8192> visited;
+            uint16_t clus = start_cluster;
+            bool stop = false;
+            while (!stop && clus >= 2 && clus < 0xFFF8) {
+                if (clus >= visited.size() || visited.test(clus)) {
+                    break;
+                }
+                visited.set(clus);
+                const size_t clus_offset = 51200 + static_cast<size_t>(clus - 2) * 4096;
+                if (clus_offset + 4096 > virtual_disk.size()) {
+                    break;
+                }
+                for (size_t i = 0; i < 128; ++i) {
+                    if (!processEntry(clus_offset + i * 32)) {
+                        stop = true;
+                        break;
+                    }
+                }
+                clus = getFatEntry(clus);
+            }
         }
     };
 
-    std::vector<size_t> root_offsets;
-    root_offsets.reserve(512);
-    for (size_t i = 0; i < 512; ++i) {
-        root_offsets.push_back(34816 + i * 32);
-    }
-    processEntries(processEntries, root_offsets, root_host);
+    processDir(processDir, 0, root_host);
 
     if (allowDeletion) {
         std::vector<std::filesystem::path> host_items;

@@ -24,8 +24,8 @@ struct ScriptEngine::Impl {
     
     std::unique_ptr<Interpreter> interpreter;
     std::vector<std::unique_ptr<Stmt>> pendingStmts;
-    std::atomic<bool> hasPending{false};
     std::mutex scriptMutex;
+    std::atomic<bool> hasPending{false};
     std::atomic<bool> abortRequested{false};
 
     Impl(ScriptEngine& parentEngine, Core::Emulator& emu)
@@ -35,9 +35,7 @@ struct ScriptEngine::Impl {
         interpreter->setPrintHandler([this](const std::string& text) {
             parent.AppendOutput(text);
         });
-        EmulatorScriptBindings::Register(*interpreter, emulator, [this]() {
-            return abortRequested.load(std::memory_order_relaxed);
-        });
+        EmulatorScriptBindings::Register(*interpreter, emulator, &abortRequested);
     }
 };
 
@@ -59,10 +57,14 @@ void ScriptEngine::ClearOutput() {
 }
 
 void ScriptEngine::AppendOutput(const std::string& text) {
+    static constexpr size_t kMaxOutputLines = 1000;
     if (mirrorToStdout.load(std::memory_order_relaxed)) {
         Core::Logger::Info("{}", text);
     }
     std::lock_guard<std::mutex> lock(pImpl->outputMutex);
+    if (pImpl->outputQueue.size() >= kMaxOutputLines) {
+        pImpl->outputQueue.pop_front();
+    }
     pImpl->outputQueue.emplace_back(text);
 }
 

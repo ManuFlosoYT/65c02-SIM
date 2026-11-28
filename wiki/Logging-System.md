@@ -1,15 +1,15 @@
 # Logging Subsystem — Architecture & Multi-Sink Diagnostics
 
-**Source Directory:** [`src/Hardware/Core/`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/)  
-**Primary Header:** [`src/Hardware/Core/Logger.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h)  
-**Implementation:** [`src/Hardware/Core/Logger.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.cpp)  
+**Source Directory:** [`src/Hardware/Core/`](https://github.com/ManuFlosoYT/65c02-SIM/tree/master/src/Hardware/Core/)  
+**Primary Header:** [`src/Hardware/Core/Logger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h)  
+**Implementation:** [`src/Hardware/Core/Logger.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.cpp)  
 **Technologies:** C++23 (`std::format`, `std::format_string`, `std::string_view`, concepts) · Multi-sink pipeline · Mutex-synchronized thread safety
 
 ---
 
 ## 1. Overview
 
-The **65c02-SIM** logging subsystem provides a centralized, thread-safe, and low-overhead diagnostics pipeline designed specifically for mixed graphical and headless emulation environments. Written in modern **C++23**, the system decouples subsystem log producers (CPU core, memory bus, VIA/ACIA peripherals, SID audio, and GPU video) from concrete log consumers via an extensible sink architecture ([`Core::ILogSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L32-L37)).
+The **65c02-SIM** logging subsystem provides a centralized, thread-safe, and low-overhead diagnostics pipeline designed specifically for mixed graphical and headless emulation environments. Written in modern **C++23**, the system decouples subsystem log producers (CPU core, memory bus, VIA/ACIA peripherals, SID audio, and GPU video) from concrete log consumers via an extensible sink architecture ([`Core::ILogSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L32-L37)).
 
 ```
                                       +---------------------------------------------+
@@ -35,8 +35,8 @@ The **65c02-SIM** logging subsystem provides a centralized, thread-safe, and low
 
 ### Key Design Goals
 
-1. **Zero Terminal Pollution in GUI Mode**: When launched as a desktop graphical application, emulator and hardware telemetry outputs are discarded by default through [`Core::NullSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L39-L42), keeping the launching shell clean.
-2. **Transparent CLI & Headless Diagnostics**: Headless regression runs, CI/CD runners, and batch tests automatically channel diagnostic outputs to the console through [`Core::ConsoleSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L44-L48).
+1. **Zero Terminal Pollution in GUI Mode**: When launched as a desktop graphical application, emulator and hardware telemetry outputs are discarded by default through [`Core::NullSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L39-L42), keeping the launching shell clean.
+2. **Transparent CLI & Headless Diagnostics**: Headless regression runs, CI/CD runners, and batch tests automatically channel diagnostic outputs to the console through [`Core::ConsoleSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L44-L48).
 3. **Compile-Time Format Verification**: Leveraging C++23 `std::format_string<Args...>`, all format strings and arguments are validated at compile time, eliminating format mismatch crashes while retaining zero runtime allocation on filtered log calls.
 4. **Multi-Thread Concurrency**: Safe concurrent logging from the 60 Hz SDL3 UI thread, the background emulation thread (1–10+ MHz slices), and real-time audio generation callbacks.
 5. **Runtime Sink Extensibility**: Pluggable sink interface allowing the frontend or developer tooling to attach custom sinks (such as in-engine Dear ImGui log viewer windows or circular memory telemetry buffers).
@@ -49,7 +49,7 @@ The subsystem is encapsulated within the `Core` namespace.
 
 ### 2.1 Log Levels (`Core::LogLevel`)
 
-Log severity is defined by [`Core::LogLevel`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L16-L24):
+Log severity is defined by [`Core::LogLevel`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L16-L24):
 
 | Level | Value | Purpose | Default Output Channel |
 | :--- | :---: | :--- | :--- |
@@ -63,7 +63,7 @@ Log severity is defined by [`Core::LogLevel`](file:///home/manu/Documents/GitHub
 
 ### 2.2 Sink Interface (`Core::ILogSink`)
 
-Every log target implements the pure virtual interface [`Core::ILogSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L32-L37):
+Every log target implements the pure virtual interface [`Core::ILogSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L32-L37):
 
 ```cpp
 namespace Core {
@@ -85,26 +85,26 @@ public:
 
 The subsystem provides three built-in sink implementations:
 
-1. **[`NullSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L39-L42)**:
+1. **[`NullSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L39-L42)**:
    - Discards all incoming messages as a no-op:
      ```cpp
      void Write(LogLevel, std::string_view) override {}
      ```
    - Used as the default sink in GUI mode to guarantee zero overhead and zero terminal noise.
 
-2. **[`ConsoleSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L44-L48)**:
+2. **[`ConsoleSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L44-L48)**:
    - Directs logs to standard output streams:
      * Levels `Trace`, `Debug`, and `Info` $\rightarrow$ `std::cout`
      * Levels `Warn`, `Error`, and `Critical` $\rightarrow$ `std::cerr`
    - Flushes both streams upon `Flush()`.
 
-3. **[`FileSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L50-L58)**:
+3. **[`FileSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L50-L58)**:
    - Appends formatted messages with severity prefixes (`[TRACE] `, `[DEBUG] `, `[INFO] `, `[WARN] `, `[ERROR] `, `[CRIT] `) to an on-disk log file.
    - Opens the target file in append mode (`std::ios::out | std::ios::app`).
 
 ### 2.4 Log Modes (`Core::LogMode`)
 
-High-level operational presets are managed via [`Core::LogMode`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L26-L30):
+High-level operational presets are managed via [`Core::LogMode`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L26-L30):
 
 ```cpp
 enum class LogMode : uint8_t {
@@ -143,13 +143,13 @@ flowchart TD
 
 ### 3.1 GUI Mode (Default: Silent)
 When launching the emulator directly into the graphical interface (`./SIM_65C02 [ROM_PATH]`):
-- The logger initializes in `LogMode::Discard` with a single [`NullSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L39-L42).
+- The logger initializes in `LogMode::Discard` with a single [`NullSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L39-L42).
 - Terminal output is completely suppressed. Emulation runs at peak performance without blocking on host console I/O.
 - If diagnostic output is desired during GUI sessions, users can supply `--log-console` or `--log-file <path>`.
 
 ### 3.2 CLI / Headless Mode (`--headless`)
 When launching for automated batch runs, test suites, or script automation:
-- The runner automatically switches the logger to `LogMode::Console` with [`ConsoleSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L44-L48).
+- The runner automatically switches the logger to `LogMode::Console` with [`ConsoleSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L44-L48).
 - Progress diagnostics, ROM load notifications, and execution errors stream directly to `stdout`/`stderr`.
 
 ---
@@ -162,7 +162,7 @@ The logging subsystem is configured at startup through the standard CLI argument
 | :--- | :--- | :--- | :--- |
 | `--headless` | *None* | `false` | Launches without GUI window creation and sets the default logging mode to `LogMode::Console`. |
 | `--log-console` | *None* | `false` | Explicitly enables console output (`ConsoleSink`) in GUI mode. |
-| `--log-file` | `<path>` | *None* | Appends all log entries to the specified disk path using [`Core::FileSink`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L50-L58). Can be used simultaneously with console logging. |
+| `--log-file` | `<path>` | *None* | Appends all log entries to the specified disk path using [`Core::FileSink`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L50-L58). Can be used simultaneously with console logging. |
 | `--log-level` | `<level>` | `info` | Sets the minimum threshold for captured logs. Options: `trace`, `debug`, `info`, `warn`, `error`, `critical`, `off`. |
 
 ### CLI Invocation Examples
@@ -215,7 +215,7 @@ The **65c02-SIM** architecture utilizes multiple asynchronous threads:
 ### Mutex Protection & Lock Contention Minimization
 
 1. **Early Filter Check (`ShouldLog`)**:
-   Before acquiring the internal mutex or executing expensive string formatting, [`Core::Logger::ShouldLog()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L74) performs an inline check against the current `m_level`:
+   Before acquiring the internal mutex or executing expensive string formatting, [`Core::Logger::ShouldLog()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L74) performs an inline check against the current `m_level`:
    ```cpp
    [[nodiscard]] bool ShouldLog(LogLevel level) const noexcept {
        return level >= m_level && m_level != LogLevel::Off;
@@ -232,7 +232,7 @@ The **65c02-SIM** architecture utilizes multiple asynchronous threads:
 
 ## 6. C++23 Modern API & Code Examples
 
-The logging subsystem provides static helper methods on [`Core::Logger`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L60) wrapping compile-time format validation.
+The logging subsystem provides static helper methods on [`Core::Logger`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L60) wrapping compile-time format validation.
 
 ### 6.1 Basic Logging Calls
 
@@ -253,7 +253,7 @@ Core::Logger::Trace("Cycle count: {}, Active instruction: {}", totalCycles, mnem
 
 ### 6.2 Compile-Time Format Validation
 
-Because [`Core::Logger`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Logger.h#L79) uses `std::format_string<Args...>`, incorrect format tokens or mismatched argument types produce clear compile-time errors rather than runtime undefined behavior:
+Because [`Core::Logger`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Logger.h#L79) uses `std::format_string<Args...>`, incorrect format tokens or mismatched argument types produce clear compile-time errors rather than runtime undefined behavior:
 
 ```cpp
 // Correct usage:

@@ -1,8 +1,8 @@
 #pragma once
 #include <cstdint>
+#include <utility>
 
 #include "Hardware/Core/Bus.h"
-#include "Hardware/Core/Logger.h"
 
 namespace Hardware {
 
@@ -11,23 +11,11 @@ class CPU;
 namespace CPUDispatch {
 
 template <bool Debug>
-using InstructionExecutor = void (*)(CPU&, Bus&);
-
-template <bool Debug>
-struct OpcodeEntry {
-    InstructionExecutor<Debug> executor;
-    uint8_t baseCycles;
-    int8_t exitCode;
-};
-
-template <bool Debug>
-inline int Dispatch(CPU& cpu, Bus& bus);
+[[gnu::noinline]] int Dispatch(CPU& cpu, Bus& bus);
 
 }  // namespace CPUDispatch
 
 }  // namespace Hardware
-
-#include <array>
 
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/CPU/Instructions/Arithmetic.h"
@@ -46,134 +34,7 @@ using namespace Hardware::Instructions;
 namespace Hardware::CPUDispatch {
 
 template <bool Debug>
-constexpr std::array<OpcodeEntry<Debug>, 256> BuildDispatchTable() {
-    std::array<OpcodeEntry<Debug>, 256> table{};
-    for (auto& entry : table) {
-        entry = {nullptr, 0, -1};
-    }
-
-    table[INS_WAI] = {&WAI::Execute<Debug>, CYC_INS_WAI, 0};
-    table[INS_STP] = {&STP::Execute<Debug>, CYC_INS_STP, 1};
-    table[INS_NOP_IM_02] = {&NOP::ExecuteImmediate<Debug>, CYC_INS_NOP_IM, 0};
-    table[INS_JMP_IND] = {&JMP::ExecuteIND<Debug>, CYC_INS_JMP_IND, 0};
-    table[INS_JMP_ABSX] = {&JMP::ExecuteABSX<Debug>, CYC_INS_JMP_ABSX, 0};
-    table[INS_PHP] = {&PHP::Execute<Debug>, CYC_INS_PHP, 0};
-    table[INS_PLP] = {&PLP::Execute<Debug>, CYC_INS_PLP, 0};
-    table[INS_ASL_A] = {&ASL::ExecuteAccumulator<Debug>, CYC_INS_ASL_A, 0};
-    table[INS_ASL_ZP] = {&ASL::ExecuteZP<Debug>, CYC_INS_ASL_ZP, 0};
-    table[INS_ASL_ZPX] = {&ASL::ExecuteZPX<Debug>, CYC_INS_ASL_ZPX, 0};
-    table[INS_ASL_ABS] = {&ASL::ExecuteABS<Debug>, CYC_INS_ASL_ABS, 0};
-    table[INS_ASL_ABSX] = {&ASL::ExecuteABSX<Debug>, CYC_INS_ASL_ABSX, 0};
-    table[INS_LSR_A] = {&LSR::ExecuteAccumulator<Debug>, CYC_INS_LSR_A, 0};
-    table[INS_LSR_ZP] = {&LSR::ExecuteZP<Debug>, CYC_INS_LSR_ZP, 0};
-    table[INS_LSR_ZPX] = {&LSR::ExecuteZPX<Debug>, CYC_INS_LSR_ZPX, 0};
-    table[INS_LSR_ABS] = {&LSR::ExecuteABS<Debug>, CYC_INS_LSR_ABS, 0};
-    table[INS_LSR_ABSX] = {&LSR::ExecuteABSX<Debug>, CYC_INS_LSR_ABSX, 0};
-    table[INS_ROL_A] = {&ROL::ExecuteAccumulator<Debug>, CYC_INS_ROL_A, 0};
-    table[INS_ROL_ZP] = {&ROL::ExecuteZP<Debug>, CYC_INS_ROL_ZP, 0};
-    table[INS_ROL_ZPX] = {&ROL::ExecuteZPX<Debug>, CYC_INS_ROL_ZPX, 0};
-    table[INS_ROL_ABS] = {&ROL::ExecuteABS<Debug>, CYC_INS_ROL_ABS, 0};
-    table[INS_ROL_ABSX] = {&ROL::ExecuteABSX<Debug>, CYC_INS_ROL_ABSX, 0};
-    table[INS_ROR_A] = {&ROR::ExecuteAccumulator<Debug>, CYC_INS_ROR_A, 0};
-    table[INS_ROR_ZP] = {&ROR::ExecuteZP<Debug>, CYC_INS_ROR_ZP, 0};
-    table[INS_ROR_ZPX] = {&ROR::ExecuteZPX<Debug>, CYC_INS_ROR_ZPX, 0};
-    table[INS_ROR_ABS] = {&ROR::ExecuteABS<Debug>, CYC_INS_ROR_ABS, 0};
-    table[INS_ROR_ABSX] = {&ROR::ExecuteABSX<Debug>, CYC_INS_ROR_ABSX, 0};
-    table[INS_BRK] = {&BRK::Execute<Debug>, CYC_INS_BRK, 0};
-    table[INS_RTI] = {&RTI::Execute<Debug>, CYC_INS_RTI, 0};
-    table[INS_RMB0] = {&RMB::Execute0<Debug>, CYC_INS_RMB0, 0};
-    table[INS_RMB1] = {&RMB::Execute1<Debug>, CYC_INS_RMB1, 0};
-    table[INS_RMB2] = {&RMB::Execute2<Debug>, CYC_INS_RMB2, 0};
-    table[INS_RMB3] = {&RMB::Execute3<Debug>, CYC_INS_RMB3, 0};
-    table[INS_RMB4] = {&RMB::Execute4<Debug>, CYC_INS_RMB4, 0};
-    table[INS_RMB5] = {&RMB::Execute5<Debug>, CYC_INS_RMB5, 0};
-    table[INS_RMB6] = {&RMB::Execute6<Debug>, CYC_INS_RMB6, 0};
-    table[INS_RMB7] = {&RMB::Execute7<Debug>, CYC_INS_RMB7, 0};
-    table[INS_SMB0] = {&SMB::Execute0<Debug>, CYC_INS_SMB0, 0};
-    table[INS_SMB1] = {&SMB::Execute1<Debug>, CYC_INS_SMB1, 0};
-    table[INS_SMB2] = {&SMB::Execute2<Debug>, CYC_INS_SMB2, 0};
-    table[INS_SMB3] = {&SMB::Execute3<Debug>, CYC_INS_SMB3, 0};
-    table[INS_SMB4] = {&SMB::Execute4<Debug>, CYC_INS_SMB4, 0};
-    table[INS_SMB5] = {&SMB::Execute5<Debug>, CYC_INS_SMB5, 0};
-    table[INS_SMB6] = {&SMB::Execute6<Debug>, CYC_INS_SMB6, 0};
-    table[INS_SMB7] = {&SMB::Execute7<Debug>, CYC_INS_SMB7, 0};
-    table[INS_BBR0] = {&BBR::Execute0<Debug>, CYC_INS_BBR0, 0};
-    table[INS_BBR1] = {&BBR::Execute1<Debug>, CYC_INS_BBR1, 0};
-    table[INS_BBR2] = {&BBR::Execute2<Debug>, CYC_INS_BBR2, 0};
-    table[INS_BBR3] = {&BBR::Execute3<Debug>, CYC_INS_BBR3, 0};
-    table[INS_BBR4] = {&BBR::Execute4<Debug>, CYC_INS_BBR4, 0};
-    table[INS_BBR5] = {&BBR::Execute5<Debug>, CYC_INS_BBR5, 0};
-    table[INS_BBR6] = {&BBR::Execute6<Debug>, CYC_INS_BBR6, 0};
-    table[INS_BBR7] = {&BBR::Execute7<Debug>, CYC_INS_BBR7, 0};
-    table[INS_BBS0] = {&BBS::Execute0<Debug>, CYC_INS_BBS0, 0};
-    table[INS_BBS1] = {&BBS::Execute1<Debug>, CYC_INS_BBS1, 0};
-    table[INS_BBS2] = {&BBS::Execute2<Debug>, CYC_INS_BBS2, 0};
-    table[INS_BBS3] = {&BBS::Execute3<Debug>, CYC_INS_BBS3, 0};
-    table[INS_BBS4] = {&BBS::Execute4<Debug>, CYC_INS_BBS4, 0};
-    table[INS_BBS5] = {&BBS::Execute5<Debug>, CYC_INS_BBS5, 0};
-    table[INS_BBS6] = {&BBS::Execute6<Debug>, CYC_INS_BBS6, 0};
-    table[INS_BBS7] = {&BBS::Execute7<Debug>, CYC_INS_BBS7, 0};
-    table[INS_TRB_ZP] = {&TRB::ExecuteZP<Debug>, CYC_INS_TRB_ZP, 0};
-    table[INS_TRB_ABS] = {&TRB::ExecuteABS<Debug>, CYC_INS_TRB_ABS, 0};
-    table[INS_TSB_ZP] = {&TSB::ExecuteZP<Debug>, CYC_INS_TSB_ZP, 0};
-    table[INS_TSB_ABS] = {&TSB::ExecuteABS<Debug>, CYC_INS_TSB_ABS, 0};
-
-    table[0x03] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x0B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x13] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x1B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x22] = {&NOP::ExecuteImmediate<Debug>, CYC_INS_NOP_IM, 0};
-    table[0x23] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x2B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x33] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x3B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x42] = {&NOP::ExecuteImmediate<Debug>, CYC_INS_NOP_IM, 0};
-    table[0x43] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x44] = {&NOP::ExecuteZP<Debug>, CYC_INS_NOP_ZP, 0};
-    table[0x4B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x53] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x54] = {&NOP::ExecuteZPX<Debug>, CYC_INS_NOP_ZPX, 0};
-    table[0x5B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x5C] = {&NOP::ExecuteABS<Debug>, CYC_INS_NOP_ABS, 0};
-    table[0x62] = {&NOP::ExecuteImmediate<Debug>, CYC_INS_NOP_IM, 0};
-    table[0x63] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x6B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x73] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x7B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x82] = {&NOP::ExecuteImmediate<Debug>, CYC_INS_NOP_IM, 0};
-    table[0x83] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x8B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x93] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0x9B] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xA3] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xAB] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xB3] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xBB] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xC2] = {&NOP::ExecuteImmediate<Debug>, CYC_INS_NOP_IM, 0};
-    table[0xC3] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xD3] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xD4] = {&NOP::ExecuteZPX<Debug>, CYC_INS_NOP_ZPX, 0};
-    table[0xDC] = {&NOP::ExecuteABSX<Debug>, CYC_INS_NOP_ABSX, 0};
-    table[0xE2] = {&NOP::ExecuteImmediate<Debug>, CYC_INS_NOP_IM, 0};
-    table[0xE3] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xEB] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xF3] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xF4] = {&NOP::ExecuteZPX<Debug>, CYC_INS_NOP_ZPX, 0};
-    table[0xFB] = {&NOP::Execute<Debug>, CYC_INS_NOP, 0};
-    table[0xFC] = {&NOP::ExecuteABSX<Debug>, CYC_INS_NOP_ABSX, 0};
-
-    return table;
-}
-
-template <bool Debug>
-constexpr std::array<OpcodeEntry<Debug>, 256> dispatchTable = BuildDispatchTable<Debug>();
-
-}  // namespace Hardware::CPUDispatch
-
-namespace Hardware::CPUDispatch {
-
-template <bool Debug>
-inline int Dispatch(CPU& cpu, Bus& bus) {
+[[gnu::noinline]] int Dispatch(CPU& cpu, Bus& bus) {
     Byte opcode = cpu.FetchOpcode<Debug>(bus);
 
 #define HOT_OPCODE_LIST(X)                                                                                             \
@@ -324,7 +185,38 @@ inline int Dispatch(CPU& cpu, Bus& bus) {
     X(INS_JMP_ABS, JMP::ExecuteABS, CYC_INS_JMP_ABS)                                                                   \
     X(INS_JSR, JSR::Execute, CYC_INS_JSR)                                                                              \
     X(INS_RTS, RTS::Execute, CYC_INS_RTS)                                                                              \
-    X(INS_NOP, NOP::Execute, CYC_INS_NOP)
+    X(INS_NOP, NOP::Execute, CYC_INS_NOP)                                                                              \
+    X(INS_WAI, WAI::Execute, CYC_INS_WAI)                                                                              \
+    X(INS_JMP_IND, JMP::ExecuteIND, CYC_INS_JMP_IND)                                                                   \
+    X(INS_JMP_ABSX, JMP::ExecuteABSX, CYC_INS_JMP_ABSX)                                                                \
+    X(INS_PHP, PHP::Execute, CYC_INS_PHP)                                                                              \
+    X(INS_PLP, PLP::Execute, CYC_INS_PLP)                                                                              \
+    X(INS_ASL_A, ASL::ExecuteAccumulator, CYC_INS_ASL_A)                                                               \
+    X(INS_ASL_ZP, ASL::ExecuteZP, CYC_INS_ASL_ZP)                                                                      \
+    X(INS_ASL_ZPX, ASL::ExecuteZPX, CYC_INS_ASL_ZPX)                                                                   \
+    X(INS_ASL_ABS, ASL::ExecuteABS, CYC_INS_ASL_ABS)                                                                   \
+    X(INS_ASL_ABSX, ASL::ExecuteABSX, CYC_INS_ASL_ABSX)                                                                \
+    X(INS_LSR_A, LSR::ExecuteAccumulator, CYC_INS_LSR_A)                                                               \
+    X(INS_LSR_ZP, LSR::ExecuteZP, CYC_INS_LSR_ZP)                                                                      \
+    X(INS_LSR_ZPX, LSR::ExecuteZPX, CYC_INS_LSR_ZPX)                                                                   \
+    X(INS_LSR_ABS, LSR::ExecuteABS, CYC_INS_LSR_ABS)                                                                   \
+    X(INS_LSR_ABSX, LSR::ExecuteABSX, CYC_INS_LSR_ABSX)                                                                \
+    X(INS_ROL_A, ROL::ExecuteAccumulator, CYC_INS_ROL_A)                                                               \
+    X(INS_ROL_ZP, ROL::ExecuteZP, CYC_INS_ROL_ZP)                                                                      \
+    X(INS_ROL_ZPX, ROL::ExecuteZPX, CYC_INS_ROL_ZPX)                                                                   \
+    X(INS_ROL_ABS, ROL::ExecuteABS, CYC_INS_ROL_ABS)                                                                   \
+    X(INS_ROL_ABSX, ROL::ExecuteABSX, CYC_INS_ROL_ABSX)                                                                \
+    X(INS_ROR_A, ROR::ExecuteAccumulator, CYC_INS_ROR_A)                                                               \
+    X(INS_ROR_ZP, ROR::ExecuteZP, CYC_INS_ROR_ZP)                                                                      \
+    X(INS_ROR_ZPX, ROR::ExecuteZPX, CYC_INS_ROR_ZPX)                                                                   \
+    X(INS_ROR_ABS, ROR::ExecuteABS, CYC_INS_ROR_ABS)                                                                   \
+    X(INS_ROR_ABSX, ROR::ExecuteABSX, CYC_INS_ROR_ABSX)                                                                \
+    X(INS_BRK, BRK::Execute, CYC_INS_BRK)                                                                              \
+    X(INS_RTI, RTI::Execute, CYC_INS_RTI)                                                                              \
+    X(INS_TRB_ZP, TRB::ExecuteZP, CYC_INS_TRB_ZP)                                                                      \
+    X(INS_TRB_ABS, TRB::ExecuteABS, CYC_INS_TRB_ABS)                                                                   \
+    X(INS_TSB_ZP, TSB::ExecuteZP, CYC_INS_TSB_ZP)                                                                      \
+    X(INS_TSB_ABS, TSB::ExecuteABS, CYC_INS_TSB_ABS)
 
     switch (opcode) {
 #define HOT_CASE(opcodeValue, executor, cycles)                                                                        \
@@ -334,24 +226,119 @@ inline int Dispatch(CPU& cpu, Bus& bus) {
         return 0;
         HOT_OPCODE_LIST(HOT_CASE)
 #undef HOT_CASE
+        case INS_STP:
+            STP::Execute<Debug>(cpu, bus);
+            cpu.remainingCycles += CYC_INS_STP - 1;
+            return 1;
+        case INS_RMB0:
+        case INS_RMB1:
+        case INS_RMB2:
+        case INS_RMB3:
+        case INS_RMB4:
+        case INS_RMB5:
+        case INS_RMB6:
+        case INS_RMB7:
+            RMB::Execute<Debug>(cpu, bus, static_cast<Byte>(1U << ((opcode >> 4) & 7)));
+            cpu.remainingCycles += CYC_INS_RMB0 - 1;
+            return 0;
+        case INS_SMB0:
+        case INS_SMB1:
+        case INS_SMB2:
+        case INS_SMB3:
+        case INS_SMB4:
+        case INS_SMB5:
+        case INS_SMB6:
+        case INS_SMB7:
+            SMB::Execute<Debug>(cpu, bus, static_cast<Byte>(1U << ((opcode >> 4) & 7)));
+            cpu.remainingCycles += CYC_INS_SMB0 - 1;
+            return 0;
+        case INS_BBR0:
+        case INS_BBR1:
+        case INS_BBR2:
+        case INS_BBR3:
+        case INS_BBR4:
+        case INS_BBR5:
+        case INS_BBR6:
+        case INS_BBR7:
+            BBR::Execute<Debug>(cpu, bus, static_cast<Byte>(1U << ((opcode >> 4) & 7)));
+            cpu.remainingCycles += CYC_INS_BBR0 - 1;
+            return 0;
+        case INS_BBS0:
+        case INS_BBS1:
+        case INS_BBS2:
+        case INS_BBS3:
+        case INS_BBS4:
+        case INS_BBS5:
+        case INS_BBS6:
+        case INS_BBS7:
+            BBS::Execute<Debug>(cpu, bus, static_cast<Byte>(1U << ((opcode >> 4) & 7)));
+            cpu.remainingCycles += CYC_INS_BBS0 - 1;
+            return 0;
+        case INS_NOP_IM_02:
+        case 0x22:
+        case 0x42:
+        case 0x62:
+        case 0x82:
+        case 0xC2:
+        case 0xE2:
+            NOP::ExecuteImmediate<Debug>(cpu, bus);
+            cpu.remainingCycles += CYC_INS_NOP_IM - 1;
+            return 0;
+        case 0x44:
+            NOP::ExecuteZP<Debug>(cpu, bus);
+            cpu.remainingCycles += CYC_INS_NOP_ZP - 1;
+            return 0;
+        case 0x54:
+        case 0xD4:
+        case 0xF4:
+            NOP::ExecuteZPX<Debug>(cpu, bus);
+            cpu.remainingCycles += CYC_INS_NOP_ZPX - 1;
+            return 0;
+        case 0x5C:
+            NOP::ExecuteABS<Debug>(cpu, bus);
+            cpu.remainingCycles += CYC_INS_NOP_ABS - 1;
+            return 0;
+        case 0xDC:
+        case 0xFC:
+            NOP::ExecuteABSX<Debug>(cpu, bus);
+            cpu.remainingCycles += CYC_INS_NOP_ABSX - 1;
+            return 0;
+        case 0x03:
+        case 0x0B:
+        case 0x13:
+        case 0x1B:
+        case 0x23:
+        case 0x2B:
+        case 0x33:
+        case 0x3B:
+        case 0x43:
+        case 0x4B:
+        case 0x53:
+        case 0x5B:
+        case 0x63:
+        case 0x6B:
+        case 0x73:
+        case 0x7B:
+        case 0x83:
+        case 0x8B:
+        case 0x93:
+        case 0x9B:
+        case 0xA3:
+        case 0xAB:
+        case 0xB3:
+        case 0xBB:
+        case 0xC3:
+        case 0xD3:
+        case 0xE3:
+        case 0xEB:
+        case 0xF3:
+        case 0xFB:
+            NOP::Execute<Debug>(cpu, bus);
+            cpu.remainingCycles += CYC_INS_NOP - 1;
+            return 0;
         default:
-            break;
+            std::unreachable();
     }
-
-    const OpcodeEntry<Debug>& entry = dispatchTable<Debug>[opcode];
-
-    if (entry.executor) {
-        entry.executor(cpu, bus);
-    }
-
-    // Cycle offset: baseCycles - 1 if non-zero
-    cpu.remainingCycles += static_cast<int>(entry.baseCycles) - static_cast<int>(entry.baseCycles != 0);
-
-    if (entry.exitCode == -1) {
-        Core::Logger::Error("Unknown opcode: 0x{:02X} PC: 0x{:04X}", opcode, cpu.PC);
-    }
-
-    return entry.exitCode;
 
 #undef HOT_OPCODE_LIST
 }

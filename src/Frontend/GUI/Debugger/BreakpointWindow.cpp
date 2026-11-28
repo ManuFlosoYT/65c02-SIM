@@ -279,7 +279,15 @@ void DrawBreakpointWindow(Control::AppState& state) {
     }
     static BreakpointFormState form;
     auto& manager = state.backend->GetBreakpointManager();
-    const auto bpSnapshot = manager.GetBreakpointsSnapshot();
+    static const Hardware::BreakpointManager* lastManager = nullptr;
+    static uint64_t lastVersion = UINT64_MAX;
+    static std::vector<Hardware::Breakpoint> bpSnapshot;
+    const uint64_t currentVersion = manager.GetVersion();
+    if (&manager != lastManager || currentVersion != lastVersion) {
+        bpSnapshot = manager.GetBreakpointsSnapshot();
+        lastManager = &manager;
+        lastVersion = currentVersion;
+    }
 
     int activeCount = 0;
     for (const auto& entry : bpSnapshot) {

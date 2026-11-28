@@ -35,12 +35,25 @@ class MIDISequencerTransport {
     void ClearSequenceNotes() { activeSequenceNotes_.clear(); }
 
     void StepSequencerSlice(Hardware::SID& sid, const MIDIProject& project, double sliceStartSec,
-                            double sliceEndSec, SIDLiveSynthesizer& synth);
+                            double sliceEndSec, SIDLiveSynthesizer& synth, int mainChannel, int bassChannel);
 
     void AdvanceStep(Hardware::SID& sid, const MIDIProject& project, double stepSec,
-                     SIDLiveSynthesizer& synth);
+                     SIDLiveSynthesizer& synth, int mainChannel, int bassChannel);
 
    private:
+    struct PendingNoteOn {
+        double startSec = 0.0;
+        std::uint32_t noteId = 0;
+        int channel = 0;
+        int program = 0;
+        int pitch = 60;
+        int velocity = 100;
+        int priority = 0;
+        std::uint16_t features = 0;
+        MIDITrackRole role = MIDITrackRole::Harmony;
+        std::uint8_t customWaveOverride = 0;
+    };
+
     bool playing_ = false;
     double playheadBeats_ = 0.0;
     double playheadSeconds_ = 0.0;
@@ -50,6 +63,7 @@ class MIDISequencerTransport {
     double loopEndBeats_ = 16.0;
 
     std::vector<std::uint32_t> activeSequenceNotes_;
+    std::vector<PendingNoteOn> pendingNoteOns_;
 };
 
 }  // namespace GUI::MIDI

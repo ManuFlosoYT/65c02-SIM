@@ -5,6 +5,7 @@
 #include <functional>
 #include <iosfwd>
 #include <string>
+#include <string_view>
 
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Comm/ESP8266/ATCommandParser.h"
@@ -62,7 +63,7 @@ public:
     void SetNetworkLoop(NetworkLoop* loop);
     [[nodiscard]] NetworkLoop* GetNetworkLoop() const;
 
-    [[nodiscard]] bool IsMuxEnabled() const;
+    [[nodiscard]] inline bool IsMuxEnabled() const noexcept { return muxEnabled.load(std::memory_order_relaxed); }
     void SetMuxEnabled(bool enabled);
 
     [[nodiscard]] const VirtualWifiState& GetWifiState() const { return wifiState; }
@@ -86,9 +87,9 @@ public:
     [[nodiscard]] const std::string& GetCommandBuffer() const;
     void SetCommandBuffer(const std::string& buf);
 
-    void EnqueueResponse(const std::string& response);
-    void RecordTraffic(TrafficDirection dir, TrafficChannel ch, int linkId, const std::string& tag,
-                       const std::string& payload);
+    void EnqueueResponse(std::string_view response);
+    void RecordTraffic(TrafficDirection dir, TrafficChannel ch, int linkId, std::string_view tag,
+                       std::string_view payload);
 
     bool SaveState(std::ostream& out) const;
     bool LoadState(std::istream& inStream);
@@ -96,52 +97,50 @@ public:
     void SetResponseCallback(std::function<void(const std::string&)> cb);
     [[nodiscard]] const std::string& GetLastResponse() const;
 
-    static inline std::string ParseQuotedParam(const std::string& cmd, size_t& pos) {
+    static inline std::string_view ParseQuotedParam(std::string_view cmd, size_t& pos) noexcept {
         return ATCommandParser::ParseQuotedParam(cmd, pos);
     }
-    static inline int ParseIntParam(const std::string& cmd, size_t& pos) {
+    static inline int ParseIntParam(std::string_view cmd, size_t& pos) noexcept {
         return ATCommandParser::ParseIntParam(cmd, pos);
     }
 
 private:
     void ProcessCurrentCommandBuffer();
-    void DispatchATCommand(const std::string& upper, const std::string& original);
+    void DispatchATCommand(std::string_view upper, std::string_view original);
 
     void HandleGMR();
-    void HandleCWMode(const std::string& cmd);
-    void HandleCWJAP(const std::string& cmd);
+    void HandleCWMode(std::string_view cmd);
+    void HandleCWJAP(std::string_view cmd);
     void HandleCWLAP();
     void HandleCWQAP();
     void HandleCIFSR();
-    void HandleCIPSTART(const std::string& cmd);
-    void HandleCIPSEND(const std::string& cmd);
-    void HandleCIPCLOSE(const std::string& cmd);
-    void HandleCIPMUX(const std::string& cmd);
+    void HandleCIPSTART(std::string_view cmd);
+    void HandleCIPSEND(std::string_view cmd);
+    void HandleCIPCLOSE(std::string_view cmd);
+    void HandleCIPMUX(std::string_view cmd);
     void HandleCIPSTATUS();
-    void HandleCIPSERVER(const std::string& cmd);
-    void HandleHTTPCLIENT(const std::string& cmd);
-    void HandlePing(const std::string& cmd);
+    void HandleCIPSERVER(std::string_view cmd);
+    void HandleHTTPCLIENT(std::string_view cmd);
+    void HandlePing(std::string_view cmd);
 
-    void PerformConnection(int linkId, const std::string& type, const std::string& host, int port,
-                           const std::string& params, size_t pos);
+    void PerformConnection(int linkId, std::string_view type, std::string_view host, int port,
+                           std::string_view params, size_t pos);
 
     ESP8266* esp{nullptr};
     NetworkLoop* networkLoop{nullptr};
 
-    ATState currentState{ATState::Idle};
     std::string commandBuffer;
+    std::string cipsendBuffer;
+    std::string lastResponse;
+    std::function<void(const std::string&)> responseCallback;
+    VirtualWifiState wifiState;
 
     int cipsendLinkId{0};
     int cipsendLength{0};
     int cipsendReceived{0};
-    std::string cipsendBuffer;
-
+    ATState currentState{ATState::Idle};
     bool echoEnabled{true};
     std::atomic<bool> muxEnabled{false};
-    VirtualWifiState wifiState;
-
-    std::function<void(const std::string&)> responseCallback;
-    std::string lastResponse;
 };
 
 }  // namespace Hardware

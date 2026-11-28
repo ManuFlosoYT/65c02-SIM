@@ -3,8 +3,7 @@
 namespace Hardware {
 
 NetworkLoop::NetworkLoop(ESP8266& espRef)
-    : esp(espRef),
-      socketManager(espRef),
+    : socketManager(espRef),
       httpClient(espRef),
       pingService(espRef) {
     socketManager.SetHttpClient(&httpClient);
@@ -20,16 +19,16 @@ void NetworkLoop::Reset() {
     socketManager.Reset();
 }
 
-void NetworkLoop::ConnectTCP(int linkId, const std::string& host, int port) {
+void NetworkLoop::ConnectTCP(int linkId, std::string_view host, int port) {
     socketManager.ConnectTCP(linkId, host, port);
 }
 
-void NetworkLoop::ConnectUDP(int linkId, const std::string& host, int port, int localPort, int mode) {
+void NetworkLoop::ConnectUDP(int linkId, std::string_view host, int port, int localPort, int mode) {
     socketManager.ConnectUDP(linkId, host, port, localPort, mode);
 }
 
 #ifndef TARGET_WASM
-void NetworkLoop::ConnectSSL(int linkId, const std::string& host, int port) {
+void NetworkLoop::ConnectSSL(int linkId, std::string_view host, int port) {
     socketManager.ConnectSSL(linkId, host, port);
 }
 #endif
@@ -42,7 +41,7 @@ void NetworkLoop::DisconnectAll() {
     socketManager.DisconnectAll();
 }
 
-void NetworkLoop::SendDataOnLink(int linkId, const std::string& data) {
+void NetworkLoop::SendDataOnLink(int linkId, std::string_view data) {
     socketManager.SendDataOnLink(linkId, data);
 }
 
@@ -54,14 +53,14 @@ void NetworkLoop::StopServer() {
     socketManager.StopServer();
 }
 
-void NetworkLoop::StartPing(const std::string& host) {
+void NetworkLoop::StartPing(std::string_view host) {
     pingService.StartPing(host);
 }
 
 #ifndef TARGET_WASM
-void NetworkLoop::StartHttpClientRequest(int opt, int contentType, const std::string& url,
-                                         const std::string& host, const std::string& path,
-                                         const std::string& postData) {
+void NetworkLoop::StartHttpClientRequest(int opt, int contentType, std::string_view url,
+                                         std::string_view host, std::string_view path,
+                                         std::string_view postData) {
     httpClient.StartHttpClientRequest(opt, contentType, url, host, path, postData);
 }
 #endif
@@ -80,6 +79,10 @@ bool NetworkLoop::IsConnectionActive(int linkId) const {
 
 const ATConnection& NetworkLoop::GetConnection(int linkId) const {
     return socketManager.GetConnection(linkId);
+}
+
+bool NetworkLoop::GetConnectionStatus(int linkId, std::string& outProtocol, std::string& outHost, int& outPort) const {
+    return socketManager.GetConnectionStatus(linkId, outProtocol, outHost, outPort);
 }
 
 std::string NetworkLoop::GetLocalIP() {

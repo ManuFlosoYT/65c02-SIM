@@ -5,36 +5,24 @@
 
 namespace Hardware {
 
-void ADSREnvelope::Update(bool newGate) {
-    if (gate != newGate) [[unlikely]] {
-        bool gateRising = (!gate && newGate);
-        gate = newGate;
-        if (gateRising) {
-            state = ATTACK;
-            attackRate = targetAttackRate;
-            decayRate = targetDecayRate;
-            sustainLevel = targetSustainLevel;
-            releaseRate = targetReleaseRate;
-            ratePeriod = RATE_COUNTER_PERIODS.at(attackRate);
-            holdZero = false;
-        } else {
-            state = RELEASE;
-            attackRate = targetAttackRate;
-            decayRate = targetDecayRate;
-            sustainLevel = targetSustainLevel;
-            releaseRate = targetReleaseRate;
-            ratePeriod = RATE_COUNTER_PERIODS.at(releaseRate);
-        }
+[[gnu::noinline]] void ADSREnvelope::HandleGateChange(bool newGate) noexcept {
+    const bool gateRising = (!gate && newGate);
+    gate = newGate;
+    attackRate = targetAttackRate;
+    decayRate = targetDecayRate;
+    sustainLevel = targetSustainLevel;
+    releaseRate = targetReleaseRate;
+    if (gateRising) {
+        state = ATTACK;
+        ratePeriod = RATE_COUNTER_PERIODS[attackRate & 0x0F];
+        holdZero = false;
+    } else {
+        state = RELEASE;
+        ratePeriod = RATE_COUNTER_PERIODS[releaseRate & 0x0F];
     }
+}
 
-    if ((++rateCounter & 0x8000) != 0) [[unlikely]] {
-        ++rateCounter &= 0x7FFF;
-    }
-
-    if (rateCounter != ratePeriod) [[likely]] {
-        return;
-    }
-
+[[gnu::noinline]] void ADSREnvelope::StepEnvelope() noexcept {
     rateCounter = 0;
 
     attackRate = targetAttackRate;
@@ -42,9 +30,9 @@ void ADSREnvelope::Update(bool newGate) {
     sustainLevel = targetSustainLevel;
     releaseRate = targetReleaseRate;
 
-    if (state == ATTACK) ratePeriod = RATE_COUNTER_PERIODS[attackRate];
-    else if (state == DECAY) ratePeriod = RATE_COUNTER_PERIODS[decayRate];
-    else if (state == RELEASE) ratePeriod = RATE_COUNTER_PERIODS[releaseRate];
+    if (state == ATTACK) ratePeriod = RATE_COUNTER_PERIODS[attackRate & 0x0F];
+    else if (state == DECAY) ratePeriod = RATE_COUNTER_PERIODS[decayRate & 0x0F];
+    else if (state == RELEASE) ratePeriod = RATE_COUNTER_PERIODS[releaseRate & 0x0F];
 
     if (state == ATTACK || ++exponentialCounter == exponentialCounterPeriod) {
         exponentialCounter = 0;
@@ -56,18 +44,18 @@ void ADSREnvelope::Update(bool newGate) {
                 ++level &= 0xFF;
                 if (level == 0xFF) {
                     state = DECAY;
-                    ratePeriod = RATE_COUNTER_PERIODS[decayRate];
+                    ratePeriod = RATE_COUNTER_PERIODS[decayRate & 0x0F];
                 }
                 break;
             case DECAY:
-                if (level == SUSTAIN_LEVELS[sustainLevel]) {
+                if (level == SUSTAIN_LEVELS[sustainLevel & 0x0F]) {
                     state = SUSTAIN;
                     break;
                 }
                 --level;
                 break;
             case SUSTAIN:
-                if (level == SUSTAIN_LEVELS[sustainLevel]) {
+                if (level == SUSTAIN_LEVELS[sustainLevel & 0x0F]) {
                     break;
                 }
                 --level;

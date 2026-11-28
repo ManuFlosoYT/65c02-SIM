@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace Hardware {
@@ -19,11 +20,11 @@ public:
     ATPingService& operator=(ATPingService&&) = delete;
 
     void Reset();
-    void StartPing(const std::string& host);
+    void StartPing(std::string_view host);
     void StopPing();
 
 private:
-    void PingTask(const std::string& host);
+    void PingTask(std::string host);
 
     ESP8266& esp;
     std::thread pingThread;

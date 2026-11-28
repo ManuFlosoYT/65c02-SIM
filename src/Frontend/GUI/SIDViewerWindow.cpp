@@ -156,13 +156,13 @@ static void DrawVoiceWaveform(Hardware::SID& sid, int voiceIndex, double sid_tim
                     } else if (waveControl == 0x04) {
                         out = pulseOutput;
                     } else if (waveControl == 0x03) {
-                        out = wave6581__ST[ix];
+                        out = static_cast<uint16_t>(wave6581__ST[ix]) << 4U;
                     } else if (waveControl == 0x05) {
-                        out = wave6581_P_T[ix] & pulseOutput;
+                        out = static_cast<uint16_t>((static_cast<uint16_t>(wave6581_P_T[ix]) << 4U) & pulseOutput);
                     } else if (waveControl == 0x06) {
-                        out = wave6581_PS_[ix] & pulseOutput;
+                        out = static_cast<uint16_t>((static_cast<uint16_t>(wave6581_PS_[ix]) << 4U) & pulseOutput);
                     } else if (waveControl == 0x07) {
-                        out = wave6581_PST[ix] & pulseOutput;
+                        out = static_cast<uint16_t>((static_cast<uint16_t>(wave6581_PST[ix]) << 4U) & pulseOutput);
                     }
                 } else {
                     out = 0xFFF;
@@ -821,34 +821,34 @@ static void DrawFilterAndRegistersTab(Hardware::SID& sid, bool should_update) {
     DrawColoredText(Theme::TextSecondary, "Mode:");
     ImGui::SameLine(0.0F, 4.0F);
     if (DrawToggleButton("LP", modeLP)) {
-        sid.Write(0x18, static_cast<uint8_t>(reg18 ^ 0x10U));
+        sid.EnqueueUIWrite(0x18, static_cast<uint8_t>(reg18 ^ 0x10U));
     }
     ImGui::SameLine(0.0F, 4.0F);
     if (DrawToggleButton("BP", modeBP)) {
-        sid.Write(0x18, static_cast<uint8_t>(reg18 ^ 0x20U));
+        sid.EnqueueUIWrite(0x18, static_cast<uint8_t>(reg18 ^ 0x20U));
     }
     ImGui::SameLine(0.0F, 4.0F);
     if (DrawToggleButton("HP", modeHP)) {
-        sid.Write(0x18, static_cast<uint8_t>(reg18 ^ 0x40U));
+        sid.EnqueueUIWrite(0x18, static_cast<uint8_t>(reg18 ^ 0x40U));
     }
 
     ImGui::SameLine(0.0F, 14.0F);
     DrawColoredText(Theme::TextSecondary, "Route:");
     ImGui::SameLine(0.0F, 4.0F);
     if (DrawToggleButton("F1", f1)) {
-        sid.Write(0x17, static_cast<uint8_t>(reg17 ^ 0x01U));
+        sid.EnqueueUIWrite(0x17, static_cast<uint8_t>(reg17 ^ 0x01U));
     }
     ImGui::SameLine(0.0F, 4.0F);
     if (DrawToggleButton("F2", f2)) {
-        sid.Write(0x17, static_cast<uint8_t>(reg17 ^ 0x02U));
+        sid.EnqueueUIWrite(0x17, static_cast<uint8_t>(reg17 ^ 0x02U));
     }
     ImGui::SameLine(0.0F, 4.0F);
     if (DrawToggleButton("F3", f3)) {
-        sid.Write(0x17, static_cast<uint8_t>(reg17 ^ 0x04U));
+        sid.EnqueueUIWrite(0x17, static_cast<uint8_t>(reg17 ^ 0x04U));
     }
     ImGui::SameLine(0.0F, 4.0F);
     if (DrawToggleButton("3 OFF", mode3Off)) {
-        sid.Write(0x18, static_cast<uint8_t>(reg18 ^ 0x80U));
+        sid.EnqueueUIWrite(0x18, static_cast<uint8_t>(reg18 ^ 0x80U));
     }
 
     ImGui::SameLine(0.0F, 14.0F);
@@ -1057,6 +1057,7 @@ static void DrawSIDViewerContent(AppState& state, double sid_time, bool should_u
     static SIDAudioAnalyzer audioAnalyzer;
     audioAnalyzer.ProcessFFT(state.backend->GetSID(), spectrum, voiceShares, should_update);
 
+    bool trackerTabActive = false;
     if (ImGui::BeginTabBar("SIDViewerTabs")) {
         if (ImGui::BeginTabItem("Oscillators")) {
             for (int voiceIndex = 0; voiceIndex < 3; ++voiceIndex) {
@@ -1086,12 +1087,14 @@ static void DrawSIDViewerContent(AppState& state, double sid_time, bool should_u
         }
 
         if (ImGui::BeginTabItem("Filter & Registers")) {
+            trackerTabActive = true;
             DrawFilterAndRegistersTab(state.backend->GetSID(), should_update);
             ImGui::EndTabItem();
         }
 
         ImGui::EndTabBar();
     }
+    state.backend->GetSID().SetTrackerLoggingEnabled(trackerTabActive);
 }
 
 void DrawSIDViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top_section_height,

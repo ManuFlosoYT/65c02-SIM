@@ -6,10 +6,9 @@
 #include <cctype>
 #include <chrono>
 #include <cstring>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
-#include <set>
+#include <span>
 #include <string_view>
 
 #ifndef PROJECT_VERSION
@@ -25,17 +24,48 @@ std::filesystem::path PathFromUtf8(std::string_view str) {
     return std::filesystem::path(std::u8string(str.begin(), str.end()));
 }
 
+consteval std::array<uint8_t, 256> MakeCrc7Table() noexcept {
+    std::array<uint8_t, 256> table{};
+    for (size_t i = 0; i < 256; ++i) {
+        uint8_t crc = static_cast<uint8_t>(i);
+        for (int j = 0; j < 8; ++j) {
+            if ((crc & 0x80U) != 0) {
+                crc ^= 0x89U;
+            }
+            crc = static_cast<uint8_t>(crc << 1);
+        }
+        table[i] = crc;
+    }
+    return table;
+}
+
+consteval std::array<uint16_t, 256> MakeCrc16Table() noexcept {
+    std::array<uint16_t, 256> table{};
+    for (size_t i = 0; i < 256; ++i) {
+        uint16_t crc = static_cast<uint16_t>(i << 8);
+        for (int j = 0; j < 8; ++j) {
+            if ((crc & 0x8000U) != 0) {
+                crc = static_cast<uint16_t>((crc << 1) ^ 0x1021U);
+            } else {
+                crc = static_cast<uint16_t>(crc << 1);
+            }
+        }
+        table[i] = crc;
+    }
+    return table;
+}
+
 }  // namespace
 
-SDCard::SDCard() { Reset(); }
+SDCard::SDCard() { ResetSpiState(); }
 
 SDCard::~SDCard() { Unmount(); }
 
-void SDCard::Reset() {
+void SDCard::ResetSpiState() noexcept {
     state = State::IDLE;
     cmd_bytes_received = 0;
     response_index = 0;
-    response_buffer.clear();
+    response_size = 0;
     is_acmd = false;
     is_initialized = false;
     is_sdhc = true;  // SDHC block addressing default
@@ -46,6 +76,10 @@ void SDCard::Reset() {
     sd_status_byte = 0x00;
     last_miso = 0xFFU;
     last_mosi = 0xFFU;
+}
+
+void SDCard::Reset() {
+    ResetSpiState();
 
     if (is_folder_mount && !currentPath.empty()) {
         SyncFromHost();
@@ -86,8 +120,11 @@ bool SDCard::Mount(const std::string& imagePath) {
         mounted = true;
         
         imageFile.seekg(0, std::ios::end);
-        total_blocks = static_cast<uint32_t>(imageFile.tellg() / 512);
+        const std::streamoff fileSize = imageFile.tellg();
+        total_blocks = (fileSize > 0) ? static_cast<uint32_t>(static_cast<uint64_t>(fileSize) >> 9) : 0U;
         imageFile.seekg(0, std::ios::beg);
+        lastFileOffset = -1;
+        lastWasWrite = false;
         
         is_modified = false;
         Reset();
@@ -108,8 +145,13 @@ void SDCard::Unmount() {
         allow_host_deletion = false;
     }
     if (imageFile.is_open()) {
+        if (lastWasWrite) {
+            imageFile.flush();
+        }
         imageFile.close();
     }
+    lastFileOffset = -1;
+    lastWasWrite = false;
     mounted = false;
     is_modified = false;
 }
@@ -148,7 +190,7 @@ bool SDCard::MountFolder(const std::string& folderPath, bool allowDeletion) {
         return false;
     }
 
-    Reset();
+    ResetSpiState();
     return true;
 }
 
@@ -163,6 +205,10 @@ bool SDCard::SyncFromHost() {
 }
 
 bool SDCard::SyncToHost() {
+    if (imageFile.is_open() && lastWasWrite) {
+        imageFile.flush();
+        lastWasWrite = false;
+    }
     if (!is_folder_mount || currentPath.empty()) {
         return false;
     }
@@ -178,19 +224,8 @@ void SDCard::SetCS(bool csVal) {
         if (state != State::WRITE_BUSY && state != State::CMD12_BUSY) {
             state = State::IDLE;
             cmd_bytes_received = 0;
-            response_buffer.clear();
+            response_size = 0;
         }
-    }
-}
-
-Byte SDCard::Read(Word address) {
-    switch (address & 0x03U) {
-        case 0:
-            return (mounted ? 0x01U : 0x00U);
-        case 1:
-            return last_miso;
-        default:
-            return 0xFFU;
     }
 }
 
@@ -209,10 +244,10 @@ void SDCard::Write(Word address, Byte data) {
 }
 
 uint8_t SDCard::TransferByte(uint8_t mosi) {
-    if (!mounted) {
+    if (!mounted) [[unlikely]] {
         return 0xFFU;
     }
-    if (!cs_active) {
+    if (!cs_active) [[unlikely]] {
         if (!is_initialized && warmup_bytes < 10) {
             warmup_bytes++;
         }
@@ -282,9 +317,14 @@ void SDCard::HandleIdleState(uint8_t mosi) {
 }
 
 void SDCard::HandleCommandReceiveState(uint8_t mosi) {
-    cmd_buffer.at(static_cast<size_t>(cmd_bytes_received++)) = mosi;
-    if (cmd_bytes_received == 6) {
-        ProcessCommand();
+    if (static_cast<unsigned>(cmd_bytes_received) < cmd_buffer.size()) [[likely]] {
+        cmd_buffer[static_cast<size_t>(cmd_bytes_received++)] = mosi;
+        if (cmd_bytes_received == 6) [[unlikely]] {
+            ProcessCommand();
+        }
+    } else {
+        cmd_bytes_received = 0;
+        state = State::IDLE;
     }
 }
 
@@ -295,10 +335,10 @@ void SDCard::HandleWaitResponseState(uint8_t& miso) {
 }
 
 void SDCard::HandleSendResponseState(uint8_t& miso) {
-    if (static_cast<size_t>(response_index) < response_buffer.size()) {
-        miso = response_buffer.at(static_cast<size_t>(response_index++));
-        if (static_cast<size_t>(response_index) == response_buffer.size()) {
-            response_buffer.clear();
+    if (response_index >= 0 && static_cast<size_t>(response_index) < response_size) [[likely]] {
+        miso = response_buffer[static_cast<size_t>(response_index++)];
+        if (static_cast<size_t>(response_index) == response_size) [[likely]] {
+            response_size = 0;
             uint8_t last_cmd = cmd_buffer[0] & 0x3FU;
             if ((last_cmd == 24U || last_cmd == 25U) && !is_acmd) {
                 state = State::WRITE_DATA_TOKEN;
@@ -318,7 +358,7 @@ void SDCard::HandleSendResponseState(uint8_t& miso) {
 }
 
 bool SDCard::CheckForStopCommand(uint8_t mosi) {
-    if (is_read_multiblock && mosi == 0x4CU) {
+    if (is_read_multiblock && mosi == 0x4CU) [[unlikely]] {
         is_read_multiblock = false;
         cmd_buffer[0] = mosi;
         cmd_bytes_received = 1;
@@ -329,14 +369,14 @@ bool SDCard::CheckForStopCommand(uint8_t mosi) {
 }
 
 void SDCard::HandleReadPendingState(uint8_t mosi, uint8_t& miso) {
-    if (CheckForStopCommand(mosi)) {
+    if (CheckForStopCommand(mosi)) [[unlikely]] {
         miso = 0xFFU;
         return;
     }
     miso = 0xFFU;
-    current_crc = CalculateCrc16(data_buffer);
+    current_crc = crc_enabled ? CalculateCrc16(data_buffer) : 0xFFFFU;
     if (read_latency_enabled) {
-        read_delay_bytes = static_cast<uint8_t>((std::rand() % 20) + 5);
+        read_delay_bytes = static_cast<uint8_t>((NextRandom() % 20U) + 5U);
     } else {
         read_delay_bytes = 0;
     }
@@ -367,12 +407,12 @@ void SDCard::HandleReadDataTokenState(uint8_t mosi, uint8_t& miso) {
 }
 
 void SDCard::HandleReadDataBlockState(uint8_t mosi, uint8_t& miso) {
-    if (CheckForStopCommand(mosi)) {
+    if (CheckForStopCommand(mosi)) [[unlikely]] {
         miso = 0xFFU;
         return;
     }
-    miso = data_buffer.at(static_cast<size_t>(data_index++));
-    if (data_index == 512) {
+    miso = data_buffer[static_cast<size_t>(data_index++)];
+    if (data_index == 512) [[unlikely]] {
         state = State::READ_DATA_CRC;
         data_index = 0;
     }
@@ -419,8 +459,8 @@ void SDCard::HandleWriteDataTokenState(uint8_t mosi) {
 }
 
 void SDCard::HandleWriteDataBlockState(uint8_t mosi) {
-    data_buffer.at(static_cast<size_t>(data_index++)) = mosi;
-    if (data_index == 512) {
+    data_buffer[static_cast<size_t>(data_index++)] = mosi;
+    if (data_index == 512) [[unlikely]] {
         state = State::WRITE_DATA_CRC;
         data_index = 0;
     }
@@ -476,15 +516,15 @@ void SDCard::HandleCmd12BusyState(uint8_t& miso) {
 }
 
 void SDCard::ProcessCommand() {
-    uint8_t cmd = cmd_buffer.at(0) & 0x3FU;
-    uint32_t arg = (static_cast<uint32_t>(cmd_buffer.at(1)) << 24) | (static_cast<uint32_t>(cmd_buffer.at(2)) << 16) |
-                   (static_cast<uint32_t>(cmd_buffer.at(3)) << 8) | static_cast<uint32_t>(cmd_buffer.at(4));
+    uint8_t cmd = cmd_buffer[0] & 0x3FU;
+    uint32_t arg = (static_cast<uint32_t>(cmd_buffer[1]) << 24) | (static_cast<uint32_t>(cmd_buffer[2]) << 16) |
+                   (static_cast<uint32_t>(cmd_buffer[3]) << 8) | static_cast<uint32_t>(cmd_buffer[4]);
 
     response_index = 0;
-    response_buffer.clear();
+    response_size = 0;
 
     if (cmd == 0 || cmd == 8) {
-        if (cmd_buffer.at(5) != CalculateCrc7(cmd_buffer)) {
+        if (cmd_buffer[5] != CalculateCrc7(cmd_buffer)) {
             QueueResponse1(0x09U);
             return;
         }
@@ -568,10 +608,7 @@ void SDCard::HandleCmd0() {
     QueueResponse1(0x01U);
     is_initialized = false;
     acmd41_attempts = 0;
-    acmd41_target_attempts = static_cast<uint8_t>((std::rand() % 6) + 1);
-    if (is_folder_mount && !currentPath.empty()) {
-        SyncFromHost();
-    }
+    acmd41_target_attempts = static_cast<uint8_t>((NextRandom() % 6U) + 1U);
 }
 
 void SDCard::HandleCmd8(uint32_t arg) {
@@ -656,27 +693,27 @@ void SDCard::HandleCmd59(uint32_t arg) {
 }
 
 void SDCard::QueueResponse1(uint8_t response1) {
-    response_buffer.clear();
-    response_buffer.push_back(response1);
+    response_buffer[0] = response1;
+    response_size = 1;
     response_index = 0;
     state = State::WAIT_RESPONSE;
 }
 
 void SDCard::QueueResponse2(uint8_t response1, uint8_t response2) {
-    response_buffer.clear();
-    response_buffer.push_back(response1);
-    response_buffer.push_back(response2);
+    response_buffer[0] = response1;
+    response_buffer[1] = response2;
+    response_size = 2;
     response_index = 0;
     state = State::WAIT_RESPONSE;
 }
 
 void SDCard::QueueResponse3(uint8_t response1, uint32_t response3) {
-    response_buffer.clear();
-    response_buffer.push_back(response1);
-    response_buffer.push_back(static_cast<uint8_t>((response3 >> 24) & 0xFFU));
-    response_buffer.push_back(static_cast<uint8_t>((response3 >> 16) & 0xFFU));
-    response_buffer.push_back(static_cast<uint8_t>((response3 >> 8) & 0xFFU));
-    response_buffer.push_back(static_cast<uint8_t>(response3 & 0xFFU));
+    response_buffer[0] = response1;
+    response_buffer[1] = static_cast<uint8_t>((response3 >> 24) & 0xFFU);
+    response_buffer[2] = static_cast<uint8_t>((response3 >> 16) & 0xFFU);
+    response_buffer[3] = static_cast<uint8_t>((response3 >> 8) & 0xFFU);
+    response_buffer[4] = static_cast<uint8_t>(response3 & 0xFFU);
+    response_size = 5;
     response_index = 0;
     state = State::WAIT_RESPONSE;
 }
@@ -700,9 +737,18 @@ void SDCard::ReadBlockFromImage() {
         return;
     }
 
-    imageFile.clear();
-    imageFile.seekg(static_cast<std::streamoff>(current_lba) * 512, std::ios::beg);
+    const std::streamoff targetOffset = static_cast<std::streamoff>(current_lba) * 512;
+    if (lastWasWrite) {
+        imageFile.flush();
+        lastWasWrite = false;
+        imageFile.clear();
+        imageFile.seekg(targetOffset, std::ios::beg);
+    } else if (lastFileOffset != targetOffset || !imageFile.good()) {
+        imageFile.clear();
+        imageFile.seekg(targetOffset, std::ios::beg);
+    }
     ISerializable::Deserialize(imageFile, data_buffer);
+    lastFileOffset = imageFile.good() ? (targetOffset + 512) : -1;
 }
 
 void SDCard::WriteBlockToImage() {
@@ -721,14 +767,28 @@ void SDCard::WriteBlockToImage() {
         return;
     }
 
-    imageFile.clear();
-    imageFile.seekp(static_cast<std::streamoff>(current_lba) * 512, std::ios::beg);
+    const std::streamoff targetOffset = static_cast<std::streamoff>(current_lba) * 512;
+    if (!lastWasWrite || lastFileOffset != targetOffset || !imageFile.good()) {
+        imageFile.clear();
+        imageFile.seekp(targetOffset, std::ios::beg);
+    }
     ISerializable::Serialize(imageFile, data_buffer);
-    imageFile.flush();
+    if (imageFile.good()) {
+        lastFileOffset = targetOffset + 512;
+        lastWasWrite = true;
+    } else {
+        lastFileOffset = -1;
+        lastWasWrite = false;
+    }
     is_modified = true;
 }
 
 bool SDCard::SaveState(std::ostream& out) const {
+    if (!is_folder_mount && imageFile.is_open() && lastWasWrite) {
+        imageFile.flush();
+        lastWasWrite = false;
+    }
+
     std::string verStr = "SD_VER:" + std::string(PROJECT_VERSION);
     ISerializable::Serialize(out, verStr);
 
@@ -741,7 +801,13 @@ bool SDCard::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, cmd_buffer);
     ISerializable::Serialize(out, cmd_bytes_received);
 
-    ISerializable::Serialize(out, response_buffer);
+    if (state == State::WAIT_RESPONSE || state == State::SEND_RESPONSE) {
+        const uint8_t clampedSize = std::min<uint8_t>(response_size, static_cast<uint8_t>(response_buffer.size()));
+        ISerializable::Serialize(out, clampedSize);
+        if (clampedSize > 0) {
+            BinarySerializer::Serialize(out, std::span<const uint8_t>(response_buffer.data(), clampedSize));
+        }
+    }
 
     ISerializable::Serialize(out, response_index);
     ISerializable::Serialize(out, data_buffer);
@@ -791,7 +857,20 @@ bool SDCard::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, cmd_buffer);
     ISerializable::Deserialize(inStream, cmd_bytes_received);
 
-    ISerializable::Deserialize(inStream, response_buffer);
+    response_buffer.fill(0);
+    response_size = 0;
+    if (state == State::WAIT_RESPONSE || state == State::SEND_RESPONSE) {
+        uint8_t savedSize = 0;
+        ISerializable::Deserialize(inStream, savedSize);
+        if (!inStream.good() || savedSize > response_buffer.size()) {
+            inStream.setstate(std::ios::failbit);
+            return false;
+        }
+        response_size = savedSize;
+        if (savedSize > 0) {
+            BinarySerializer::Deserialize(inStream, std::span<uint8_t>(response_buffer.data(), savedSize));
+        }
+    }
 
     ISerializable::Deserialize(inStream, response_index);
     ISerializable::Deserialize(inStream, data_buffer);
@@ -838,6 +917,8 @@ bool SDCard::LoadState(std::istream& inStream) {
     if (imageFile.is_open()) {
         imageFile.close();
     }
+    lastFileOffset = -1;
+    lastWasWrite = false;
     if (mounted && !currentPath.empty()) {
         if (std::filesystem::is_directory(PathFromUtf8(currentPath))) {
             if (!(is_folder_mount && this->currentPath == currentPath && !virtual_disk.empty())) {
@@ -848,6 +929,7 @@ bool SDCard::LoadState(std::istream& inStream) {
                 auto saved_cmd_buffer = cmd_buffer;
                 auto saved_cmd_bytes_received = cmd_bytes_received;
                 auto saved_response_buffer = response_buffer;
+                auto saved_response_size = response_size;
                 auto saved_response_index = response_index;
                 auto saved_data_buffer = data_buffer;
                 auto saved_data_index = data_index;
@@ -878,7 +960,8 @@ bool SDCard::LoadState(std::istream& inStream) {
                     last_miso = saved_last_miso;
                     cmd_buffer = saved_cmd_buffer;
                     cmd_bytes_received = saved_cmd_bytes_received;
-                    response_buffer = std::move(saved_response_buffer);
+                    response_buffer = saved_response_buffer;
+                    response_size = saved_response_size;
                     response_index = saved_response_index;
                     data_buffer = saved_data_buffer;
                     data_index = saved_data_index;
@@ -918,7 +1001,8 @@ bool SDCard::LoadState(std::istream& inStream) {
             }
             if (imageFile.is_open()) {
                 imageFile.seekg(0, std::ios::end);
-                total_blocks = static_cast<uint32_t>(imageFile.tellg() / 512);
+                const std::streamoff fileSize = imageFile.tellg();
+                total_blocks = (fileSize > 0) ? static_cast<uint32_t>(static_cast<uint64_t>(fileSize) >> 9) : 0U;
                 imageFile.seekg(0, std::ios::beg);
             } else {
                 mounted = false;
@@ -930,31 +1014,33 @@ bool SDCard::LoadState(std::istream& inStream) {
     return inStream.good();
 }
 
-uint8_t SDCard::CalculateCrc7(const std::array<std::uint8_t, 6>& buffer) const {
+uint32_t SDCard::NextRandom() noexcept {
+    uint32_t x = rngState;
+    if (x == 0U) {
+        x = 0x6D2B79F5U;
+    }
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    rngState = x;
+    return x;
+}
+
+uint8_t SDCard::CalculateCrc7(const std::array<std::uint8_t, 6>& buffer) const noexcept {
+    static constexpr std::array<uint8_t, 256> kCrc7Table = MakeCrc7Table();
     uint8_t crc = 0;
-    for (int i = 0; i < 5; i++) {
-        crc ^= buffer.at(static_cast<size_t>(i));
-        for (int j = 0; j < 8; j++) {
-            if ((crc & 0x80U) != 0) {
-                crc ^= 0x89U;
-            }
-            crc = static_cast<uint8_t>(crc << 1);
-        }
+    for (size_t i = 0; i < 5; ++i) {
+        crc = kCrc7Table[static_cast<uint8_t>(crc ^ buffer[i])];
     }
     return static_cast<uint8_t>(crc | 1U);
 }
 
-uint16_t SDCard::CalculateCrc16(const std::array<std::uint8_t, 512>& buffer) const {
+uint16_t SDCard::CalculateCrc16(const std::array<std::uint8_t, 512>& buffer) const noexcept {
+    static constexpr std::array<uint16_t, 256> kCrc16Table = MakeCrc16Table();
     uint16_t crc = 0;
-    for (size_t i = 0; i < buffer.size(); i++) {
-        crc ^= static_cast<uint16_t>(buffer.at(i)) << 8;
-        for (int j = 0; j < 8; j++) {
-            if ((crc & 0x8000U) != 0) {
-                crc = static_cast<uint16_t>((crc << 1) ^ 0x1021U);
-            } else {
-                crc = static_cast<uint16_t>(crc << 1);
-            }
-        }
+    for (uint8_t byte : buffer) {
+        const uint8_t idx = static_cast<uint8_t>((crc >> 8) ^ byte);
+        crc = static_cast<uint16_t>((crc << 8) ^ kCrc16Table[idx]);
     }
     return crc;
 }

@@ -1,6 +1,6 @@
 # Embedded Scripting Language & Test Automation
 
-**Source Directory:** [`src/Scripting/`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/)  
+**Source Directory:** [`src/Scripting/`](https://github.com/ManuFlosoYT/65c02-SIM/tree/master/src/Scripting/)  
 **Technologies:** Custom AST-Interpreter Pipeline · Modern C++23 · Zero External Language Dependencies
 
 ---
@@ -45,7 +45,7 @@ The scripting language features a procedural, C-like syntax supporting lexical s
 
 ### 2.1 Lexical Elements & Tokens
 
-[`System::Hardware::Scripting::Lang::TokenType`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/Token.h) defines the language grammar:
+[`System::Hardware::Scripting::Lang::TokenType`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/Token.h) defines the language grammar:
 
 - **Keywords**: `let`, `if`, `else`, `while`, `break`, `continue`, `true`, `false`, `print`, `changed`.
 - **Numeric Literals**:
@@ -65,26 +65,26 @@ The scripting language features a procedural, C-like syntax supporting lexical s
 
 ### 2.2 AST Node Hierarchy
 
-The parser builds an Abstract Syntax Tree composed of [`Stmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L45) and [`Expr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L35) nodes:
+The parser builds an Abstract Syntax Tree composed of [`Stmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L45) and [`Expr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L35) nodes:
 
 #### Statements
-- [`VarStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L146): Variable declaration (`let name = expr;`).
-- [`BlockStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L154): Scoped block statement (`{ stmt1; stmt2; }`).
-- [`IfStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L161): Conditional branch (`if (cond) { ... } else { ... }`).
-- [`WhileStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L170): Loop statement (`while (cond) { ... }`).
-- [`BreakStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L178) & [`ContinueStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L182): Loop control flow.
-- [`PrintStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L139): Formatted text output (`print expr;`).
-- [`ExpressionStmt`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L132): Expression evaluated for side-effects (`emu.step();`).
+- [`VarStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L146): Variable declaration (`let name = expr;`).
+- [`BlockStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L154): Scoped block statement (`{ stmt1; stmt2; }`).
+- [`IfStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L161): Conditional branch (`if (cond) { ... } else { ... }`).
+- [`WhileStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L170): Loop statement (`while (cond) { ... }`).
+- [`BreakStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L178) & [`ContinueStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L182): Loop control flow.
+- [`PrintStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L139): Formatted text output (`print expr;`).
+- [`ExpressionStmt`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L132): Expression evaluated for side-effects (`emu.step();`).
 
 #### Expressions
-- [`BinaryExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L57): Binary operations (`a + b`, `x == $20`, `a && b`).
-- [`UnaryExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L66): Logical NOT (`!flag`) and negation (`-val`).
-- [`LiteralExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L74): Evaluates immediate constants.
-- [`VariableExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L82): Variable identifier lookups.
-- [`AssignExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L88): Reassignment (`x = x + 1;`).
-- [`CallExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L96): Function calls (`emu.wait_cycles(100);`).
-- [`IndexExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L113): Direct memory indexing (`mem[$0200]`).
-- [`ChangedExpr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h#L122): Delta-change tracking operator (`expr changed`).
+- [`BinaryExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L57): Binary operations (`a + b`, `x == $20`, `a && b`).
+- [`UnaryExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L66): Logical NOT (`!flag`) and negation (`-val`).
+- [`LiteralExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L74): Evaluates immediate constants.
+- [`VariableExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L82): Variable identifier lookups.
+- [`AssignExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L88): Reassignment (`x = x + 1;`).
+- [`CallExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L96): Function calls (`emu.wait_cycles(100);`).
+- [`IndexExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L113): Direct memory indexing (`mem[$0200]`).
+- [`ChangedExpr`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h#L122): Delta-change tracking operator (`expr changed`).
 
 ---
 
@@ -150,7 +150,7 @@ if (mem[$0200] == 42) {
 
 ## 4. Emulator API Reference (`emu.*`)
 
-All interaction with the simulated system is exposed via the built-in [`EmulatorScriptBindings`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/EmulatorScriptBindings.h) library:
+All interaction with the simulated system is exposed via the built-in [`EmulatorScriptBindings`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/EmulatorScriptBindings.h) library:
 
 ### 4.1 Execution Control
 
@@ -217,7 +217,7 @@ Developers writing test automation scripts or transitioning from other emulator 
 
 ### 4.6 ScriptEngine & Cooperative Abortion
 
-The scripting backend ([`Hardware::ScriptEngine`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/ScriptEngine.h)) executes scripts safely without blocking the UI or CPU thread:
+The scripting backend ([`Hardware::ScriptEngine`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/ScriptEngine.h)) executes scripts safely without blocking the UI or CPU thread:
 - **`LoadAndRun(path)`**: Reads the source file, triggers lexing and parsing, queues statements into `pendingStmts`, and resumes execution.
 - **`Stop()`**: Signals `abortRequested = true`. Long-running operations (`emu.step()`, `emu.wait_cycles()`, and `while` loops) check this flag cooperatively on every step and throw `RuntimeError("Script aborted")`.
 - **`mirrorToStdout`**: When running headlessly via `--script`, all text passed to `print` statements is forwarded directly to host `std::cout`.
@@ -230,7 +230,7 @@ The scripting backend ([`Hardware::ScriptEngine`](file:///home/manu/Documents/Gi
 ### 5.1 Graphical UI Script Console
 1. Open the **Settings** menu inside the emulator Control Window.
 2. Under **Scripting**, click **Load & Run Script (.sim / .script)**.
-3. The **Script Console** window ([`ScriptConsoleWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/ScriptConsoleWindow.cpp)) will open automatically, displaying text printed by the script in real time.
+3. The **Script Console** window ([`ScriptConsoleWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/ScriptConsoleWindow.cpp)) will open automatically, displaying text printed by the script in real time.
 4. Click **Stop Script** at any time to abort long-running scripts safely.
 
 ```

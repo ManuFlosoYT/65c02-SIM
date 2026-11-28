@@ -1,7 +1,8 @@
 #ifndef TARGET_WASM
 #include "Frontend/MediaExporter.h"
-#include <span>
+#include <algorithm>
 #include <cmath>
+#include <span>
 
 MediaExporter::MediaExporter() = default;
 
@@ -32,6 +33,11 @@ bool MediaExporter::Initialize(const std::string& filename,
         grabber.Initialize(rawW, rawH, processedW, processedH, recordRaw, recordProcessed);
     }
 
+    videoQueue.clear();
+    videoFreeQueue.clear();
+    audioQueue.clear();
+    stagingVideoFrame = {};
+    wakeUpCount.store(0, std::memory_order_relaxed);
     startTime = std::chrono::steady_clock::now();
     totalPausedDuration = std::chrono::steady_clock::duration::zero();
     wasPaused = false;
@@ -66,10 +72,12 @@ void MediaExporter::PushFrames(uint32_t texRaw, uint32_t texProcessed, bool emul
         return;
     }
 
-    VideoFrameData frameData;
-    if (grabber.Capture(texRaw, texProcessed, frameData)) {
-        frameData.pts = targetPts;
-        if (videoQueue.push(std::move(frameData))) {
+    if (stagingVideoFrame.rawPixels.empty() && stagingVideoFrame.processedPixels.empty()) {
+        (void)videoFreeQueue.pop(stagingVideoFrame);
+    }
+    if (grabber.Capture(texRaw, texProcessed, stagingVideoFrame)) {
+        stagingVideoFrame.pts = targetPts;
+        if (videoQueue.push(std::move(stagingVideoFrame))) {
             lastRecordedPts = targetPts;
             wakeUpCount.fetch_add(1, std::memory_order_release);
             wakeUpCount.notify_one();
@@ -77,38 +85,56 @@ void MediaExporter::PushFrames(uint32_t texRaw, uint32_t texProcessed, bool emul
     }
 }
 
-void MediaExporter::PushAudio(const float* samples, int count) {
-    if (!isRunning) {
+void MediaExporter::PushAudio(std::span<const int16_t> samples) {
+    if (!isRunning || samples.empty()) {
         return;
     }
-    std::span<const float> audioSpan(samples, static_cast<size_t>(count));
-    std::vector<float> audioData(audioSpan.begin(), audioSpan.end());
-    if (audioQueue.push(std::move(audioData))) {
+    size_t offset = 0;
+    bool pushedAny = false;
+    while (offset < samples.size()) {
+        AudioChunk chunk;
+        const size_t n = std::min<size_t>(samples.size() - offset, chunk.data.size());
+        std::copy_n(samples.data() + offset, n, chunk.data.data());
+        chunk.count = static_cast<uint16_t>(n);
+        if (!audioQueue.push(chunk)) {
+            break;
+        }
+        pushedAny = true;
+        offset += n;
+    }
+    if (pushedAny) {
         wakeUpCount.fetch_add(1, std::memory_order_release);
         wakeUpCount.notify_one();
     }
 }
 
 void MediaExporter::WorkerLoop() {
-    while (isRunning || !videoQueue.empty() || !audioQueue.empty()) {
-        std::vector<float> aData;
+    for (;;) {
+        // Snapshot wakeUpCount before checking queues/isRunning to avoid missed-wakeup deadlock.
+        const int val = wakeUpCount.load(std::memory_order_acquire);
+
+        bool didWork = false;
+        AudioChunk aData;
         while (audioQueue.pop(aData)) {
-            if (encoder != nullptr) {
-                encoder->ProcessAudioData(aData);
+            didWork = true;
+            if (encoder != nullptr && aData.count > 0) {
+                encoder->ProcessAudioData(std::span<const int16_t>(aData.data.data(), aData.count));
             }
         }
 
         VideoFrameData vData;
-        bool hasVideo = videoQueue.pop(vData);
-        if (hasVideo && encoder != nullptr) {
-            encoder->ProcessVideoFrame(vData);
+        if (videoQueue.pop(vData)) {
+            didWork = true;
+            if (encoder != nullptr) {
+                encoder->ProcessVideoFrame(vData);
+            }
+            (void)videoFreeQueue.push(std::move(vData));
         }
 
-        if (!hasVideo && audioQueue.empty()) {
-            if (!isRunning) {
+        if (!didWork) {
+            if (!isRunning.load(std::memory_order_acquire) && videoQueue.empty() && audioQueue.empty()) {
                 break;
             }
-            int val = wakeUpCount.load(std::memory_order_acquire);
             wakeUpCount.wait(val, std::memory_order_acquire);
         }
     }
@@ -128,6 +154,10 @@ void MediaExporter::Finalize() {
         }
     }
 
+    videoQueue.clear();
+    videoFreeQueue.clear();
+    audioQueue.clear();
+    stagingVideoFrame = {};
     grabber.Cleanup();
     encoder.reset();
 }

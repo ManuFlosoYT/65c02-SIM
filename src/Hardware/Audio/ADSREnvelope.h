@@ -38,10 +38,28 @@ struct ADSREnvelope {
     uint8_t targetSustainLevel = 0;
     uint8_t targetReleaseRate = 0;
 
-    void Update(bool gate);
+    inline void Update(bool newGate) noexcept {
+        if (gate != newGate) [[unlikely]] {
+            HandleGateChange(newGate);
+        }
+
+        if ((++rateCounter & 0x8000) != 0) [[unlikely]] {
+            ++rateCounter &= 0x7FFF;
+        }
+
+        if (rateCounter != ratePeriod) [[likely]] {
+            return;
+        }
+
+        StepEnvelope();
+    }
 
     bool SaveState(std::ostream& out) const;
     bool LoadState(std::istream& inStream);
+
+   private:
+    void HandleGateChange(bool newGate) noexcept;
+    void StepEnvelope() noexcept;
 };
 
 }  // namespace Hardware

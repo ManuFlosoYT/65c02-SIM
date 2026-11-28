@@ -102,9 +102,18 @@ void DrawNetworkSnifferContent(Control::AppState& state) {
 
     ImGui::Separator();
 
-    auto packets = esp.GetTrafficLog();
+    static const Hardware::ESP8266* lastEsp = nullptr;
+    static uint64_t lastVersion = UINT64_MAX;
+    static std::vector<Hardware::TrafficPacket> cachedPackets;
+    if (lastEsp != &esp) {
+        lastEsp = &esp;
+        lastVersion = UINT64_MAX;
+        cachedPackets.clear();
+    }
+    esp.GetTrafficLogger().GetTrafficLogIfChanged(lastVersion, cachedPackets);
+    const auto& packets = cachedPackets;
 
-    std::string searchStr = snifferState.searchFilter;
+    std::string_view searchStr = snifferState.searchFilter;
     std::vector<size_t> filteredIndices;
     filteredIndices.reserve(packets.size());
 

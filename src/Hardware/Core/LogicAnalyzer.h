@@ -2,8 +2,10 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace Hardware {
 
@@ -30,30 +32,42 @@ struct LogicSample {
     uint8_t portB = 0;
 };
 
+static_assert(sizeof(LogicSample) == 16);
+
 class LogicAnalyzer {
    public:
     static constexpr size_t BUFFER_SIZE = 4096;
+    static_assert(std::has_single_bit(BUFFER_SIZE));
 
     LogicAnalyzer() = default;
 
-    void Reset() {
-        writeIndex.store(0, std::memory_order_relaxed);
-        frozen = false;
+    void Reset() noexcept {
+        writeIndex.store(0, std::memory_order_release);
+        frozen.store(false, std::memory_order_relaxed);
     }
 
-    void RecordSample(const LogicSample& sample);
-    [[nodiscard]] uint64_t GetTotalSamples() const { return writeIndex.load(std::memory_order_relaxed); }
-    [[nodiscard]] size_t GetCount() const;
-    [[nodiscard]] LogicSample GetSample(size_t reverseOffset) const;
-    [[nodiscard]] LogicSample GetSampleByIndex(uint64_t absoluteIndex) const;
-    [[nodiscard]] bool IsFrozen() const { return frozen; }
-    void SetFrozen(bool freeze) { frozen = freeze; }
-    void Clear() { writeIndex.store(0, std::memory_order_relaxed); }
+    inline void RecordSample(const LogicSample& sample) noexcept {
+        if (frozen.load(std::memory_order_relaxed)) {
+            return;
+        }
+        const uint64_t idx = writeIndex.load(std::memory_order_relaxed);
+        buffer[idx & (BUFFER_SIZE - 1)] = sample;
+        writeIndex.store(idx + 1, std::memory_order_release);
+    }
+
+    [[nodiscard]] uint64_t GetTotalSamples() const noexcept { return writeIndex.load(std::memory_order_acquire); }
+    [[nodiscard]] size_t GetCount() const noexcept;
+    [[nodiscard]] LogicSample GetSample(size_t reverseOffset) const noexcept;
+    [[nodiscard]] LogicSample GetSampleByIndex(uint64_t absoluteIndex) const noexcept;
+    size_t CopyRecentSamples(std::span<LogicSample> out, uint64_t& outWriteIdx) const noexcept;
+    [[nodiscard]] bool IsFrozen() const noexcept { return frozen.load(std::memory_order_relaxed); }
+    void SetFrozen(bool freeze) noexcept { frozen.store(freeze, std::memory_order_relaxed); }
+    void Clear() noexcept { writeIndex.store(0, std::memory_order_release); }
 
    private:
     std::array<LogicSample, BUFFER_SIZE> buffer{};
-    std::atomic<uint64_t> writeIndex{0};
-    bool frozen = false;
+    alignas(64) std::atomic<uint64_t> writeIndex{0};
+    alignas(64) std::atomic<bool> frozen{false};
 };
 
 }  // namespace Hardware

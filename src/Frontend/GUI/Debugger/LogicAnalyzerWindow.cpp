@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
-#include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +32,7 @@ struct LogicAnalyzerUIState {
     int cursorB = 96;
     int draggingCursor = 0;
     int hoveredCycleOffset = -1;
+    std::vector<Hardware::LogicSample> sampleScratch;
 };
 
 static LogicAnalyzerUIState uiState;
@@ -194,59 +195,104 @@ struct ChannelDefinition {
     const char* name;
     ChannelFormat format;
     ImU32 color;
-    std::function<uint32_t(const Hardware::LogicSample&)> getValue;
+    uint32_t (*getValue)(const Hardware::LogicSample&) noexcept;
 };
 
+template <uint8_t Bit>
+constexpr uint32_t GetPortABit(const Hardware::LogicSample& s) noexcept {
+    return (static_cast<uint32_t>(s.portA) >> Bit) & 1U;
+}
+
+template <uint8_t Bit>
+constexpr uint32_t GetPortBBit(const Hardware::LogicSample& s) noexcept {
+    return (static_cast<uint32_t>(s.portB) >> Bit) & 1U;
+}
+
+inline constexpr std::array<ChannelDefinition, 19> kCompactChannels = {{
+    {"ADDR", ChannelFormat::Hex16, IM_COL32(56, 189, 248, 255), [](const auto& s) noexcept -> uint32_t { return s.address; }},
+    {"DATA", ChannelFormat::Hex8, IM_COL32(251, 191, 36, 255), [](const auto& s) noexcept -> uint32_t { return s.data; }},
+    {"R/W", ChannelFormat::DigitalBit, IM_COL32(52, 211, 153, 255), [](const auto& s) noexcept -> uint32_t { return s.rw; }},
+    {"SYNC", ChannelFormat::DigitalBit, IM_COL32(96, 165, 250, 255), [](const auto& s) noexcept -> uint32_t { return s.sync; }},
+    {"RDY", ChannelFormat::DigitalBit, IM_COL32(74, 222, 128, 255), [](const auto& s) noexcept -> uint32_t { return s.rdy; }},
+    {"IRQ", ChannelFormat::DigitalBit, IM_COL32(248, 113, 113, 255), [](const auto& s) noexcept -> uint32_t { return s.irq; }},
+    {"NMI", ChannelFormat::DigitalBit, IM_COL32(251, 146, 60, 255), [](const auto& s) noexcept -> uint32_t { return s.nmi; }},
+    {"PORT A", ChannelFormat::Hex8, IM_COL32(167, 139, 250, 255), [](const auto& s) noexcept -> uint32_t { return s.portA; }},
+    {"PORT B", ChannelFormat::Hex8, IM_COL32(192, 132, 252, 255), [](const auto& s) noexcept -> uint32_t { return s.portB; }},
+    {"CA1", ChannelFormat::DigitalBit, IM_COL32(45, 212, 191, 255), [](const auto& s) noexcept -> uint32_t { return s.ca1; }},
+    {"CA2", ChannelFormat::DigitalBit, IM_COL32(45, 212, 191, 255), [](const auto& s) noexcept -> uint32_t { return s.ca2; }},
+    {"CB1", ChannelFormat::DigitalBit, IM_COL32(129, 140, 248, 255), [](const auto& s) noexcept -> uint32_t { return s.cb1; }},
+    {"CB2", ChannelFormat::DigitalBit, IM_COL32(129, 140, 248, 255), [](const auto& s) noexcept -> uint32_t { return s.cb2; }},
+    {"SPI CS", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiCs; }},
+    {"SPI SCK", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiClk; }},
+    {"SPI MOSI", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiMosi; }},
+    {"SPI MISO", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiMiso; }},
+    {"UART TX", ChannelFormat::DigitalBit, IM_COL32(250, 204, 21, 255), [](const auto& s) noexcept -> uint32_t { return s.uartTx; }},
+    {"UART RX", ChannelFormat::DigitalBit, IM_COL32(250, 204, 21, 255), [](const auto& s) noexcept -> uint32_t { return s.uartRx; }},
+}};
+
+inline constexpr std::array<ChannelDefinition, 35> kExpandedChannels = {{
+    {"ADDR", ChannelFormat::Hex16, IM_COL32(56, 189, 248, 255), [](const auto& s) noexcept -> uint32_t { return s.address; }},
+    {"DATA", ChannelFormat::Hex8, IM_COL32(251, 191, 36, 255), [](const auto& s) noexcept -> uint32_t { return s.data; }},
+    {"R/W", ChannelFormat::DigitalBit, IM_COL32(52, 211, 153, 255), [](const auto& s) noexcept -> uint32_t { return s.rw; }},
+    {"SYNC", ChannelFormat::DigitalBit, IM_COL32(96, 165, 250, 255), [](const auto& s) noexcept -> uint32_t { return s.sync; }},
+    {"RDY", ChannelFormat::DigitalBit, IM_COL32(74, 222, 128, 255), [](const auto& s) noexcept -> uint32_t { return s.rdy; }},
+    {"IRQ", ChannelFormat::DigitalBit, IM_COL32(248, 113, 113, 255), [](const auto& s) noexcept -> uint32_t { return s.irq; }},
+    {"NMI", ChannelFormat::DigitalBit, IM_COL32(251, 146, 60, 255), [](const auto& s) noexcept -> uint32_t { return s.nmi; }},
+    {"PORT A", ChannelFormat::Hex8, IM_COL32(167, 139, 250, 255), [](const auto& s) noexcept -> uint32_t { return s.portA; }},
+    {"PA0", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<0>},
+    {"PA1", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<1>},
+    {"PA2", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<2>},
+    {"PA3", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<3>},
+    {"PA4", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<4>},
+    {"PA5", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<5>},
+    {"PA6", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<6>},
+    {"PA7", ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220), &GetPortABit<7>},
+    {"PORT B", ChannelFormat::Hex8, IM_COL32(192, 132, 252, 255), [](const auto& s) noexcept -> uint32_t { return s.portB; }},
+    {"PB0", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<0>},
+    {"PB1", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<1>},
+    {"PB2", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<2>},
+    {"PB3", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<3>},
+    {"PB4", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<4>},
+    {"PB5", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<5>},
+    {"PB6", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<6>},
+    {"PB7", ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220), &GetPortBBit<7>},
+    {"CA1", ChannelFormat::DigitalBit, IM_COL32(45, 212, 191, 255), [](const auto& s) noexcept -> uint32_t { return s.ca1; }},
+    {"CA2", ChannelFormat::DigitalBit, IM_COL32(45, 212, 191, 255), [](const auto& s) noexcept -> uint32_t { return s.ca2; }},
+    {"CB1", ChannelFormat::DigitalBit, IM_COL32(129, 140, 248, 255), [](const auto& s) noexcept -> uint32_t { return s.cb1; }},
+    {"CB2", ChannelFormat::DigitalBit, IM_COL32(129, 140, 248, 255), [](const auto& s) noexcept -> uint32_t { return s.cb2; }},
+    {"SPI CS", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiCs; }},
+    {"SPI SCK", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiClk; }},
+    {"SPI MOSI", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiMosi; }},
+    {"SPI MISO", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) noexcept -> uint32_t { return s.spiMiso; }},
+    {"UART TX", ChannelFormat::DigitalBit, IM_COL32(250, 204, 21, 255), [](const auto& s) noexcept -> uint32_t { return s.uartTx; }},
+    {"UART RX", ChannelFormat::DigitalBit, IM_COL32(250, 204, 21, 255), [](const auto& s) noexcept -> uint32_t { return s.uartRx; }},
+}};
+
 void DrawWaveforms(Hardware::LogicAnalyzer& analyzer, float availWidth, float availHeight) {
-    size_t count = analyzer.GetCount();
-    if (count == 0) {
+    const size_t desiredSamples = std::min(
+        Hardware::LogicAnalyzer::BUFFER_SIZE,
+        static_cast<size_t>(uiState.scrollOffset) + static_cast<size_t>(uiState.visibleCycles));
+    uiState.sampleScratch.resize(desiredSamples);
+    uint64_t writeIdx = 0;
+    const size_t copied = analyzer.CopyRecentSamples(uiState.sampleScratch, writeIdx);
+    if (copied == 0) {
         ImGui::TextDisabled("No logic samples recorded. Start or step emulation to capture bus activity.");
         return;
     }
 
     ImGui::Checkbox("Expand VIA Port Bits", &uiState.showPortBits);
 
-    std::vector<ChannelDefinition> channels = {
-        {"ADDR", ChannelFormat::Hex16, IM_COL32(56, 189, 248, 255), [](const auto& s) { return s.address; }},
-        {"DATA", ChannelFormat::Hex8, IM_COL32(251, 191, 36, 255), [](const auto& s) { return s.data; }},
-        {"R/W", ChannelFormat::DigitalBit, IM_COL32(52, 211, 153, 255), [](const auto& s) { return s.rw; }},
-        {"SYNC", ChannelFormat::DigitalBit, IM_COL32(96, 165, 250, 255), [](const auto& s) { return s.sync; }},
-        {"RDY", ChannelFormat::DigitalBit, IM_COL32(74, 222, 128, 255), [](const auto& s) { return s.rdy; }},
-        {"IRQ", ChannelFormat::DigitalBit, IM_COL32(248, 113, 113, 255), [](const auto& s) { return s.irq; }},
-        {"NMI", ChannelFormat::DigitalBit, IM_COL32(251, 146, 60, 255), [](const auto& s) { return s.nmi; }},
-        {"PORT A", ChannelFormat::Hex8, IM_COL32(167, 139, 250, 255), [](const auto& s) { return s.portA; }}
-    };
+    const std::span<const ChannelDefinition> channels =
+        uiState.showPortBits ? std::span<const ChannelDefinition>(kExpandedChannels)
+                             : std::span<const ChannelDefinition>(kCompactChannels);
 
-    if (uiState.showPortBits) {
-        for (int b = 0; b < 8; ++b) {
-            static const char* paNames[] = {"PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7"};
-            channels.push_back({paNames[b], ChannelFormat::DigitalBit, IM_COL32(167, 139, 250, 220),
-                                [b](const auto& s) { return (s.portA >> b) & 1; }});
-        }
-    }
+    const size_t activeScroll =
+        (copied > static_cast<size_t>(uiState.scrollOffset)) ? static_cast<size_t>(uiState.scrollOffset) : 0;
+    const int numVisible = static_cast<int>(std::min(static_cast<size_t>(uiState.visibleCycles), copied - activeScroll));
+    const size_t startIdx = copied - activeScroll - static_cast<size_t>(numVisible);
+    const std::span<const Hardware::LogicSample> visibleSamples(uiState.sampleScratch.data() + startIdx,
+                                                                static_cast<size_t>(numVisible));
 
-    channels.push_back({"PORT B", ChannelFormat::Hex8, IM_COL32(192, 132, 252, 255), [](const auto& s) { return s.portB; }});
-
-    if (uiState.showPortBits) {
-        for (int b = 0; b < 8; ++b) {
-            static const char* pbNames[] = {"PB0", "PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7"};
-            channels.push_back({pbNames[b], ChannelFormat::DigitalBit, IM_COL32(192, 132, 252, 220),
-                                [b](const auto& s) { return (s.portB >> b) & 1; }});
-        }
-    }
-
-    channels.push_back({"CA1", ChannelFormat::DigitalBit, IM_COL32(45, 212, 191, 255), [](const auto& s) { return s.ca1; }});
-    channels.push_back({"CA2", ChannelFormat::DigitalBit, IM_COL32(45, 212, 191, 255), [](const auto& s) { return s.ca2; }});
-    channels.push_back({"CB1", ChannelFormat::DigitalBit, IM_COL32(129, 140, 248, 255), [](const auto& s) { return s.cb1; }});
-    channels.push_back({"CB2", ChannelFormat::DigitalBit, IM_COL32(129, 140, 248, 255), [](const auto& s) { return s.cb2; }});
-    channels.push_back({"SPI CS", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) { return s.spiCs; }});
-    channels.push_back({"SPI SCK", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) { return s.spiClk; }});
-    channels.push_back({"SPI MOSI", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) { return s.spiMosi; }});
-    channels.push_back({"SPI MISO", ChannelFormat::DigitalBit, IM_COL32(232, 121, 249, 255), [](const auto& s) { return s.spiMiso; }});
-    channels.push_back({"UART TX", ChannelFormat::DigitalBit, IM_COL32(250, 204, 21, 255), [](const auto& s) { return s.uartTx; }});
-    channels.push_back({"UART RX", ChannelFormat::DigitalBit, IM_COL32(250, 204, 21, 255), [](const auto& s) { return s.uartRx; }});
-
-    const int numVisible = std::min(uiState.visibleCycles, static_cast<int>(count));
     float maxLabelW = 0.0F;
     for (const auto& ch : channels) {
         maxLabelW = std::max(maxLabelW, ImGui::CalcTextSize(ch.name).x);
@@ -266,13 +312,6 @@ void DrawWaveforms(Hardware::LogicAnalyzer& analyzer, float availWidth, float av
     float canvasWidth = totalAvailWidth - labelWidth - 16.0F;
     float pixelsPerCycle = canvasWidth / static_cast<float>(numVisible);
     float originX = screenOrigin.x + labelWidth;
-
-    std::vector<Hardware::LogicSample> visibleSamples;
-    visibleSamples.reserve(static_cast<size_t>(numVisible));
-    for (int i = 0; i < numVisible; ++i) {
-        size_t revOffset = static_cast<size_t>(uiState.scrollOffset + (numVisible - 1 - i));
-        visibleSamples.push_back(analyzer.GetSample(revOffset));
-    }
 
     float rulerY = screenOrigin.y;
     drawList->AddRectFilled(ImVec2(originX, rulerY),

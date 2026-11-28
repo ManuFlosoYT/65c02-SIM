@@ -1,40 +1,42 @@
 #include "Hardware/CPU/CPU.h"
+#include "Hardware/Core/ISerializable.h"
 
 namespace Hardware {
 
 bool CPU::SaveState(std::ostream& out) const {
-    Serialize(out, PC);
-    Serialize(out, SP);
-    Serialize(out, A);
-    Serialize(out, X);
-    Serialize(out, Y);
-    Serialize(out, GetStatus());
-    Serialize(out, isInit);
-    Serialize(out, waiting);
-    Serialize(out, remainingCycles);
-    Serialize(out, cycleAccurate);
-    Serialize(out, cycleCount);
+    ISerializable::Serialize(out, PC);
+    ISerializable::Serialize(out, SP);
+    ISerializable::Serialize(out, A);
+    ISerializable::Serialize(out, X);
+    ISerializable::Serialize(out, Y);
+    ISerializable::Serialize(out, GetStatus());
+    ISerializable::Serialize(out, isInit);
+    ISerializable::Serialize(out, waiting);
+    ISerializable::Serialize(out, remainingCycles);
+    ISerializable::Serialize(out, cycleAccurate);
+    ISerializable::Serialize(out, cycleCount);
     return out.good();
 }
 
 bool CPU::LoadState(std::istream& inputStream) {
-    Deserialize(inputStream, PC);
-    Deserialize(inputStream, SP);
-    Deserialize(inputStream, A);
-    Deserialize(inputStream, X);
-    Deserialize(inputStream, Y);
+    ISerializable::Deserialize(inputStream, PC);
+    ISerializable::Deserialize(inputStream, SP);
+    ISerializable::Deserialize(inputStream, A);
+    ISerializable::Deserialize(inputStream, X);
+    ISerializable::Deserialize(inputStream, Y);
 
     Byte status = 0;
-    Deserialize(inputStream, status);
+    ISerializable::Deserialize(inputStream, status);
     SetStatus(status);
 
-    Deserialize(inputStream, isInit);
-    Deserialize(inputStream, waiting);
-    Deserialize(inputStream, remainingCycles);
-    Deserialize(inputStream, cycleAccurate);
-    Deserialize(inputStream, cycleCount);
+    ISerializable::Deserialize(inputStream, isInit);
+    ISerializable::Deserialize(inputStream, waiting);
+    ISerializable::Deserialize(inputStream, remainingCycles);
+    ISerializable::Deserialize(inputStream, cycleAccurate);
+    ISerializable::Deserialize(inputStream, cycleCount);
 
-    current_page_ptr = nullptr;
+    current_page_base = nullptr;
+    pagePtrValid = false;
 
     return inputStream.good();
 }

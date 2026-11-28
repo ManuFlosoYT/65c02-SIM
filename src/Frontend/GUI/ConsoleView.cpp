@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <array>
-#include <mutex>
 #include <string_view>
 
 #include "Hardware/Core/Console.h"
@@ -135,14 +134,15 @@ void HandleConsoleInput(Control::AppState& state) {
 void DrawConsoleView(Control::AppState& state) {
     HandleConsoleInput(state);
 
-    std::lock_guard<std::mutex> lock(Console::GetMutex());
+    static Console::RenderSnapshot snapshot;
+    Console::CaptureRenderSnapshot(snapshot);
 
     ImFont* font = ImGui::GetFont();
     float fontSize = ImGui::GetFontSize();
     float charWidth = ImGui::CalcTextSize("A").x;
     float charHeight = ImGui::GetTextLineHeight();
 
-    size_t scrollbackCount = Console::IsAlternateScreen() ? 0 : Console::GetScrollbackCount();
+    size_t scrollbackCount = snapshot.isAltScreen ? 0 : snapshot.scrollbackLines.size();
     float totalWidth = charWidth * static_cast<float>(Console::TERMINAL_COLS);
     float totalHeight = charHeight * static_cast<float>(scrollbackCount + Console::TERMINAL_ROWS);
 
@@ -161,7 +161,7 @@ void DrawConsoleView(Control::AppState& state) {
     }
 
     for (size_t i = 0; i < scrollbackCount; ++i) {
-        const std::string& line = Console::GetScrollbackLine(i);
+        const std::string& line = snapshot.scrollbackLines[i];
         if (!line.empty()) {
             ImVec2 linePos(origin.x, origin.y + static_cast<float>(i) * charHeight);
             drawList->AddText(font, fontSize, linePos, Console::DEFAULT_FG, line.c_str());
@@ -171,10 +171,11 @@ void DrawConsoleView(Control::AppState& state) {
     float gridYOffset = static_cast<float>(scrollbackCount) * charHeight;
 
     for (int row = 0; row < Console::TERMINAL_ROWS; ++row) {
+        const size_t rowBase = static_cast<size_t>(row) * Console::TERMINAL_COLS;
         float rowY = origin.y + gridYOffset + static_cast<float>(row) * charHeight;
         int col = 0;
         while (col < Console::TERMINAL_COLS) {
-            const auto& firstCell = Console::GetCell(col, row);
+            const auto& firstCell = snapshot.screen[rowBase + static_cast<size_t>(col)];
             uint32_t bg = firstCell.bg;
             if ((firstCell.attributes & Console::ATTR_INVERSE) != 0) {
                 bg = firstCell.fg;
@@ -182,7 +183,7 @@ void DrawConsoleView(Control::AppState& state) {
 
             int runEnd = col + 1;
             while (runEnd < Console::TERMINAL_COLS) {
-                const auto& nextCell = Console::GetCell(runEnd, row);
+                const auto& nextCell = snapshot.screen[rowBase + static_cast<size_t>(runEnd)];
                 uint32_t nextBg = nextCell.bg;
                 if ((nextCell.attributes & Console::ATTR_INVERSE) != 0) {
                     nextBg = nextCell.fg;
@@ -203,7 +204,7 @@ void DrawConsoleView(Control::AppState& state) {
         }
 
         for (col = 0; col < Console::TERMINAL_COLS; ++col) {
-            const auto& cell = Console::GetCell(col, row);
+            const auto& cell = snapshot.screen[rowBase + static_cast<size_t>(col)];
             if (cell.codepoint > 32) {
                 uint32_t fg = cell.fg;
                 if ((cell.attributes & Console::ATTR_INVERSE) != 0) {
@@ -228,11 +229,11 @@ void DrawConsoleView(Control::AppState& state) {
     }
 
     bool isEmuActive = state.backend && state.backend->IsRunning() && !state.backend->IsPaused() && !state.backend->IsHalted();
-    if (Console::IsCursorVisible() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+    if (snapshot.cursorVisible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
         bool showCursor = !isEmuActive || (static_cast<int>(ImGui::GetTime() * 2.0) % 2 == 0);
         if (showCursor) {
-            int cx = Console::GetCursorX();
-            int cy = Console::GetCursorY();
+            int cx = snapshot.cursorX;
+            int cy = snapshot.cursorY;
             if (cx >= 0 && cx < Console::TERMINAL_COLS && cy >= 0 && cy < Console::TERMINAL_ROWS) {
                 float curY = origin.y + gridYOffset + static_cast<float>(cy) * charHeight;
                 ImVec2 cMin(origin.x + static_cast<float>(cx) * charWidth, curY);
@@ -261,7 +262,7 @@ void DrawConsoleView(Control::AppState& state) {
     }
     lastScrollY = currentScrollY;
 
-    if (!Console::IsAlternateScreen() && autoScroll) {
+    if (!snapshot.isAltScreen && autoScroll) {
         ImGui::SetScrollHereY(1.0F);
     }
 

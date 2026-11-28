@@ -25,42 +25,61 @@ std::mutex& GetMutex() {
 const Cell& GetCell(int col, int row) {
     static const Cell emptyCell{' ', DEFAULT_FG, DEFAULT_BG, 0};
     auto& ctx = GetContext();
-    const auto& grid = ctx.buffer.ActiveScreen();
     if (row < 0 || row >= TERMINAL_ROWS || col < 0 || col >= TERMINAL_COLS) {
         return emptyCell;
     }
-    return grid[row][col];
+    return ctx.buffer.CellAt(col, row);
 }
 
 int GetCursorX() { return GetContext().buffer.cursorX; }
 int GetCursorY() { return GetContext().buffer.cursorY; }
 bool IsCursorVisible() { return GetContext().buffer.cursorVisible; }
-size_t GetScrollbackCount() { return GetContext().buffer.scrollbackLines.size(); }
+size_t GetScrollbackCount() { return GetContext().buffer.GetScrollbackCount(); }
 
 const std::string& GetScrollbackLine(size_t index) {
-    static const std::string emptyLine;
-    auto& lines = GetContext().buffer.scrollbackLines;
-    if (index >= lines.size()) {
-        return emptyLine;
-    }
-    return lines[index];
+    return GetContext().buffer.GetScrollbackLine(index);
 }
 
 bool IsAlternateScreen() { return GetContext().buffer.useAltScreen; }
 uint32_t GetDefaultFg() { return GetContext().buffer.defaultFg; }
 uint32_t GetDefaultBg() { return GetContext().buffer.defaultBg; }
 
+void CaptureRenderSnapshot(RenderSnapshot& outSnapshot) {
+    std::lock_guard<std::mutex> lock(GetMutex());
+    const auto& buf = GetContext().buffer;
+    if (outSnapshot.version == buf.version && outSnapshot.version != 0) {
+        return;
+    }
+    outSnapshot.version = buf.version;
+    outSnapshot.cursorX = buf.cursorX;
+    outSnapshot.cursorY = buf.cursorY;
+    outSnapshot.defaultFg = buf.defaultFg;
+    outSnapshot.defaultBg = buf.defaultBg;
+    outSnapshot.isAltScreen = buf.useAltScreen;
+    outSnapshot.cursorVisible = buf.cursorVisible;
+    buf.CopyActiveScreenLogical(outSnapshot.screen);
+    if (!buf.useAltScreen) {
+        const size_t count = buf.GetScrollbackCount();
+        outSnapshot.scrollbackLines.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            outSnapshot.scrollbackLines[i] = buf.GetScrollbackLine(i);
+        }
+    } else {
+        outSnapshot.scrollbackLines.clear();
+    }
+}
+
 void SetInputResponseCallback(std::function<void(char)> callback) {
     std::lock_guard<std::mutex> lock(GetMutex());
     GetContext().parser.SetResponseCallback(std::move(callback));
 }
 
-const std::vector<std::string>& GetLines() {
+std::vector<std::string> GetLines() {
     std::lock_guard<std::mutex> lock(GetMutex());
     return GetContext().buffer.GetLinesUnlocked();
 }
 
-const std::string& GetCurrentLine() {
+std::string GetCurrentLine() {
     std::lock_guard<std::mutex> lock(GetMutex());
     return GetContext().buffer.GetCurrentLineUnlocked();
 }
@@ -72,8 +91,22 @@ void Clear() {
 }
 
 void OutputCallback(char character) {
-    std::lock_guard<std::mutex> lock(GetMutex());
-    GetContext().parser.ProcessChar(character, GetContext().buffer);
+    std::string pendingResponse;
+    std::function<void(char)> callbackCopy;
+    {
+        std::lock_guard<std::mutex> lock(GetMutex());
+        auto& ctx = GetContext();
+        ctx.parser.ProcessChar(character, ctx.buffer, &pendingResponse);
+        ctx.buffer.version++;
+        if (!pendingResponse.empty()) {
+            callbackCopy = ctx.parser.GetResponseCallback();
+        }
+    }
+    if (callbackCopy) {
+        for (char ch : pendingResponse) {
+            callbackCopy(ch);
+        }
+    }
 }
 
 bool SaveState(std::ostream& out) {

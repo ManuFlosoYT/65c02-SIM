@@ -1,11 +1,11 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
-#include <deque>
+#include <cstdint>
 #include <mutex>
-#include <string>
-#include <utility>
+#include <string_view>
 #include <vector>
 
 #include "Hardware/Comm/ESP8266/ATHandler.h"
@@ -22,25 +22,53 @@ public:
     NetworkTrafficLogger(NetworkTrafficLogger&&) = delete;
     NetworkTrafficLogger& operator=(NetworkTrafficLogger&&) = delete;
 
-    inline void Record(TrafficDirection dir, TrafficChannel ch, int linkId, const std::string& tag,
-                       const std::string& payload) {
+    inline void Record(TrafficDirection dir, TrafficChannel ch, int linkId, std::string_view tag,
+                       std::string_view payload) {
         if (snifferPaused.load(std::memory_order_relaxed)) {
             return;
         }
         uint64_t nowMs = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
                 .count());
-        TrafficPacket pkt{nowMs, dir, ch, linkId, tag, payload};
         std::lock_guard<std::mutex> lock(trafficMutex);
-        trafficLog.push_back(std::move(pkt));
-        if (trafficLog.size() > kMaxTrafficPackets) {
-            trafficLog.pop_front();
+        auto& slot = trafficLog[head];
+        slot.timestampMs = nowMs;
+        slot.direction = dir;
+        slot.channel = ch;
+        slot.linkId = linkId;
+        slot.tag.assign(tag);
+        slot.payload.assign(payload);
+        head = (head + 1) & (kMaxTrafficPackets - 1);
+        if (count < kMaxTrafficPackets) {
+            ++count;
         }
+        version.fetch_add(1, std::memory_order_release);
+    }
+
+    [[nodiscard]] inline uint64_t GetVersion() const noexcept {
+        return version.load(std::memory_order_acquire);
+    }
+
+    inline bool GetTrafficLogIfChanged(uint64_t& lastVersion, std::vector<TrafficPacket>& out) const {
+        const uint64_t current = version.load(std::memory_order_acquire);
+        if (current == lastVersion) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(trafficMutex);
+        const uint64_t lockedVersion = version.load(std::memory_order_relaxed);
+        if (lockedVersion == lastVersion) {
+            return false;
+        }
+        CopyLogLocked(out);
+        lastVersion = lockedVersion;
+        return true;
     }
 
     [[nodiscard]] inline std::vector<TrafficPacket> GetTrafficLog() const {
+        std::vector<TrafficPacket> out;
         std::lock_guard<std::mutex> lock(trafficMutex);
-        return {trafficLog.begin(), trafficLog.end()};
+        CopyLogLocked(out);
+        return out;
     }
 
     [[nodiscard]] inline std::vector<TrafficPacket> GetLog() const {
@@ -49,7 +77,9 @@ public:
 
     inline void ClearTrafficLog() {
         std::lock_guard<std::mutex> lock(trafficMutex);
-        trafficLog.clear();
+        head = 0;
+        count = 0;
+        version.fetch_add(1, std::memory_order_release);
     }
 
     inline void Clear() {
@@ -73,10 +103,25 @@ public:
     }
 
 private:
-    static constexpr size_t kMaxTrafficPackets = 500;
-    std::deque<TrafficPacket> trafficLog;
+    inline void CopyLogLocked(std::vector<TrafficPacket>& out) const {
+        out.clear();
+        out.reserve(count);
+        if (count == 0) {
+            return;
+        }
+        const size_t start = (count == kMaxTrafficPackets) ? head : 0;
+        for (size_t i = 0; i < count; ++i) {
+            out.push_back(trafficLog[(start + i) & (kMaxTrafficPackets - 1)]);
+        }
+    }
+
+    static constexpr size_t kMaxTrafficPackets = 512;
+    alignas(64) std::atomic<bool> snifferPaused{false};
+    alignas(64) std::atomic<uint64_t> version{0};
     mutable std::mutex trafficMutex;
-    std::atomic<bool> snifferPaused{false};
+    size_t head{0};
+    size_t count{0};
+    std::array<TrafficPacket, kMaxTrafficPackets> trafficLog;
 };
 
 }  // namespace Hardware

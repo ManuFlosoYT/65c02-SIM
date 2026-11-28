@@ -1,23 +1,29 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
-#include <functional>
 #include "Hardware/Core/SourceCodeCache.h"
 
 namespace Control {
 
 struct DbgFile {
-    unsigned int id = 0;
     std::string name;
+    unsigned int id = 0;
     unsigned int size = 0;
 };
 
 struct DbgMod {
-    unsigned int id = 0;
     std::string name;
+    unsigned int id = 0;
     unsigned int fileId = 0;
 };
 
@@ -27,9 +33,9 @@ struct DbgType {
 };
 
 struct DbgSym {
-    unsigned int id = 0;
     std::string name;
     std::string addrsize;
+    unsigned int id = 0;
     int typeId = -1;
     int scopeId = -1;
     int defLineId = -1;
@@ -81,10 +87,10 @@ public:
 
     SymbolTable() = default;
     ~SymbolTable() = default;
-    SymbolTable(const SymbolTable&) = default;
-    SymbolTable& operator=(const SymbolTable&) = default;
-    SymbolTable(SymbolTable&&) = default;
-    SymbolTable& operator=(SymbolTable&&) = default;
+    SymbolTable(const SymbolTable& other);
+    SymbolTable& operator=(const SymbolTable& other);
+    SymbolTable(SymbolTable&& other) noexcept;
+    SymbolTable& operator=(SymbolTable&& other) noexcept;
 
     void Clear();
     bool LoadFromFile(const std::string& path);
@@ -96,7 +102,7 @@ public:
     const DbgLine* GetLineForAddress(uint16_t address) const;
 
     const DbgFile* GetFile(unsigned int fileId) const;
-    const DbgSym* FindSymbol(const std::string& name) const;
+    const DbgSym* FindSymbol(std::string_view name) const;
     const std::string& GetSourceLine(unsigned int fileId, unsigned int line) const;
 
     bool IsLoaded() const { return loaded; }
@@ -104,6 +110,17 @@ public:
     std::size_t GetLabelCount() const { return addrToSymId.size(); }
 
 private:
+    struct StringHash {
+        using is_transparent = void;
+        [[nodiscard]] size_t operator()(std::string_view sv) const noexcept {
+            return std::hash<std::string_view>{}(sv);
+        }
+    };
+
+    static constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
+    void BuildAddrSymTable() const;
+    void BuildAddrLineTable() const;
+
     static ElfLoader s_elfLoader;
     bool loaded = false;
 
@@ -116,7 +133,13 @@ private:
 
     std::unordered_map<uint16_t, unsigned int> addrToSymId; 
     std::unordered_map<uint16_t, unsigned int> addrToLineId;
-    std::unordered_map<std::string, unsigned int> nameToSymId;
+    std::unordered_map<std::string, unsigned int, StringHash, std::equal_to<>> nameToSymId;
+
+    mutable std::mutex cacheMutex;
+    mutable std::atomic<bool> addrSymReady{false};
+    mutable std::atomic<bool> addrLineReady{false};
+    mutable std::unique_ptr<std::array<uint32_t, 65536>> addrSymTable;
+    mutable std::unique_ptr<std::array<uint32_t, 65536>> addrLineTable;
 };
 
 }  // namespace Control

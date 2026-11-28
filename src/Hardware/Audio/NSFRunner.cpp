@@ -6,14 +6,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
 #include <fstream>
-#include <iomanip>
-#include <iostream>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "Hardware/CPU/CPU.h"
@@ -30,24 +31,24 @@ constexpr std::array<uint8_t, 32> kLengthTable = {10, 254, 20,  2,  40, 4,  80, 
 constexpr uint16_t kSentinelAddr = 0x5FF0U;
 
 struct ParsedNSFImage {
-    bool valid = false;
+    double metaDurationSec = 0.0;
+    std::span<const uint8_t> payload;
     std::string error;
-    uint8_t version = 1;
-    uint8_t totalSongs = 1;
-    uint8_t startingSong = 1;
-    uint16_t loadAddr = 0x8000;
-    uint16_t initAddr = 0x8000;
-    uint16_t playAddr = 0x8003;
     std::string songName;
     std::string artist;
     std::string copyright;
+    std::array<uint8_t, 8> bankswitchInit{};
+    uint16_t loadAddr = 0x8000;
+    uint16_t initAddr = 0x8000;
+    uint16_t playAddr = 0x8003;
     uint16_t playSpeedNtsc = 16639;
     uint16_t playSpeedPal = 19997;
+    uint8_t version = 1;
+    uint8_t totalSongs = 1;
+    uint8_t startingSong = 1;
     uint8_t palNtscBits = 0;
-    std::array<uint8_t, 8> bankswitchInit{};
+    bool valid = false;
     bool hasExplicitBanks = false;
-    double metaDurationSec = 0.0;
-    std::span<const uint8_t> payload;
 };
 
 std::string ReadFixedCString(std::span<const uint8_t> bytes) {
@@ -62,9 +63,7 @@ std::string ReadFixedCString(std::span<const uint8_t> bytes) {
     return out;
 }
 
-std::string EscapeJsonString(std::string_view input) {
-    std::string out;
-    out.reserve(input.size() + 2U);
+void AppendEscapedJsonString(std::string& out, std::string_view input) {
     out.push_back('"');
     for (unsigned char ch : input) {
         switch (ch) {
@@ -102,7 +101,6 @@ std::string EscapeJsonString(std::string_view input) {
         }
     }
     out.push_back('"');
-    return out;
 }
 
 uint16_t ReadLE16(std::span<const uint8_t> data, size_t offset) {
@@ -818,9 +816,9 @@ NSFRunResult NSFRunner::RunFile(const std::string& nsfPath, const NSFRunConfig& 
 
 NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NSFRunConfig& config) {
     NSFRunResult result;
-    const ParsedNSFImage parsed = ParseNSF(nsfData, config.songIndex);
+    ParsedNSFImage parsed = ParseNSF(nsfData, config.songIndex);
     if (!parsed.valid) {
-        result.errorMessage = parsed.error;
+        result.errorMessage = std::move(parsed.error);
         return result;
     }
 
@@ -828,9 +826,9 @@ NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NS
     const uint16_t speedUs = isPal ? ((parsed.playSpeedPal > 0U) ? parsed.playSpeedPal : 19997U)
                                    : ((parsed.playSpeedNtsc > 0U) ? parsed.playSpeedNtsc : 16639U);
     result.fps = 1000000.0 / static_cast<double>(speedUs);
-    result.songName = parsed.songName;
-    result.artist = parsed.artist;
-    result.copyright = parsed.copyright;
+    result.songName = std::move(parsed.songName);
+    result.artist = std::move(parsed.artist);
+    result.copyright = std::move(parsed.copyright);
 
     int songOneBased = (config.songIndex > 0) ? config.songIndex : static_cast<int>(parsed.startingSong);
     songOneBased = std::clamp(songOneBased, 1, static_cast<int>(parsed.totalSongs));
@@ -866,19 +864,24 @@ NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NS
     const auto silenceLimitFrames = static_cast<uint32_t>(std::ceil(2.5 * result.fps));
     const auto haltLimitFrames = static_cast<uint32_t>(std::ceil(3.0 * result.fps));
     const auto minLoopFrames = static_cast<uint32_t>(std::ceil(8.0 * result.fps));
+    const auto twoSecFrames = static_cast<uint32_t>(std::ceil(2.0 * result.fps));
+    const auto fifteenSecFrames = static_cast<uint32_t>(std::ceil(15.0 * result.fps));
     const auto twentySecFrames = static_cast<uint32_t>(std::ceil(20.0 * result.fps));
+    const auto twentyFiveSecFrames = static_cast<uint32_t>(std::ceil(25.0 * result.fps));
 
+    const uint32_t reserveFrames = std::min<uint32_t>(maxFrames, 18000U);
+    result.frames.reserve(reserveFrames);
     std::vector<std::array<NSFChannelFrameState, 4>> denseStates;
-    denseStates.reserve(std::min<uint32_t>(maxFrames, 18000U));
+    denseStates.reserve(reserveFrames);
     std::vector<uint64_t> pitchKeys;
-    pitchKeys.reserve(std::min<uint32_t>(maxFrames, 18000U));
+    pitchKeys.reserve(reserveFrames);
     std::unordered_map<uint64_t, std::vector<uint32_t>> windowIndexMap;
 
     int32_t firstActiveFrame = -1;
     uint32_t lastActiveFrame = 0U;
     uint32_t lastApuWriteFrame = 0U;
     uint32_t effectiveTotalFrames = maxFrames;
-    result.stopReason = defaultStopReason;
+    result.stopReason = std::move(defaultStopReason);
 
     std::array<NSFChannelFrameState, 4> prevChannels{};
 
@@ -949,9 +952,8 @@ NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NS
                     // Short periods (< 20s) require period + 2s lookahead so 2x tandem repeats (A, A, B) never false-trigger
                     const uint32_t lookahead =
                         (period < twentySecFrames)
-                            ? (period + static_cast<uint32_t>(std::ceil(2.0 * result.fps)))
-                            : std::clamp<uint32_t>(period / 2U, static_cast<uint32_t>(std::ceil(15.0 * result.fps)),
-                                                   static_cast<uint32_t>(std::ceil(25.0 * result.fps)));
+                            ? (period + twoSecFrames)
+                            : std::clamp<uint32_t>(period / 2U, fifteenSecFrames, twentyFiveSecFrames);
 
                     if (frame < static_cast<uint32_t>(firstActiveFrame) + period + lookahead) {
                         continue;
@@ -1024,31 +1026,49 @@ bool NSFRunner::WriteTraceJson(const NSFRunResult& result, const std::string& ou
         return false;
     }
 
-    out << std::fixed << std::setprecision(6);
-    out << "{\n"
-        << "  \"fps\": " << result.fps << ",\n"
-        << "  \"total_frames\": " << result.totalFrames << ",\n"
-        << "  \"duration_sec\": " << result.durationSec << ",\n"
-        << "  \"stop_reason\": " << EscapeJsonString(result.stopReason) << ",\n"
-        << "  \"loop_start_frame\": " << result.loopStartFrame << ",\n"
-        << "  \"loop_end_frame\": " << result.loopEndFrame << ",\n"
-        << "  \"song_name\": " << EscapeJsonString(result.songName) << ",\n"
-        << "  \"artist\": " << EscapeJsonString(result.artist) << ",\n"
-        << "  \"copyright\": " << EscapeJsonString(result.copyright) << ",\n"
-        << "  \"frames\": [\n";
+    std::string buf;
+    buf.reserve(512U + (result.frames.size() * 96U));
+    auto outIt = std::back_inserter(buf);
+
+    std::format_to(outIt,
+                   "{{\n"
+                   "  \"fps\": {:.6f},\n"
+                   "  \"total_frames\": {},\n"
+                   "  \"duration_sec\": {:.6f},\n"
+                   "  \"stop_reason\": ",
+                   result.fps, result.totalFrames, result.durationSec);
+    AppendEscapedJsonString(buf, result.stopReason);
+    std::format_to(outIt,
+                   ",\n"
+                   "  \"loop_start_frame\": {},\n"
+                   "  \"loop_end_frame\": {},\n"
+                   "  \"song_name\": ",
+                   result.loopStartFrame, result.loopEndFrame);
+    AppendEscapedJsonString(buf, result.songName);
+    buf += ",\n  \"artist\": ";
+    AppendEscapedJsonString(buf, result.artist);
+    buf += ",\n  \"copyright\": ";
+    AppendEscapedJsonString(buf, result.copyright);
+    buf += ",\n  \"frames\": [\n";
 
     for (size_t i = 0; i < result.frames.size(); ++i) {
         const auto& rec = result.frames[i];
-        out << "    [" << rec.frameIndex;
-        for (size_t ch = 0; ch < 4U; ++ch) {
-            const auto& c = rec.channels[ch];
-            out << ", [" << static_cast<uint32_t>(c.volume) << ", " << c.period << ", "
-                << static_cast<uint32_t>(c.duty) << ", " << (c.retrigger ? 1 : 0) << "]";
-        }
-        out << "]" << ((i + 1U < result.frames.size()) ? ",\n" : "\n");
+        std::format_to(outIt,
+                       "    [{}, [{}, {}, {}, {}], [{}, {}, {}, {}], [{}, {}, {}, {}], [{}, {}, {}, {}]]{}",
+                       rec.frameIndex,
+                       rec.channels[0].volume, rec.channels[0].period, rec.channels[0].duty,
+                       rec.channels[0].retrigger ? 1 : 0,
+                       rec.channels[1].volume, rec.channels[1].period, rec.channels[1].duty,
+                       rec.channels[1].retrigger ? 1 : 0,
+                       rec.channels[2].volume, rec.channels[2].period, rec.channels[2].duty,
+                       rec.channels[2].retrigger ? 1 : 0,
+                       rec.channels[3].volume, rec.channels[3].period, rec.channels[3].duty,
+                       rec.channels[3].retrigger ? 1 : 0,
+                       (i + 1U < result.frames.size()) ? ",\n" : "\n");
     }
 
-    out << "  ]\n}\n";
+    buf += "  ]\n}\n";
+    out.write(buf.data(), static_cast<std::streamsize>(buf.size()));
     return out.good();
 }
 

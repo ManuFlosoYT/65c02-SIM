@@ -152,16 +152,33 @@ void DrawInspectorRangeControls(const std::vector<DeviceRegistration>& devices, 
     RenderTextDisabled(std::format("({} bytes)", byteCount));
 }
 
-void DrawAsciiStringsView(Hardware::Bus& bus, uint16_t startAddr, uint16_t endAddr) {
+void DrawAsciiStringsView(const Backend::IEmulatorBackend* backend, Hardware::Bus& bus, uint16_t startAddr,
+                          uint16_t endAddr) {
     int totalBytes = endAddr - startAddr + 1;
 
     if (ImGui::CollapsingHeader("Detected Strings in Range", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::BeginChild("DetectedStringsChild", ImVec2(0, 110.0F), ImGuiChildFlags_Borders)) {
-            auto strings = MemoryDataFormatter::DetectAsciiStrings(bus, startAddr, endAddr);
-            for (const auto& item : strings) {
+            struct AsciiStringCache {
+                const Backend::IEmulatorBackend* backend = nullptr;
+                uint16_t startAddr = 0;
+                uint16_t endAddr = 0;
+                uint64_t totalCycles = UINT64_MAX;
+                std::vector<DetectedAsciiString> strings;
+            };
+            static AsciiStringCache cache;
+            const uint64_t currentCycles = backend->GetTotalCycles();
+            if (cache.backend != backend || cache.startAddr != startAddr || cache.endAddr != endAddr ||
+                cache.totalCycles != currentCycles) {
+                cache.strings = MemoryDataFormatter::DetectAsciiStrings(bus, startAddr, endAddr);
+                cache.backend = backend;
+                cache.startAddr = startAddr;
+                cache.endAddr = endAddr;
+                cache.totalCycles = currentCycles;
+            }
+            for (const auto& item : cache.strings) {
                 RenderText(std::format("0x{:04X} (+{}): \"{}\"", item.address, item.length, item.text));
             }
-            if (strings.empty()) {
+            if (cache.strings.empty()) {
                 RenderTextDisabled("No strings (>= 3 chars) found in selected range.");
             }
         }
@@ -377,7 +394,7 @@ void DrawDataInspectorWindow(AppState& state) {
 
     if (ImGui::BeginTabBar("DataInspectorTabs")) {
         if (ImGui::BeginTabItem("ASCII Strings")) {
-            DrawAsciiStringsView(bus, inspector.startAddr, inspector.endAddr);
+            DrawAsciiStringsView(state.backend.get(), bus, inspector.startAddr, inspector.endAddr);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("16-bit Pointers")) {

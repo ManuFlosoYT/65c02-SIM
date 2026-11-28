@@ -2,16 +2,14 @@
 #include <array>
 #include <atomic>
 #include <span>
-#include <functional>
 #include <vector>
 
+#include "Hardware/Core/BreakpointManager.h"
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Core/ISerializable.h"
 #include "Hardware/Core/BusTelemetry.h"
 
 namespace Hardware {
-
-using BusWriteHook = std::function<void(Word /* address */, Byte /* data */)>;
 
 constexpr Word ROM_SIZE = 0x8000;
 
@@ -38,9 +36,9 @@ constexpr Word IER = 0x600E;
 constexpr Word ORA_NH = 0x600F;
 
 struct DeviceRegistration {
+    IBusDevice* device = nullptr;
     Word startAddress = 0;
     Word endAddress = 0;
-    IBusDevice* device = nullptr;
     bool enabled = false;
     bool ignoreCollision = false;
     bool isVirtual = false;
@@ -53,7 +51,7 @@ struct BusSlot {
     Word offset;
 };
 
-class Bus : public ISerializable {
+class Bus final : public ISerializable {
    public:
     Bus();
     void Init();
@@ -62,7 +60,7 @@ class Bus : public ISerializable {
     bool SaveState(std::ostream& out) const override;
     bool LoadState(std::istream& inStream) override;
 
-    [[nodiscard]] inline bool HasActiveHooks() const;
+    [[nodiscard]] inline bool HasActiveHooks() const noexcept;
 
     void RegisterDevice(Word startAddress, Word endAddress, IBusDevice* device, bool enabled = true,
                         bool ignoreCollision = false);
@@ -81,8 +79,10 @@ class Bus : public ISerializable {
     inline void WriteDirect(Word address, Byte data);
     [[nodiscard]] inline Byte ReadDirect(Word address) const;
 
-    void AddGlobalWriteHook(const BusWriteHook& hook);
-    void ClearGlobalWriteHooks();
+    void SetWatchpointTarget(Hardware::BreakpointManager* target) noexcept {
+        watchpointTarget = target;
+        hasWriteHooks = (target != nullptr);
+    }
 
     inline void SetProfilingEnabled(bool enabled);
     void ClearProfiler();
@@ -116,7 +116,8 @@ class Bus : public ISerializable {
     [[nodiscard]] std::vector<DeviceRegistration>& GetRegisteredDevices();
     void RebuildDeviceMap();
 
-    [[nodiscard]] inline Byte* GetPageReadPtr(Word page) const;
+    [[nodiscard]] inline Byte* GetPageReadPtr(Word page) const noexcept;
+    [[nodiscard]] inline Byte* GetPageWritePtr(Word page) const noexcept;
 
    private:
     void UpdateCache();
@@ -126,7 +127,7 @@ class Bus : public ISerializable {
     std::array<Byte*, 256> pageWriteMap{};
 
     std::vector<DeviceRegistration> registeredDevices;
-    std::vector<BusWriteHook> globalWriteHooks;
+    Hardware::BreakpointManager* watchpointTarget = nullptr;
     bool hasWriteHooks = false;
 
     BusTelemetry telemetry;
@@ -172,7 +173,7 @@ inline uint8_t Bus::GetReadHeat(Word address) const { return telemetry.GetReadHe
 
 inline uint8_t Bus::GetWriteHeat(Word address) const { return telemetry.GetWriteHeat(address); }
 
-inline bool Bus::HasActiveHooks() const { return telemetry.HasActiveHooks() || hasWriteHooks; }
+inline bool Bus::HasActiveHooks() const noexcept { return telemetry.HasActiveHooks() || hasWriteHooks; }
 
 template <bool Debug>
 inline Byte Bus::Read(Word address) {
@@ -229,10 +230,8 @@ inline void Bus::Write(Word address, Byte data) {
         lastAddress = address;
         lastData = data;
         lastRw = false;
-        if (hasWriteHooks) {
-            for (auto& hook : globalWriteHooks) {
-                hook(address, data);
-            }
+        if (watchpointTarget != nullptr) {
+            watchpointTarget->NotifyWrite(address, data);
         }
     }
 }
@@ -248,7 +247,9 @@ inline void Bus::WriteDirect(Word address, Byte data) {
     }
 }
 
-inline Byte* Bus::GetPageReadPtr(Word page) const { return pageReadMap[page]; }
+inline Byte* Bus::GetPageReadPtr(Word page) const noexcept { return pageReadMap[page]; }
+
+inline Byte* Bus::GetPageWritePtr(Word page) const noexcept { return pageWriteMap[page]; }
 
 inline Byte Bus::Read(Word address) {
     if (HasActiveHooks()) {

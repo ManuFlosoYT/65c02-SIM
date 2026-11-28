@@ -1,10 +1,10 @@
 # LCD — HD44780 16×2 Character Display Emulation
 
 **Source Files:**
-- Header: [`src/Hardware/Video/LCD.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/LCD.h)
-- Implementation: [`src/Hardware/Video/LCD.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/LCD.cpp)
-- Bus Latch: [`src/Hardware/Video/HD44780BusLatch.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/HD44780BusLatch.h)
-- Test Suite: [`src/UnitTests/LCD_Test.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/UnitTests/LCD_Test.cpp)
+- Header: [`src/Hardware/Video/LCD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.h)
+- Implementation: [`src/Hardware/Video/LCD.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.cpp)
+- Bus Latch: [`src/Hardware/Video/HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h)
+- Test Suite: [`src/UnitTests/LCD_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/LCD_Test.cpp)
 
 ---
 
@@ -68,7 +68,7 @@ Because the 65c02 data bus is 8 bits wide and 4 data lines (`PB0`–`PB3`) are r
 
 ### 3.1 Falling-Edge Enable Detection
 
-The HD44780 latches input data specifically on the **falling edge** of the Enable (`E`) signal. In [`HD44780BusLatch.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Video/HD44780BusLatch.h):
+The HD44780 latches input data specifically on the **falling edge** of the Enable (`E`) signal. In [`HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h):
 
 ```cpp
 bool old_E = (old_val & 0x40) != 0; // PB6

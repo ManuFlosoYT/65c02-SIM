@@ -1,10 +1,9 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <iostream>
 
-
 #include "Hardware/Core/Bus.h"
-#include "Hardware/Core/ISerializable.h"
 #include "Hardware/Core/SubroutineProfiler.h"
 #include "Hardware/CPU/CPURegisters.h"
 
@@ -17,24 +16,25 @@ class CPU;
 class SubroutineProfiler;
 namespace CPUDispatch {
 template <bool Debug>
-inline int Dispatch(CPU& cpu, Bus& bus);
+[[gnu::noinline]] int Dispatch(CPU& cpu, Bus& bus);
 }
 
-class CPU : public CPURegisters, public ISerializable {
+class CPU : public CPURegisters {
    public:
-    const Byte* current_page_ptr = nullptr;
-
-    bool isInit = false;
     bool waiting = false;
-    bool pendingNMI = false;
-
-    int remainingCycles = 0;
     bool cycleAccurate = true;
+    const Byte* current_page_base = nullptr;
+    int remainingCycles = 0;
+
+    Word instructionPC = 0;
+    bool isInit = false;
+    bool pagePtrValid = false;
+    std::atomic<bool> pendingNMI{false};
     uint64_t cycleCount = 0;
     SubroutineProfiler* profiler = nullptr;
 
-    bool SaveState(std::ostream& out) const override;
-    bool LoadState(std::istream& inputStream) override;
+    bool SaveState(std::ostream& out) const;
+    bool LoadState(std::istream& inputStream);
 
     void Reset();
 
@@ -53,7 +53,7 @@ class CPU : public CPURegisters, public ISerializable {
             PC = ReadWord<Debug>(0xFFFC, bus);
             UpdatePagePtr(bus);
             isInit = true;
-        } else if (current_page_ptr == nullptr) {
+        } else if (!pagePtrValid) {
             UpdatePagePtr(bus);
         }
     }
@@ -79,7 +79,7 @@ class CPU : public CPURegisters, public ISerializable {
     template <bool Debug>
     inline void TraceJSR(Word target, Word returnAddr) {
         if constexpr (Debug) {
-            if (profiler != nullptr) {
+            if (profiler != nullptr && profiler->IsEnabled()) {
                 profiler->OnJSR(target, returnAddr, cycleCount);
             }
         }
@@ -87,7 +87,7 @@ class CPU : public CPURegisters, public ISerializable {
     template <bool Debug>
     inline void TraceRTS() {
         if constexpr (Debug) {
-            if (profiler != nullptr) {
+            if (profiler != nullptr && profiler->IsEnabled()) {
                 profiler->OnRTS(cycleCount);
             }
         }
@@ -95,7 +95,7 @@ class CPU : public CPURegisters, public ISerializable {
     template <bool Debug>
     inline void TraceBRK(Word target, Word returnAddr) {
         if constexpr (Debug) {
-            if (profiler != nullptr) {
+            if (profiler != nullptr && profiler->IsEnabled()) {
                 profiler->OnBRK(target, returnAddr, cycleCount);
             }
         }
@@ -103,19 +103,20 @@ class CPU : public CPURegisters, public ISerializable {
     template <bool Debug>
     inline void TraceRTI() {
         if constexpr (Debug) {
-            if (profiler != nullptr) {
+            if (profiler != nullptr && profiler->IsEnabled()) {
                 profiler->OnRTI(cycleCount);
             }
         }
     }
 
-    [[nodiscard]] bool HasPendingNMI() const { return pendingNMI; }
-    void TriggerNMI() { pendingNMI = true; }
-    void ClearPendingNMI() { pendingNMI = false; }
+    [[nodiscard]] bool HasPendingNMI() const { return pendingNMI.load(std::memory_order_relaxed); }
+    void TriggerNMI() { pendingNMI.store(true, std::memory_order_relaxed); }
+    void ClearPendingNMI() { pendingNMI.store(false, std::memory_order_relaxed); }
 
+    template <bool Debug>
     void AddPageCrossPenalty(Word baseAddr, Word effectiveAddr);
 
-    inline void UpdatePagePtr(Bus& bus);
+    [[gnu::cold]] inline void UpdatePagePtr(Bus& bus);
 
     template <bool Debug>
     Byte FetchOpcode(Bus& bus);
@@ -146,10 +147,13 @@ class CPU : public CPURegisters, public ISerializable {
 
 inline void Hardware::CPU::Reset() {
     CPURegisters::Reset();
-    isInit = false;
     waiting = false;
-    pendingNMI = false;
+    current_page_base = nullptr;
     remainingCycles = 0;
+    instructionPC = 0;
+    isInit = false;
+    pagePtrValid = false;
+    pendingNMI.store(false, std::memory_order_relaxed);
     cycleCount = 0;
     if (profiler != nullptr) {
         profiler->Reset();
@@ -190,14 +194,14 @@ inline int Hardware::CPU::StepCycleAccurate(Bus& bus) {
     if constexpr (Debug) {
         cycleCount++;
     }
-    EnsureInit<Debug>(bus);
-
-    if (waiting) [[unlikely]] {
+    if (remainingCycles > 0) [[likely]] {
+        remainingCycles--;
         return 0;
     }
 
-    if (remainingCycles > 0) [[likely]] {
-        remainingCycles--;
+    EnsureInit<Debug>(bus);
+
+    if (waiting) [[unlikely]] {
         return 0;
     }
 
@@ -212,11 +216,13 @@ inline int Hardware::CPU::StepFast(Bus& bus) {
         return 0;
     }
 
-    int cycles = Dispatch<Debug>(bus);
     if constexpr (Debug) {
-        cycleCount += cycles;
+        const int prevRemaining = remainingCycles;
+        const int exitCode = Dispatch<Debug>(bus);
+        cycleCount += static_cast<uint64_t>(1 + remainingCycles - prevRemaining);
+        return exitCode;
     }
-    return cycles;
+    return Dispatch<Debug>(bus);
 }
 
 template <bool Debug>
@@ -248,7 +254,7 @@ inline void Hardware::CPU::NMI(Bus& bus) {
         }
     }
     waiting = false;
-    pendingNMI = false;
+    pendingNMI.store(false, std::memory_order_relaxed);
     PushWord<Debug>(PC, bus);
     B = 0;
     PushByte<Debug>(GetStatus(), bus);
@@ -267,39 +273,39 @@ inline bool Hardware::CPU::IsCycleAccurate() const { return cycleAccurate; }
 inline void Hardware::CPU::SetCycleAccurate(bool enabled) { cycleAccurate = enabled; }
 inline int Hardware::CPU::GetRemainingCycles() const { return remainingCycles; }
 
+template <bool Debug>
 inline void Hardware::CPU::AddPageCrossPenalty(Word baseAddr, Word effectiveAddr) {
-    if (cycleAccurate && ((baseAddr & 0xFF00) != (effectiveAddr & 0xFF00))) {
-        remainingCycles++;
-        if (profiler != nullptr && profiler->IsEnabled()) [[unlikely]] {
-            profiler->OnPageCross(instructionPC, baseAddr, effectiveAddr);
+    if constexpr (!Debug) {
+        remainingCycles += static_cast<int>(cycleAccurate) & static_cast<int>((baseAddr ^ effectiveAddr) > 0xFFU);
+    } else {
+        if (cycleAccurate && ((baseAddr ^ effectiveAddr) > 0xFFU)) [[unlikely]] {
+            remainingCycles++;
+            if (profiler != nullptr && profiler->IsEnabled()) [[unlikely]] {
+                profiler->OnPageCross(instructionPC, baseAddr, effectiveAddr);
+            }
         }
     }
 }
 
-inline void Hardware::CPU::UpdatePagePtr(Bus& bus) {
-    Byte* memoryBase = bus.GetPageReadPtr(PC >> 8);
-    if (memoryBase != nullptr) {
-        current_page_ptr = memoryBase + (PC & 0xFF);
-    } else {
-        current_page_ptr = nullptr;
-    }
+[[gnu::cold]] inline void Hardware::CPU::UpdatePagePtr(Bus& bus) {
+    current_page_base = bus.GetPageReadPtr(PC >> 8);
+    pagePtrValid = true;
 }
 
 template <bool Debug>
 inline Hardware::Byte Hardware::CPU::FetchOpcode(Bus& bus) {
-    instructionPC = PC;
     if constexpr (Debug) {
+        instructionPC = PC;
         bus.LogCDL(PC, CDL_OPCODE);
     }
     Byte dato = 0;
-    if (current_page_ptr != nullptr) [[likely]] {
-        dato = *current_page_ptr;
-        current_page_ptr++;
+    if (current_page_base != nullptr) [[likely]] {
+        dato = current_page_base[static_cast<Byte>(PC)];
     } else {
         dato = bus.Read<Debug>(PC);
     }
     PC++;
-    if ((PC & 0xFF) == 0) {
+    if ((PC & 0xFF) == 0) [[unlikely]] {
         UpdatePagePtr(bus);
     }
     return dato;
@@ -311,14 +317,13 @@ inline Hardware::Byte Hardware::CPU::FetchByte(Bus& bus) {
         bus.LogCDL(PC, CDL_OPERAND);
     }
     Byte dato = 0;
-    if (current_page_ptr != nullptr) [[likely]] {
-        dato = *current_page_ptr;
-        current_page_ptr++;
+    if (current_page_base != nullptr) [[likely]] {
+        dato = current_page_base[static_cast<Byte>(PC)];
     } else {
         dato = bus.Read<Debug>(PC);
     }
     PC++;
-    if ((PC & 0xFF) == 0) {
+    if ((PC & 0xFF) == 0) [[unlikely]] {
         UpdatePagePtr(bus);
     }
     return dato;
@@ -326,13 +331,14 @@ inline Hardware::Byte Hardware::CPU::FetchByte(Bus& bus) {
 
 template <bool Debug>
 inline Hardware::Word Hardware::CPU::FetchWord(Bus& bus) {
-    if (current_page_ptr != nullptr && (PC & 0xFF) < 0xFE) [[likely]] {
+    const Byte lo = static_cast<Byte>(PC);
+    if (current_page_base != nullptr && lo < 0xFE) [[likely]] {
         if constexpr (Debug) {
             bus.LogCDL(PC, CDL_OPERAND);
             bus.LogCDL(static_cast<Word>(PC + 1), CDL_OPERAND);
         }
-        Word dato = static_cast<Word>(current_page_ptr[0]) | (static_cast<Word>(current_page_ptr[1]) << 8);
-        current_page_ptr += 2;
+        const Word dato = static_cast<Word>(current_page_base[lo]) |
+                          (static_cast<Word>(current_page_base[lo + 1]) << 8);
         PC += 2;
         return dato;
     }
@@ -388,30 +394,67 @@ inline Hardware::Word Hardware::CPU::ReadWordZP(Byte zpAddr, Bus& bus) {
 
 template <bool Debug>
 inline void Hardware::CPU::PushByte(Byte val, Bus& bus) {
-    Byte sp = static_cast<Byte>(SP);
-    bus.Write<Debug>(static_cast<Word>(0x0100 | sp), val);
-    SP = static_cast<Word>(0x0100 | static_cast<Byte>(sp - 1));
+    const Byte sp = static_cast<Byte>(SP);
+    if constexpr (!Debug) {
+        if (Byte* stackPage = bus.GetPageWritePtr(1)) [[likely]] {
+            stackPage[sp] = val;
+            SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
+            return;
+        }
+    }
+    bus.Write<Debug>(static_cast<Word>(0x0100U | sp), val);
+    SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
 }
 
 template <bool Debug>
 inline Hardware::Byte Hardware::CPU::PopByte(Bus& bus) {
-    Byte sp = static_cast<Byte>(SP);
-    sp = static_cast<Byte>(sp + 1);
-    SP = static_cast<Word>(0x0100 | sp);
-    return bus.Read<Debug>(static_cast<Word>(0x0100 | sp));
+    const Byte sp = static_cast<Byte>(static_cast<Byte>(SP) + 1);
+    SP = static_cast<Word>(0x0100U | sp);
+    if constexpr (!Debug) {
+        if (const Byte* stackPage = bus.GetPageReadPtr(1)) [[likely]] {
+            return stackPage[sp];
+        }
+    }
+    return bus.Read<Debug>(static_cast<Word>(0x0100U | sp));
 }
 
 template <bool Debug>
 inline void Hardware::CPU::PushWord(Word val, Bus& bus) {
-    PushByte<Debug>((val >> 8) & 0xFF, bus);
-    PushByte<Debug>(val & 0xFF, bus);
+    Byte sp = static_cast<Byte>(SP);
+    if constexpr (!Debug) {
+        if (Byte* stackPage = bus.GetPageWritePtr(1)) [[likely]] {
+            stackPage[sp] = static_cast<Byte>((val >> 8) & 0xFFU);
+            sp = static_cast<Byte>(sp - 1);
+            stackPage[sp] = static_cast<Byte>(val & 0xFFU);
+            SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
+            return;
+        }
+    }
+    bus.Write<Debug>(static_cast<Word>(0x0100U | sp), static_cast<Byte>((val >> 8) & 0xFFU));
+    sp = static_cast<Byte>(sp - 1);
+    bus.Write<Debug>(static_cast<Word>(0x0100U | sp), static_cast<Byte>(val & 0xFFU));
+    SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
 }
 
 template <bool Debug>
 inline Hardware::Word Hardware::CPU::PopWord(Bus& bus) {
-    Word Low = PopByte<Debug>(bus);
-    Word High = PopByte<Debug>(bus);
-    return (High << 8) | Low;
+    Byte sp = static_cast<Byte>(SP);
+    if constexpr (!Debug) {
+        if (const Byte* stackPage = bus.GetPageReadPtr(1)) [[likely]] {
+            sp = static_cast<Byte>(sp + 1);
+            const Word low = stackPage[sp];
+            sp = static_cast<Byte>(sp + 1);
+            const Word high = stackPage[sp];
+            SP = static_cast<Word>(0x0100U | sp);
+            return static_cast<Word>(low | (high << 8));
+        }
+    }
+    sp = static_cast<Byte>(sp + 1);
+    const Word low = bus.Read<Debug>(static_cast<Word>(0x0100U | sp));
+    sp = static_cast<Byte>(sp + 1);
+    const Word high = bus.Read<Debug>(static_cast<Word>(0x0100U | sp));
+    SP = static_cast<Word>(0x0100U | sp);
+    return static_cast<Word>(low | (high << 8));
 }
 
 inline void Hardware::CPU::IRQ(Bus& bus) {

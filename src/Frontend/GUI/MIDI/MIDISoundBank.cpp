@@ -2,6 +2,7 @@
 #include "Frontend/GUI/MIDI/MIDISoundBankLoader.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
@@ -17,6 +18,111 @@ namespace {
 SoundBankStorage& GetStorage() {
     static SoundBankStorage storage;
     return storage;
+}
+
+constexpr int MAX_MELODIC_PROGRAMS = 131;
+constexpr int MELODIC_SLOTS = MAX_MELODIC_PROGRAMS + 1;
+constexpr int MAX_DRUM_NOTES = 128;
+constexpr int DRUM_SLOTS = MAX_DRUM_NOTES + 1;
+constexpr int NUM_CHIPS = 2;
+constexpr int NUM_SUS_LEVELS = 12;
+
+struct FlatSoundBankTables {
+    std::array<std::array<std::array<SIDPatchParams, NUM_SUS_LEVELS>, NUM_CHIPS>, MELODIC_SLOTS> melodic{};
+    std::array<std::array<SIDPatchParams, NUM_CHIPS>, DRUM_SLOTS> drum{};
+    std::array<bool, MAX_MELODIC_PROGRAMS> hasMelodicPreset{};
+};
+
+FlatSoundBankTables& GetFlatTables() {
+    static FlatSoundBankTables tables;
+    return tables;
+}
+
+SIDPatchParams MakeResolvedVariant(SIDPatchParams params, bool isDrum, int susNibble, Hardware::SIDModel chip) {
+    if (!isDrum) {
+        if (params.sustainReleaseBase > 0x0FU) {
+            params.effectiveSustainRelease = params.sustainReleaseBase;
+        } else {
+            params.effectiveSustainRelease = static_cast<std::uint8_t>(
+                (static_cast<unsigned int>(susNibble) << 4U) | (params.sustainReleaseBase & 0x0FU));
+        }
+    } else {
+        params.effectiveSustainRelease = params.sustainReleaseBase;
+    }
+
+    if (chip != Hardware::SIDModel::MOS6581) {
+        params.features =
+            static_cast<std::uint16_t>(params.features & ~FlagBit(SIDFeatureFlags::PCMSample));
+    } else if ((params.waveMask & SID_WAVE_NOISE) != 0 && params.waveMask != SID_WAVE_NOISE) {
+        params.waveMask = SID_WAVE_NOISE;
+    }
+    return params;
+}
+
+void RebuildFlatTables(const SoundBankStorage& storage, FlatSoundBankTables& tables) {
+    SIDPatchParams fallbackParams;
+    fallbackParams.name = "Default Pulse";
+    fallbackParams.waveMask = SID_WAVE_PULSE;
+    fallbackParams.attackDecay = 0x09;
+    fallbackParams.sustainReleaseBase = 0x05;
+    fallbackParams.pulseWidth = 0x0800;
+    fallbackParams.features = 0;
+
+    tables.hasMelodicPreset.fill(false);
+    for (int prog = 0; prog < MAX_MELODIC_PROGRAMS; ++prog) {
+        const SIDPatchParams* matched = nullptr;
+        for (const auto& preset : storage.melodicPresets) {
+            if (prog >= preset.programStart && prog <= preset.programEnd) {
+                matched = &preset.baseParams;
+                break;
+            }
+        }
+        tables.hasMelodicPreset[static_cast<std::size_t>(prog)] = (matched != nullptr);
+        const SIDPatchParams& base = (matched != nullptr) ? *matched : fallbackParams;
+        for (int susIdx = 0; susIdx < NUM_SUS_LEVELS; ++susIdx) {
+            const int susNibble = susIdx + 4;
+            tables.melodic[static_cast<std::size_t>(prog)][0][static_cast<std::size_t>(susIdx)] =
+                MakeResolvedVariant(base, false, susNibble, Hardware::SIDModel::MOS8580);
+            tables.melodic[static_cast<std::size_t>(prog)][1][static_cast<std::size_t>(susIdx)] =
+                MakeResolvedVariant(base, false, susNibble, Hardware::SIDModel::MOS6581);
+        }
+    }
+
+    for (int susIdx = 0; susIdx < NUM_SUS_LEVELS; ++susIdx) {
+        const int susNibble = susIdx + 4;
+        tables.melodic[MAX_MELODIC_PROGRAMS][0][static_cast<std::size_t>(susIdx)] =
+            MakeResolvedVariant(fallbackParams, false, susNibble, Hardware::SIDModel::MOS8580);
+        tables.melodic[MAX_MELODIC_PROGRAMS][1][static_cast<std::size_t>(susIdx)] =
+            MakeResolvedVariant(fallbackParams, false, susNibble, Hardware::SIDModel::MOS6581);
+    }
+
+    const PercussionKitInfo* defaultKit = nullptr;
+    for (const auto& kit : storage.percussionKits) {
+        if (kit.notes.empty()) {
+            defaultKit = &kit;
+            break;
+        }
+    }
+    const SIDPatchParams& drumFallback = (defaultKit != nullptr) ? defaultKit->baseParams : fallbackParams;
+    for (int note = 0; note < DRUM_SLOTS; ++note) {
+        const SIDPatchParams* matched = nullptr;
+        if (note < MAX_DRUM_NOTES) {
+            for (const auto& kit : storage.percussionKits) {
+                if (kit.notes.empty()) {
+                    continue;
+                }
+                if (std::find(kit.notes.begin(), kit.notes.end(), note) != kit.notes.end()) {
+                    matched = &kit.baseParams;
+                    break;
+                }
+            }
+        }
+        const SIDPatchParams& base = (matched != nullptr) ? *matched : drumFallback;
+        tables.drum[static_cast<std::size_t>(note)][0] =
+            MakeResolvedVariant(base, true, 0, Hardware::SIDModel::MOS8580);
+        tables.drum[static_cast<std::size_t>(note)][1] =
+            MakeResolvedVariant(base, true, 0, Hardware::SIDModel::MOS6581);
+    }
 }
 
 void PopulateDefaultTables(SoundBankStorage& storage) {
@@ -118,6 +224,7 @@ void MIDISoundBank::EnsureLoaded() {
     }
     storage.initialized = true;
     PopulateDefaultTables(storage);
+    RebuildFlatTables(storage, GetFlatTables());
 
     std::error_code ec;
     if (std::filesystem::exists("tools/sid/instruments.json", ec)) {
@@ -129,85 +236,49 @@ void MIDISoundBank::EnsureLoaded() {
 
 bool MIDISoundBank::ReloadFromJsonFile(const std::string& jsonPath) {
     EnsureLoaded();
-    return LoadSoundBankFromJson(jsonPath, GetStorage());
+    const bool loaded = LoadSoundBankFromJson(jsonPath, GetStorage());
+    if (loaded) {
+        RebuildFlatTables(GetStorage(), GetFlatTables());
+    }
+    return loaded;
 }
 
-SIDPatchParams MIDISoundBank::GetInstrumentParams(int program, int channel, int note, int velocity,
-                                                  Hardware::SIDModel chip,
-                                                  std::uint8_t customWaveOverride) {
+const SIDPatchParams& MIDISoundBank::GetInstrumentParams(int program, int channel, int note, int velocity,
+                                                          Hardware::SIDModel chip,
+                                                          std::uint8_t customWaveOverride) {
     EnsureLoaded();
-    const SoundBankStorage& storage = GetStorage();
+    const FlatSoundBankTables& tables = GetFlatTables();
     const bool isDrum = (channel == 9);
+    const std::size_t chipIdx = (chip == Hardware::SIDModel::MOS6581) ? 1U : 0U;
 
-    SIDPatchParams params;
-    bool found = false;
-
+    const SIDPatchParams* basePtr = nullptr;
     if (isDrum) {
-        const PercussionKitInfo* defaultKit = nullptr;
-        for (const auto& kit : storage.percussionKits) {
-            if (kit.notes.empty()) {
-                defaultKit = &kit;
-                continue;
-            }
-            if (std::find(kit.notes.begin(), kit.notes.end(), note) != kit.notes.end()) {
-                params = kit.baseParams;
-                found = true;
-                break;
-            }
-        }
-        if (!found && defaultKit != nullptr) {
-            params = defaultKit->baseParams;
-            found = true;
-        }
+        const std::size_t noteIdx = (note >= 0 && note < MAX_DRUM_NOTES) ? static_cast<std::size_t>(note)
+                                                                         : static_cast<std::size_t>(MAX_DRUM_NOTES);
+        basePtr = &tables.drum[noteIdx][chipIdx];
     } else {
-        for (const auto& preset : storage.melodicPresets) {
-            if (program >= preset.programStart && program <= preset.programEnd) {
-                params = preset.baseParams;
-                found = true;
-                break;
-            }
-        }
-    }
-
-    if (!found) {
-        params.name = "Default Pulse";
-        params.waveMask = SID_WAVE_PULSE;
-        params.attackDecay = 0x09;
-        params.sustainReleaseBase = 0x05;
-        params.pulseWidth = 0x0800;
-        params.features = 0;
-    }
-
-    if (customWaveOverride != 0) {
-        params.waveMask = customWaveOverride;
-    }
-
-    if (!isDrum) {
         const int clampedVel = std::clamp(velocity, 0, 127);
         const int susNibble =
             std::clamp(static_cast<int>((static_cast<double>(clampedVel) / 127.0) * 15.0), 4, 15);
-        if (params.sustainReleaseBase > 0x0FU) {
-            params.effectiveSustainRelease = params.sustainReleaseBase;
-        } else {
-            params.effectiveSustainRelease = static_cast<std::uint8_t>(
-                (static_cast<unsigned int>(susNibble) << 4U) | (params.sustainReleaseBase & 0x0FU));
-        }
-    } else {
-        params.effectiveSustainRelease = params.sustainReleaseBase;
+        const auto susIdx = static_cast<std::size_t>(susNibble - 4);
+        const std::size_t progIdx = (program >= 0 && program < MAX_MELODIC_PROGRAMS)
+                                        ? static_cast<std::size_t>(program)
+                                        : static_cast<std::size_t>(MAX_MELODIC_PROGRAMS);
+        basePtr = &tables.melodic[progIdx][chipIdx][susIdx];
     }
 
-    if (chip != Hardware::SIDModel::MOS6581) {
-        params.features =
-            static_cast<std::uint16_t>(params.features & ~FlagBit(SIDFeatureFlags::PCMSample));
+    if (customWaveOverride == 0) {
+        return *basePtr;
     }
 
-    if (chip == Hardware::SIDModel::MOS6581) {
-        if ((params.waveMask & SID_WAVE_NOISE) != 0 && params.waveMask != SID_WAVE_NOISE) {
-            params.waveMask = SID_WAVE_NOISE;
-        }
+    thread_local SIDPatchParams customParams;
+    customParams = *basePtr;
+    customParams.waveMask = customWaveOverride;
+    if (chip == Hardware::SIDModel::MOS6581 && (customParams.waveMask & SID_WAVE_NOISE) != 0 &&
+        customParams.waveMask != SID_WAVE_NOISE) {
+        customParams.waveMask = SID_WAVE_NOISE;
     }
-
-    return params;
+    return customParams;
 }
 
 const std::vector<MelodicPresetInfo>& MIDISoundBank::GetMelodicPresets() {
@@ -227,30 +298,20 @@ const std::vector<WaveformOption>& MIDISoundBank::GetWaveformOptions() {
 
 std::string MIDISoundBank::GetProgramName(int program) {
     EnsureLoaded();
-    for (const auto& preset : GetStorage().melodicPresets) {
-        if (program >= preset.programStart && program <= preset.programEnd) {
-            return preset.name;
-        }
+    const FlatSoundBankTables& tables = GetFlatTables();
+    if (program >= 0 && program < MAX_MELODIC_PROGRAMS &&
+        tables.hasMelodicPreset[static_cast<std::size_t>(program)]) {
+        return tables.melodic[static_cast<std::size_t>(program)][0][0].name;
     }
     return "Program " + std::to_string(program);
 }
 
 std::string MIDISoundBank::GetPercussionNoteName(int note) {
     EnsureLoaded();
-    const PercussionKitInfo* defaultKit = nullptr;
-    for (const auto& kit : GetStorage().percussionKits) {
-        if (kit.notes.empty()) {
-            defaultKit = &kit;
-            continue;
-        }
-        if (std::find(kit.notes.begin(), kit.notes.end(), note) != kit.notes.end()) {
-            return kit.name;
-        }
-    }
-    if (defaultKit != nullptr) {
-        return defaultKit->name;
-    }
-    return "Generic Percussion";
+    const FlatSoundBankTables& tables = GetFlatTables();
+    const std::size_t noteIdx = (note >= 0 && note < MAX_DRUM_NOTES) ? static_cast<std::size_t>(note)
+                                                                     : static_cast<std::size_t>(MAX_DRUM_NOTES);
+    return tables.drum[noteIdx][0].name;
 }
 
 std::string MIDISoundBank::FormatWaveformMask(std::uint8_t waveMask) {

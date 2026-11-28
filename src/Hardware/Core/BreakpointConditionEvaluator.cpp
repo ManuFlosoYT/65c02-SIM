@@ -1,8 +1,7 @@
 #include "Hardware/Core/BreakpointConditionEvaluator.h"
 
 #include <array>
-#include <iomanip>
-#include <sstream>
+#include <format>
 
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/Core/Bus.h"
@@ -122,25 +121,7 @@ bool BreakpointConditionEvaluator::EvaluateCondition(const BreakCondition& cond,
     return false;
 }
 
-bool BreakpointConditionEvaluator::Compare(CompareOp compareOp, uint16_t lhs, uint16_t rhs) {
-    switch (compareOp) {
-        case CompareOp::Equal:
-            return lhs == rhs;
-        case CompareOp::NotEqual:
-            return lhs != rhs;
-        case CompareOp::Less:
-            return lhs < rhs;
-        case CompareOp::LessEqual:
-            return lhs <= rhs;
-        case CompareOp::Greater:
-            return lhs > rhs;
-        case CompareOp::GreaterEqual:
-            return lhs >= rhs;
-    }
-    return false;
-}
-
-std::shared_ptr<System::Hardware::Scripting::Lang::Expr> BreakpointConditionEvaluator::ParseExpression(const std::string& expr) {
+std::shared_ptr<System::Hardware::Scripting::Lang::Expr> BreakpointConditionEvaluator::ParseExpression(std::string_view expr) {
     if (expr.empty()) {
         return nullptr;
     }
@@ -154,7 +135,7 @@ std::shared_ptr<System::Hardware::Scripting::Lang::Expr> BreakpointConditionEval
     }
 }
 
-bool BreakpointConditionEvaluator::ValidateExpression(const std::string& expr, std::string* outError) {
+bool BreakpointConditionEvaluator::ValidateExpression(std::string_view expr, std::string* outError) {
     if (expr.empty()) {
         if (outError != nullptr) {
             *outError = "Expression is empty";
@@ -201,31 +182,29 @@ constexpr std::array<const char*, 7> kFlagNames = {"C", "Z", "I", "D", "B", "V",
 }  // namespace
 
 std::string BreakpointConditionEvaluator::ConditionToString(const BreakCondition& cond) {
-    std::ostringstream oss;
-    oss << std::uppercase << std::hex << std::setfill('0');
     switch (cond.type) {
         case BreakpointType::PCAddress:
-            oss << "PC == 0x" << std::setw(4) << cond.address;
-            break;
-        case BreakpointType::RegisterCondition:
-            oss << kRegNames.at(static_cast<size_t>(cond.reg)) << " " << kOpNames.at(static_cast<size_t>(cond.op)) << " 0x"
-                << std::setw(cond.reg >= RegisterId::SP ? 4 : 2) << cond.value;
-            break;
+            return std::format("PC == 0x{:04X}", cond.address);
+        case BreakpointType::RegisterCondition: {
+            const char* regName = kRegNames.at(static_cast<size_t>(cond.reg));
+            const char* opName = kOpNames.at(static_cast<size_t>(cond.op));
+            if (cond.reg >= RegisterId::SP) {
+                return std::format("{} {} 0x{:04X}", regName, opName, cond.value);
+            }
+            return std::format("{} {} 0x{:02X}", regName, opName, cond.value);
+        }
         case BreakpointType::FlagCondition:
-            oss << kFlagNames.at(static_cast<size_t>(cond.flag)) << " " << kOpNames.at(static_cast<size_t>(cond.op)) << " "
-                << cond.value;
-            break;
+            return std::format("{} {} {:X}", kFlagNames.at(static_cast<size_t>(cond.flag)),
+                               kOpNames.at(static_cast<size_t>(cond.op)), cond.value);
         case BreakpointType::MemoryCondition:
-            oss << "[0x" << std::setw(4) << cond.address << "] " << kOpNames.at(static_cast<size_t>(cond.op)) << " 0x"
-                << std::setw(2) << cond.value;
-            break;
+            return std::format("[0x{:04X}] {} 0x{:02X}", cond.address, kOpNames.at(static_cast<size_t>(cond.op)),
+                               cond.value);
         case BreakpointType::MemoryWatchpoint:
-            oss << "write @ 0x" << std::setw(4) << cond.address;
-            break;
+            return std::format("write @ 0x{:04X}", cond.address);
         case BreakpointType::Expression:
             return cond.expression;
     }
-    return oss.str();
+    return {};
 }
 
 std::string BreakpointConditionEvaluator::BreakpointSummary(const Breakpoint& bkpt) {

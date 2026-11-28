@@ -1,9 +1,32 @@
 #include "Hardware/Core/CartridgeManifestParser.h"
 
 #include <algorithm>
-#include <unordered_map>
+#include <array>
+#include <string_view>
+#include <utility>
 
 namespace Core {
+
+namespace {
+
+template <typename RangeCollection>
+void ValidateRangeOverlaps(const RangeCollection& ranges) {
+    using RangeType = typename RangeCollection::value_type;
+    const RangeType* lastMemory = nullptr;
+    const RangeType* lastMMIO = nullptr;
+
+    for (const auto& range : ranges) {
+        const bool isMemory = (range.name == "RAM" || range.name == "ROM");
+        const RangeType*& prev = isMemory ? lastMemory : lastMMIO;
+        if (prev != nullptr && range.start <= prev->end) {
+            throw std::runtime_error("Manifest bus configuration contains overlapping devices: " +
+                                     std::string(prev->name) + " and " + std::string(range.name));
+        }
+        prev = &range;
+    }
+}
+
+}  // namespace
 
 std::optional<Hardware::SIDModel> CartridgeManifestParser::ParseSIDModelJson(const nlohmann::json& jsonVal) {
     std::string modelStr;
@@ -148,7 +171,7 @@ void CartridgeManifestParser::ValidateBusRequirements(const std::vector<DeviceCo
     bool hasRAM = false;
     bool hasROM = false;
 
-    static const std::unordered_map<std::string, uint32_t> kDeviceMaxRange = {
+    static constexpr std::array<std::pair<std::string_view, uint32_t>, 10> kDeviceMaxRange = {{
         {"RAM", 0x8000},
         {"ROM", 0x8000},
         {"ACIA", 0x0004},
@@ -158,13 +181,13 @@ void CartridgeManifestParser::ValidateBusRequirements(const std::vector<DeviceCo
         {"SD Card", 0x0004},
         {"SID", 0x0020},
         {"GPU", 0x2000},
-        {"microDOS-GPU", 0x2000}
-    };
+        {"microDOS-GPU", 0x2000},
+    }};
 
     struct RangeEntry {
         uint16_t start;
         uint16_t end;
-        std::string name;
+        std::string_view name;
     };
 
     std::vector<RangeEntry> ranges;
@@ -177,7 +200,9 @@ void CartridgeManifestParser::ValidateBusRequirements(const std::vector<DeviceCo
 
         uint32_t rangeSize = static_cast<uint32_t>(dev.end) - static_cast<uint32_t>(dev.start) + 1;
 
-        if (const auto rangeIt = kDeviceMaxRange.find(dev.name); rangeIt != kDeviceMaxRange.end()) {
+        if (const auto rangeIt = std::ranges::find_if(
+                kDeviceMaxRange, [&](const auto& entry) { return entry.first == dev.name; });
+            rangeIt != kDeviceMaxRange.end()) {
             if (rangeSize > rangeIt->second) {
                 throw std::runtime_error("Manifest " + dev.name + " range exceeds raw memory/MMIO capacity");
             }
@@ -193,7 +218,7 @@ void CartridgeManifestParser::ValidateBusRequirements(const std::vector<DeviceCo
     }
 
     std::ranges::sort(ranges, [](const RangeEntry& lhs, const RangeEntry& rhs) { return lhs.start < rhs.start; });
-    ValidateNoInvalidOverlaps(ranges);
+    ValidateRangeOverlaps(ranges);
 
     if (!hasRAM) {
         throw std::runtime_error("Manifest bus configuration is missing RAM device");

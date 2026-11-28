@@ -9,9 +9,12 @@ ATConnection::~ATConnection() {
 }
 
 void ATConnection::StopRxThread() {
-    std::lock_guard<std::recursive_mutex> lock(rxThreadMutex);
-    active = false;
-    if (rxThread.joinable()) {
+    std::thread threadToJoin;
+    {
+        std::lock_guard<std::recursive_mutex> lock(rxThreadMutex);
+        active.store(false, std::memory_order_release);
+        threadToJoin = std::move(rxThread);
+        std::lock_guard<std::mutex> ioLock(ioMutex);
         try {
             if (tcpSocket) {
                 asio::error_code closeErr;
@@ -35,17 +38,26 @@ void ATConnection::StopRxThread() {
         } catch (const std::exception& ex) {
             (void)ex;
         }
-        rxThread.join();
     }
-    tcpSocket.reset();
-    udpSocket.reset();
+    // Join outside ioMutex (and rxThreadMutex when not held by caller) to avoid deadlocks with rxThread.
+    if (threadToJoin.joinable()) {
+        threadToJoin.join();
+    }
+    std::lock_guard<std::recursive_mutex> lock(rxThreadMutex);
+    std::lock_guard<std::mutex> ioLock(ioMutex);
+    if (!active.load(std::memory_order_acquire)) {
+        tcpSocket.reset();
+        udpSocket.reset();
 #ifndef TARGET_WASM
-    sslStream.reset();
+        sslStream.reset();
 #endif
+    }
 }
 
 void ATConnection::Reset() {
     StopRxThread();
+    std::lock_guard<std::recursive_mutex> lock(rxThreadMutex);
+    std::lock_guard<std::mutex> ioLock(ioMutex);
     udpRemoteEndpoint = {};
     udpMode = 0;
     isHttps = false;

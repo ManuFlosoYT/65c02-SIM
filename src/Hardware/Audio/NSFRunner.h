@@ -28,18 +28,18 @@ struct NSFRunConfig {
 };
 
 struct NSFRunResult {
-    bool success = false;
-    std::string errorMessage;
     double fps = 60.09881389744051;
-    uint32_t totalFrames = 0;
     double durationSec = 0.0;
+    std::string errorMessage;
     std::string stopReason;
-    int32_t loopStartFrame = -1;
-    int32_t loopEndFrame = -1;
     std::string songName;
     std::string artist;
     std::string copyright;
     std::vector<NSFFrameRecord> frames;
+    uint32_t totalFrames = 0;
+    int32_t loopStartFrame = -1;
+    int32_t loopEndFrame = -1;
+    bool success = false;
 };
 
 class NSFRunner {

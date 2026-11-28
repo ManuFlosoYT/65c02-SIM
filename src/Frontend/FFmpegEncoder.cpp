@@ -283,36 +283,34 @@ void FFmpegEncoder::ProcessVideoFrame(const VideoFrameData& vData) {
     }
 }
 
-void FFmpegEncoder::ProcessAudioData(const std::vector<float>& aData) {
-    if (audioCodecCtx == nullptr || audioFifo == nullptr || audioFrame == nullptr) {
+void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
+    if (audioCodecCtx == nullptr || audioFifo == nullptr || audioFrame == nullptr || aData.empty()) {
         return;
     }
 
-    int codecChannels = audioCodecCtx->ch_layout.nb_channels;
-    int numSamplesPerChannel = static_cast<int>(aData.size());
+    const int codecChannels = audioCodecCtx->ch_layout.nb_channels;
+    const int numSamplesPerChannel = static_cast<int>(aData.size());
 
     if (audioCodecCtx->sample_fmt == AV_SAMPLE_FMT_FLT) {
-        std::vector<float> fData;
-        fData.reserve(aData.size() * static_cast<size_t>(codecChannels));
-        for (float sampleF : aData) {
-            float clamped = std::max(-1.0F, std::min(1.0F, sampleF));
+        audioFloatScratch.clear();
+        audioFloatScratch.reserve(aData.size() * static_cast<size_t>(codecChannels));
+        for (int16_t sampleS16 : aData) {
+            const float sampleF = std::clamp(static_cast<float>(sampleS16) / 32767.0F, -1.0F, 1.0F);
             for (int ch = 0; ch < codecChannels; ++ch) {
-                fData.push_back(clamped);
+                audioFloatScratch.push_back(sampleF);
             }
         }
-        void* fifoPtr = fData.data();
+        void* fifoPtr = audioFloatScratch.data();
         av_audio_fifo_write(audioFifo, &fifoPtr, numSamplesPerChannel);
     } else {
-        std::vector<int16_t> s16Data;
-        s16Data.reserve(aData.size() * static_cast<size_t>(codecChannels));
-        for (float sampleF : aData) {
-            float clamped = std::max(-1.0F, std::min(1.0F, sampleF));
-            auto sampleS16 = static_cast<int16_t>(clamped * 32767.0F);
+        audioS16Scratch.clear();
+        audioS16Scratch.reserve(aData.size() * static_cast<size_t>(codecChannels));
+        for (int16_t sampleS16 : aData) {
             for (int ch = 0; ch < codecChannels; ++ch) {
-                s16Data.push_back(sampleS16);
+                audioS16Scratch.push_back(sampleS16);
             }
         }
-        void* fifoPtr = s16Data.data();
+        void* fifoPtr = audioS16Scratch.data();
         av_audio_fifo_write(audioFifo, &fifoPtr, numSamplesPerChannel);
     }
 

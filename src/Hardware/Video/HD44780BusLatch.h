@@ -15,31 +15,25 @@ struct LatchResult {
 };
 
 struct HD44780BusLatch {
-    Byte PORTB_DATA = 0;
+    Byte last_portb = 0;
+    Byte current_high_nibble = 0;
     bool four_bit_mode = false;
     bool waiting_low_nibble = false;
-    Byte current_high_nibble = 0;
-    Byte last_portb = 0;
     bool is_init = false;
 
     constexpr void Reset() noexcept {
-        PORTB_DATA = 0;
+        last_portb = 0;
+        current_high_nibble = 0;
         four_bit_mode = false;
         waiting_low_nibble = false;
-        current_high_nibble = 0;
-        last_portb = 0;
         is_init = false;
     }
 
     constexpr LatchResult ProcessPortB(Byte val) noexcept {
         Byte old_val = last_portb;
         last_portb = val;
-        PORTB_DATA = val;
 
-        bool old_E = (old_val & 0x40) != 0;
-        bool new_E = (val & 0x40) != 0;
-
-        if (old_E && !new_E) {
+        if ((old_val & ~val & 0x40U) != 0U) {
             Byte data_nibble = val & 0x0F;
             bool regSelect = (val & 0x10) != 0;
             bool readWrite = (val & 0x20) != 0;

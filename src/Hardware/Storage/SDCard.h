@@ -12,7 +12,7 @@
 
 namespace Hardware {
 
-class SDCard : public IBusDevice {
+class SDCard final : public IBusDevice {
    public:
     SDCard();
     void Reset() override;
@@ -26,7 +26,7 @@ class SDCard : public IBusDevice {
     bool Mount(const std::string& imagePath);
     void Unmount();
     [[nodiscard]] bool IsMounted() const { return mounted; }
-    [[nodiscard]] std::string GetMountedPath() const { return currentPath; }
+    [[nodiscard]] const std::string& GetMountedPath() const noexcept { return currentPath; }
     bool MountFolder(const std::string& folderPath, bool allowDeletion = false);
     [[nodiscard]] bool IsFolderMount() const { return is_folder_mount; }
     [[nodiscard]] bool IsDeletionAllowed() const { return allow_host_deletion; }
@@ -35,7 +35,16 @@ class SDCard : public IBusDevice {
     bool SyncToHost();
     [[nodiscard]] const std::vector<uint8_t>& GetVirtualDisk() const { return virtual_disk; }
 
-    Byte Read(Word address) override;
+    [[nodiscard]] inline Byte Read(Word address) override {
+        switch (address & 0x03U) {
+            case 0:
+                return mounted ? 0x01U : 0x00U;
+            case 1:
+                return last_miso;
+            default:
+                return 0xFFU;
+        }
+    }
     [[nodiscard]] Byte ReadDirect(Word address) override {
         switch (address & 0x03U) {
             case 0: return mounted ? 0x01U : 0x00U;
@@ -65,18 +74,6 @@ class SDCard : public IBusDevice {
     bool LoadState(std::istream& inStream) override;
 
    private:
-    std::fstream imageFile;
-    bool mounted = false;
-    std::string currentPath;
-    bool is_folder_mount = false;
-    bool allow_host_deletion = false;
-    std::vector<uint8_t> virtual_disk;
-    std::unordered_map<std::string, std::filesystem::path> sfnToHostMap;
-
-    bool is_modified = false;
-    bool is_read_only = false;
-    bool cs_active = false;
-
     enum class State : std::uint8_t {
         IDLE,
         COMMAND_RECEIVE,
@@ -94,42 +91,59 @@ class SDCard : public IBusDevice {
         CMD12_BUSY
     };
 
+    // Hot SPI state packed into CL 0 (bytes 0..63), followed by 64B-aligned sector buffer
+    int cmd_bytes_received = 0;
+    int response_index = 0;
+    int data_index = 0;
+    uint32_t current_lba = 0;
+
+    std::array<std::uint8_t, 6> cmd_buffer{};
+    std::array<uint8_t, 5> response_buffer{};
+    uint8_t response_size = 0;
     State state = State::IDLE;
     uint8_t last_miso = 0xFFU;
     uint8_t last_mosi = 0xFFU;
 
-    std::array<std::uint8_t, 6> cmd_buffer{};
-    int cmd_bytes_received = 0;
-
-    std::vector<uint8_t> response_buffer;
-    int response_index = 0;
-
-    std::array<std::uint8_t, 512> data_buffer{};
-    int data_index = 0;
-    uint32_t current_lba = 0;
-    uint32_t total_blocks = 0;
-
-    bool is_acmd = false;
+    bool mounted = false;
+    bool cs_active = false;
     bool is_initialized = false;
-    bool is_sdhc = false;
     bool is_read_multiblock = false;
     bool is_write_multiblock = false;
-
-    uint8_t warmup_bytes = 0;
-    uint8_t acmd41_attempts = 0;
-    uint8_t acmd41_target_attempts = 0;
-    uint8_t write_busy_bytes = 0;
-    uint8_t cmd12_busy_bytes = 0;
-    uint8_t read_delay_bytes = 0;
-    uint8_t sd_status_byte = 0x00;
-    
     bool crc_enabled = false;
     bool read_latency_enabled = false;
+
+    uint8_t warmup_bytes = 0;
+    uint8_t write_busy_bytes = 0;
+    uint8_t read_delay_bytes = 0;
+    uint8_t cmd12_busy_bytes = 0;
+    uint8_t sd_status_byte = 0x00;
+    bool is_acmd = false;
+
     uint16_t current_crc = 0;
     uint16_t received_crc = 0;
 
-    uint8_t CalculateCrc7(const std::array<std::uint8_t, 6>& buffer) const;
-    uint16_t CalculateCrc16(const std::array<std::uint8_t, 512>& buffer) const;
+    alignas(64) std::array<std::uint8_t, 512> data_buffer{};
+
+    mutable std::fstream imageFile;
+    std::unordered_map<std::string, std::filesystem::path> sfnToHostMap;
+    std::string currentPath;
+    std::vector<uint8_t> virtual_disk;
+    std::streamoff lastFileOffset = -1;
+    uint32_t total_blocks = 0;
+    uint32_t rngState = 0x12345678U;
+    uint8_t acmd41_attempts = 0;
+    uint8_t acmd41_target_attempts = 0;
+    mutable bool lastWasWrite = false;
+    bool is_folder_mount = false;
+    bool allow_host_deletion = false;
+    bool is_modified = false;
+    bool is_read_only = false;
+    bool is_sdhc = false;
+
+    void ResetSpiState() noexcept;
+    uint32_t NextRandom() noexcept;
+    uint8_t CalculateCrc7(const std::array<std::uint8_t, 6>& buffer) const noexcept;
+    uint16_t CalculateCrc16(const std::array<std::uint8_t, 512>& buffer) const noexcept;
     bool CheckForStopCommand(uint8_t mosi);
     void ProcessCommand();
     bool PrepareBlockTransfer(uint32_t arg, State nextState, bool isMultiblock, bool isWrite);

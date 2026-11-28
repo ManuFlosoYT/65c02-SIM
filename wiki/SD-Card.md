@@ -1,11 +1,11 @@
 # SD Card & FAT16 Storage Emulation
 
 **Source Files:**
-- Core SD Emulation: [`src/Hardware/Storage/SDCard.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/SDCard.h) / [`src/Hardware/Storage/SDCard.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/SDCard.cpp)
-- Virtual FAT16 Synchronizer: [`src/Hardware/Storage/VirtualFAT16Synchronizer.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/VirtualFAT16Synchronizer.h) / [`src/Hardware/Storage/VirtualFAT16Synchronizer.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/VirtualFAT16Synchronizer.cpp)
-- FAT16 Image Utilities: [`src/Hardware/Storage/FAT16Utils.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/FAT16Utils.h)
-- SDK Drivers: [`sdk/src/Libs/SD.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/src/Libs/SD.h), [`sdk/src/Libs/fatfs/diskio.c`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/src/Libs/fatfs/diskio.c), [`sdk/microdos/Libs/app-bios.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/microdos/Libs/app-bios.h)
-- Test Suite: [`src/UnitTests/SDCard_Test.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/UnitTests/SDCard_Test.cpp)
+- Core SD Emulation: [`src/Hardware/Storage/SDCard.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCard.h) / [`src/Hardware/Storage/SDCard.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCard.cpp)
+- Virtual FAT16 Synchronizer: [`src/Hardware/Storage/VirtualFAT16Synchronizer.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/VirtualFAT16Synchronizer.h) / [`src/Hardware/Storage/VirtualFAT16Synchronizer.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/VirtualFAT16Synchronizer.cpp)
+- FAT16 Image Utilities: [`src/Hardware/Storage/FAT16Utils.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/FAT16Utils.h)
+- SDK Drivers: [`sdk/src/Libs/SD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/src/Libs/SD.h), [`sdk/src/Libs/fatfs/diskio.c`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/src/Libs/fatfs/diskio.c), [`sdk/microdos/Libs/app-bios.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/microdos/Libs/app-bios.h)
+- Test Suite: [`src/UnitTests/SDCard_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/SDCard_Test.cpp)
 
 ---
 
@@ -53,7 +53,7 @@ static uint8_t spi_xfer(uint8_t mosi) {
 
 ## 3. SD Command State Machine & Protocol
 
-The internal state machine ([`SDCard.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/SDCard.cpp)) processes standard 6-byte SPI command frames:
+The internal state machine ([`SDCard.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCard.cpp)) processes standard 6-byte SPI command frames:
 
 ```
 Byte 0: [ 0 1 ] [ 6-bit Command Index ]
@@ -94,11 +94,20 @@ Byte 5: [ 7-bit CRC ] [ Stop Bit: 1    ]
 
 When `read_latency_enabled` is active, the virtual SD card does not return data tokens instantaneously. Instead, the card emits a configurable number of padding bytes (`0xFF`) simulating the seek and read latency of flash memory before asserting the `0xFE` start block token. This ensures drivers correctly implement polling loops.
 
+### 3.4 SPI Controller & I/O Optimizations
+
+[`SDCard`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCard.h) is structured to eliminate heap allocations, redundant disk I/O, and hot-path cache misses during 512-byte sector transfers:
+- **Cache-Line 0 SPI Layout & Fixed Buffers:** Hot SPI protocol state (`cmd_bytes_received`, `response_index`, `data_index`, `current_lba`, `cmd_buffer`, fixed `std::array<uint8_t, 5> response_buffer`, `state`, `last_miso`, `last_mosi`, mode/delay flags, and CRC fields) is packed into Cache Line 0, followed immediately by `alignas(64) std::array<std::uint8_t, 512> data_buffer`.
+- **`consteval` CRC7/CRC16 Lookup Tables:** `CalculateCrc7()` and `CalculateCrc16()` use compile-time 256-entry lookup tables (`MakeCrc7Table()`, `MakeCrc16Table()`). CRC16 calculation on sector reads/writes is gated on `crc_enabled` (toggled via `CMD59`), avoiding unnecessary 512-byte passes when CRC checking is disabled.
+- **Sequential Seek & Flush Tracking:** `ReadBlockFromImage()` and `WriteBlockToImage()` track `lastFileOffset` and `lastWasWrite` on `imageFile`, omitting redundant `seekg()`/`seekp()` calls on sequential sectors and deferring `flush()` until switching from write to read, `Unmount()`, `SyncToHost()`, or `SaveState()`.
+- **No Redundant 32 MB Rebuilds:** `MountFolder()` invokes `VirtualFAT16Synchronizer::Build()` once and initializes the SPI state machine via `ResetSpiState()` (instead of `Reset()`, which would trigger a second `SyncFromHost()` rebuild). `CMD0` (`HandleCmd0()`) resets only the SPI initialization state.
+- **Local `xorshift32` PRNG:** `NextRandom()` uses a 32-bit `rngState` xorshift generator for `ACMD41` readiness and read-delay jitter without `<random>` overhead.
+
 ---
 
 ## 4. Virtual FAT16 Synchronizer
 
-The emulator provides live, bi-directional folder synchronization between the host operating system and the emulated 65c02 disk through [`VirtualFAT16Synchronizer`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Storage/VirtualFAT16Synchronizer.h):
+The emulator provides live, bi-directional folder synchronization between the host operating system and the emulated 65c02 disk through [`VirtualFAT16Synchronizer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/VirtualFAT16Synchronizer.h):
 
 ```
 +--------------------------+                         +--------------------------+
@@ -148,6 +157,13 @@ Since FAT16 natively supports only 8.3 Short File Names (SFN), `VirtualFAT16Sync
 To prevent catastrophic data loss when synchronization runs:
 - `IsProtectedHostPath()` strictly prohibits deletion or syncing into root directories, `/home`, `/usr`, `/etc`, `C:\Windows`, `Program Files`, or user profile roots.
 - Host deletions must be explicitly enabled via `allow_host_deletion`.
+
+### 4.5 Synchronization Performance Optimizations
+
+`VirtualFAT16Synchronizer::Extract()` avoids full-file buffering and quadratic directory scans when syncing the 32 MB virtual disk back to the host:
+- **Streaming 4 KB Comparison:** Existing host files with matching size are compared against `virtual_disk` cluster-by-cluster using a stack-allocated 4,096-byte buffer (`host_buf`), skipping host writes whenever contents are unchanged.
+- **Stack `std::bitset<8192>` Cycle Guard:** Cluster-chain traversal for both file extraction and subdirectory iteration detects FAT loops using `std::bitset<8192>` on the stack instead of heap-allocated sets.
+- **Per-Directory Lowercase Map ($O(N)$):** For SFN entries absent from `sfnToHostMap`, `Extract()` lazily builds a single `lowerToNameMap` per directory, resolving case-insensitive host filenames in $O(1)$ amortized time per file ($O(N)$ per directory).
 
 ---
 

@@ -1,16 +1,16 @@
 # ESP8266 Virtual WiFi & NET C Library Architecture
 
 **Source Files:**
-- Core Virtual Module: [`src/Hardware/Comm/ESP8266/ESP8266.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ESP8266.h) / [`src/Hardware/Comm/ESP8266/ESP8266.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ESP8266.cpp)
-- AT Command Parser: [`src/Hardware/Comm/ESP8266/ATCommandParser.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATCommandParser.h)
-- AT Protocol Handler: [`src/Hardware/Comm/ESP8266/ATHandler.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATHandler.h) / [`src/Hardware/Comm/ESP8266/ATHandler.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATHandler.cpp)
-- Asynchronous Engine: [`src/Hardware/Comm/ESP8266/NetworkLoop.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/NetworkLoop.h) / [`src/Hardware/Comm/ESP8266/NetworkLoop.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/NetworkLoop.cpp)
-- Socket Manager: [`src/Hardware/Comm/ESP8266/ATSocketManager.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATSocketManager.h) / [`src/Hardware/Comm/ESP8266/ATSocketManager.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATSocketManager.cpp)
-- HTTP/REST Client: [`src/Hardware/Comm/ESP8266/ATHttpClient.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATHttpClient.h) / [`src/Hardware/Comm/ESP8266/ATHttpClient.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATHttpClient.cpp)
-- Ping Service: [`src/Hardware/Comm/ESP8266/ATPingService.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATPingService.h) / [`src/Hardware/Comm/ESP8266/ATPingService.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATPingService.cpp)
-- Network Sniffer / Logger: [`src/Hardware/Comm/ESP8266/NetworkTrafficLogger.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/NetworkTrafficLogger.h)
-- SDK Headers: [`sdk/src/Libs/NET.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/src/Libs/NET.h), [`sdk/microdos/Libs/app-bios.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/microdos/Libs/app-bios.h)
-- Test Suite: [`src/UnitTests/ESP8266_Test.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/UnitTests/ESP8266_Test.cpp)
+- Core Virtual Module: [`src/Hardware/Comm/ESP8266/ESP8266.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ESP8266.h) / [`src/Hardware/Comm/ESP8266/ESP8266.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ESP8266.cpp)
+- AT Command Parser: [`src/Hardware/Comm/ESP8266/ATCommandParser.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATCommandParser.h)
+- AT Protocol Handler: [`src/Hardware/Comm/ESP8266/ATHandler.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATHandler.h) / [`src/Hardware/Comm/ESP8266/ATHandler.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATHandler.cpp)
+- Asynchronous Engine: [`src/Hardware/Comm/ESP8266/NetworkLoop.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/NetworkLoop.h) / [`src/Hardware/Comm/ESP8266/NetworkLoop.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/NetworkLoop.cpp)
+- Socket Manager: [`src/Hardware/Comm/ESP8266/ATSocketManager.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATSocketManager.h) / [`src/Hardware/Comm/ESP8266/ATSocketManager.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATSocketManager.cpp)
+- HTTP/REST Client: [`src/Hardware/Comm/ESP8266/ATHttpClient.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATHttpClient.h) / [`src/Hardware/Comm/ESP8266/ATHttpClient.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATHttpClient.cpp)
+- Ping Service: [`src/Hardware/Comm/ESP8266/ATPingService.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATPingService.h) / [`src/Hardware/Comm/ESP8266/ATPingService.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATPingService.cpp)
+- Network Sniffer / Logger: [`src/Hardware/Comm/ESP8266/NetworkTrafficLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/NetworkTrafficLogger.h)
+- SDK Headers: [`sdk/src/Libs/NET.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/src/Libs/NET.h), [`sdk/microdos/Libs/app-bios.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/microdos/Libs/app-bios.h)
+- Test Suite: [`src/UnitTests/ESP8266_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/ESP8266_Test.cpp)
 
 ---
 
@@ -141,7 +141,7 @@ When incoming network traffic arrives from a remote server, the worker thread en
 ### 3.4 High-Level Services: HTTP Client & ICMP Ping
 
 #### `AT+HTTPCLIENT` — REST / Web Request Client
-[`ATHttpClient`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATHttpClient.h) performs complete asynchronous HTTP and HTTPS transfers without requiring manual socket and header parsing in 6502 code:
+[`ATHttpClient`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATHttpClient.h) performs complete asynchronous HTTP and HTTPS transfers without requiring manual socket and header parsing in 6502 code:
 
 $$\text{AT+HTTPCLIENT}=\text{opt},\text{contentType},"\text{url}"[,"\text{host}","\text{path}","\text{postData}"]$$
 
@@ -150,7 +150,7 @@ $$\text{AT+HTTPCLIENT}=\text{opt},\text{contentType},"\text{url}"[,"\text{host}"
 - The engine executes the request on a background thread and streams the HTTP response body back through `+IPD` packets!
 
 #### `AT+PING` — Network Ping Service
-[`ATPingService`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Comm/ESP8266/ATPingService.h) resolves hostnames and verifies remote connectivity:
+[`ATPingService`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATPingService.h) resolves hostnames and verifies remote connectivity:
 ```
 AT+PING="8.8.8.8"
 +PING:14
@@ -170,7 +170,7 @@ The virtual ESP8266 integrates a non-intrusive traffic logger:
 
 ## 5. The `NET.h` C Library Reference
 
-The SDK header [`sdk/src/Libs/NET.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/src/Libs/NET.h) provides lightweight macros and C bindings:
+The SDK header [`sdk/src/Libs/NET.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/src/Libs/NET.h) provides lightweight macros and C bindings:
 
 ### 5.1 Low-Level MMIO Macros
 

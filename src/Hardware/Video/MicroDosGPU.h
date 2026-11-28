@@ -12,7 +12,7 @@
 
 namespace Hardware {
 
-class MicroDosGPU : public GPU {
+class MicroDosGPU final : public GPU {
    public:
     static constexpr size_t MEMORY_SIZE = 0x2000;
     static constexpr Word MOUSE_BTNS_OFFSET = 0x1FF0U;
@@ -29,8 +29,8 @@ class MicroDosGPU : public GPU {
     [[nodiscard]] std::string GetName() const override { return "microDOS-GPU"; }
 
     void Reset() override;
-    void Clock() override;
-    void LoadVRAM(std::span<const uint8_t> data) override;
+    inline void Clock() noexcept override;
+    void LoadVRAM(std::span<const uint8_t> data) noexcept override;
 
     bool SaveState(std::ostream& out) const override;
     bool LoadState(std::istream& inputStream) override;
@@ -53,22 +53,33 @@ class MicroDosGPU : public GPU {
     [[nodiscard]] std::array<Byte, MEMORY_SIZE>& GetExtraRAM() { return extraRam; }
 
    private:
-    std::array<Byte, MEMORY_SIZE> extraRam{};
-    PS2MouseController mouse{};
-    uint8_t burstStep = 0U;
+    [[gnu::noinline, gnu::cold]] void ClockMouseSlowPath() noexcept;
+
+    alignas(64) PS2MouseController mouse{};
+    uint32_t lastAppliedMousePacked = 0U;
     Word fpgaAddr = 0U;
     Byte fpgaData = 0U;
+    uint8_t burstStep = 0U;
     bool fpgaRw = true;
-    std::atomic<Byte> hostTargetX{0U};
-    std::atomic<Byte> hostTargetY{0U};
-    std::atomic<Byte> hostTargetButtons{0U};
-    std::atomic<bool> hostMousePending{false};
+
+    alignas(64) std::atomic<uint32_t> hostMousePacked{0U};
+
+    alignas(64) std::array<Byte, MEMORY_SIZE> extraRam{};
 };
+
+inline void MicroDosGPU::Clock() noexcept {
+    GPU::Clock();
+    if (!mouse.IsStreamMode() ||
+        hostMousePacked.load(std::memory_order_relaxed) != lastAppliedMousePacked ||
+        mouse.IsDirty() || burstStep != 0U || !fpgaRw) [[unlikely]] {
+        ClockMouseSlowPath();
+    }
+}
 
 inline void MicroDosGPU::Write(Word addr, Byte val) {
     Byte pixelXAddr = addr & 0x7F;
     Byte pixelYAddr = (addr >> 7) & 0x7F;
-    if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) {
+    if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) [[likely]] {
         GetVRAM()[pixelYAddr][pixelXAddr] = val;
         SetVRAMDirty();
     } else if (addr < MEMORY_SIZE) {
@@ -80,7 +91,7 @@ inline void MicroDosGPU::WriteDirect(Word addr, Byte val) {
     Write(addr, val);
 }
 
-inline Byte MicroDosGPU::Read(Word addr) {
+inline Hardware::Byte MicroDosGPU::Read(Word addr) {
     Byte pixelXAddr = addr & 0x7F;
     Byte pixelYAddr = (addr >> 7) & 0x7F;
     if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) {
@@ -89,7 +100,7 @@ inline Byte MicroDosGPU::Read(Word addr) {
     return (addr < MEMORY_SIZE) ? extraRam[addr] : 0;
 }
 
-inline Byte MicroDosGPU::ReadDirect(Word addr) {
+inline Hardware::Byte MicroDosGPU::ReadDirect(Word addr) {
     return Read(addr);
 }
 

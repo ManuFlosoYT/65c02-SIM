@@ -2,7 +2,7 @@
 
 This document provides a comprehensive technical reference for the complete instruction set of the **Western Design Center (WDC) 65C02** microprocessor as implemented in **65c02-SIM**.
 
-Every opcode is implemented as an isolated, modular class inside [`src/Hardware/CPU/Instructions/`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/Instructions/). All instruction handlers are templated on `<bool Debug>` to allow zero-cost compilation when profiling and debugger hooks are inactive.
+Every opcode is implemented as an isolated, modular class inside [`src/Hardware/CPU/Instructions/`](https://github.com/ManuFlosoYT/65c02-SIM/tree/master/src/Hardware/CPU/Instructions/). All instruction handlers are templated on `<bool Debug>` to allow zero-cost compilation when profiling and debugger hooks are inactive.
 
 ---
 
@@ -352,9 +352,9 @@ Unlike the NMOS 6502 where undefined opcodes frequently locked up the processor,
 
 ## Opcode Implementation Architecture
 
-Each opcode in 65c02-SIM is encapsulated in a dedicated header/implementation pair inside [`src/Hardware/CPU/Instructions/`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/Instructions/).
+Each opcode in 65c02-SIM is encapsulated in a dedicated header/implementation pair inside [`src/Hardware/CPU/Instructions/`](https://github.com/ManuFlosoYT/65c02-SIM/tree/master/src/Hardware/CPU/Instructions/).
 
-For example, [`LoadStore.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/Instructions/LoadStore.h) defines `STZ`:
+For example, [`LoadStore.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Instructions/LoadStore.h) defines `STZ`:
 
 ```cpp
 class STZ {

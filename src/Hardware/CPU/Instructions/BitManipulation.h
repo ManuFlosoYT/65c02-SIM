@@ -12,97 +12,25 @@ namespace Hardware::Instructions {
 class BBR {
 public:
     template <bool Debug>
-    static void Execute0(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute1(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute2(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute3(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute4(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute5(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute6(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute7(CPU& cpu, Bus& bus);
-
-private:
-    template <bool Debug, Byte Mask>
-    static void ExecuteBBR(CPU& cpu, Bus& bus);
+    static void Execute(CPU& cpu, Bus& bus, Byte mask);
 };
 
 class BBS {
 public:
     template <bool Debug>
-    static void Execute0(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute1(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute2(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute3(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute4(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute5(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute6(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute7(CPU& cpu, Bus& bus);
-
-private:
-    template <bool Debug, Byte Mask>
-    static void ExecuteBBS(CPU& cpu, Bus& bus);
+    static void Execute(CPU& cpu, Bus& bus, Byte mask);
 };
 
 class RMB {
 public:
     template <bool Debug>
-    static void Execute0(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute1(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute2(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute3(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute4(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute5(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute6(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute7(CPU& cpu, Bus& bus);
-
-private:
-    template <bool Debug, Byte Bit>
-    static void ExecuteBit(CPU& cpu, Bus& bus);
+    static void Execute(CPU& cpu, Bus& bus, Byte mask);
 };
 
 class SMB {
 public:
     template <bool Debug>
-    static void Execute0(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute1(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute2(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute3(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute4(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute5(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute6(CPU& cpu, Bus& bus);
-    template <bool Debug>
-    static void Execute7(CPU& cpu, Bus& bus);
-
-private:
-    template <bool Debug, Byte Bit>
-    static void ExecuteBit(CPU& cpu, Bus& bus);
+    static void Execute(CPU& cpu, Bus& bus, Byte mask);
 };
 
 class TRB {
@@ -128,210 +56,56 @@ public:
 
 namespace Hardware::Instructions {
 
-template <bool Debug, Byte Mask>
-inline void BBR::ExecuteBBR(CPU& cpu, Bus& bus) {
-    Byte zpAddr = cpu.FetchByte<Debug>(bus);
-    int8_t offset = cpu.FetchByte<Debug>(bus);
-    Word target = static_cast<Word>(cpu.PC + offset);
-    Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
+template <bool Debug>
+inline void BBR::Execute(CPU& cpu, Bus& bus, Byte mask) {
+    const Byte zpAddr = cpu.FetchByte<Debug>(bus);
+    const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
+    const Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
 
-    if ((val & Mask) == 0) {
+    if ((val & mask) == 0) {
+        const Word oldPC = cpu.PC;
+        const Word target = static_cast<Word>(oldPC + offset);
         cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, target);
+        cpu.AddPageCrossPenalty<Debug>(oldPC, target);
         cpu.PC = target;
-        cpu.UpdatePagePtr(bus);
+        if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
+            cpu.UpdatePagePtr(bus);
+        }
     }
 }
 
 template <bool Debug>
-inline void BBR::Execute0(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b00000001>(cpu, bus);
-}
+inline void BBS::Execute(CPU& cpu, Bus& bus, Byte mask) {
+    const Byte zpAddr = cpu.FetchByte<Debug>(bus);
+    const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
+    const Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
 
-template <bool Debug>
-inline void BBR::Execute1(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b00000010>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBR::Execute2(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b00000100>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBR::Execute3(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b00001000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBR::Execute4(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b00010000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBR::Execute5(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b00100000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBR::Execute6(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b01000000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBR::Execute7(CPU& cpu, Bus& bus) {
-    ExecuteBBR<Debug, 0b10000000>(cpu, bus);
-}
-
-template <bool Debug, Byte Mask>
-inline void BBS::ExecuteBBS(CPU& cpu, Bus& bus) {
-    Byte zpAddr = cpu.FetchByte<Debug>(bus);
-    int8_t offset = cpu.FetchByte<Debug>(bus);
-    Word target = static_cast<Word>(cpu.PC + offset);
-    Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
-
-    if ((val & Mask) != 0) {
+    if ((val & mask) != 0) {
+        const Word oldPC = cpu.PC;
+        const Word target = static_cast<Word>(oldPC + offset);
         cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, target);
+        cpu.AddPageCrossPenalty<Debug>(oldPC, target);
         cpu.PC = target;
-        cpu.UpdatePagePtr(bus);
+        if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
+            cpu.UpdatePagePtr(bus);
+        }
     }
 }
 
 template <bool Debug>
-inline void BBS::Execute0(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b00000001>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBS::Execute1(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b00000010>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBS::Execute2(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b00000100>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBS::Execute3(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b00001000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBS::Execute4(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b00010000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBS::Execute5(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b00100000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBS::Execute6(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b01000000>(cpu, bus);
-}
-
-template <bool Debug>
-inline void BBS::Execute7(CPU& cpu, Bus& bus) {
-    ExecuteBBS<Debug, 0b10000000>(cpu, bus);
-}
-
-template <bool Debug, Byte Bit>
-inline void RMB::ExecuteBit(CPU& cpu, Bus& bus) {
-    Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
+inline void RMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
+    const Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     Byte data = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    data &= static_cast<Byte>(~(1U << Bit));
+    data &= static_cast<Byte>(~mask);
     bus.Write<Debug>(ZP_Dir, data);
 }
 
 template <bool Debug>
-inline void RMB::Execute0(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 0>(cpu, bus);
-}
-
-template <bool Debug>
-inline void RMB::Execute1(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 1>(cpu, bus);
-}
-
-template <bool Debug>
-inline void RMB::Execute2(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 2>(cpu, bus);
-}
-
-template <bool Debug>
-inline void RMB::Execute3(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 3>(cpu, bus);
-}
-
-template <bool Debug>
-inline void RMB::Execute4(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 4>(cpu, bus);
-}
-
-template <bool Debug>
-inline void RMB::Execute5(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 5>(cpu, bus);
-}
-
-template <bool Debug>
-inline void RMB::Execute6(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 6>(cpu, bus);
-}
-
-template <bool Debug>
-inline void RMB::Execute7(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 7>(cpu, bus);
-}
-
-template <bool Debug, Byte Bit>
-inline void SMB::ExecuteBit(CPU& cpu, Bus& bus) {
-    Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
+inline void SMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
+    const Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
     Byte data = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    data |= static_cast<Byte>(1U << Bit);
+    data |= mask;
     bus.Write<Debug>(ZP_Dir, data);
-}
-
-template <bool Debug>
-inline void SMB::Execute0(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 0>(cpu, bus);
-}
-
-template <bool Debug>
-inline void SMB::Execute1(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 1>(cpu, bus);
-}
-
-template <bool Debug>
-inline void SMB::Execute2(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 2>(cpu, bus);
-}
-
-template <bool Debug>
-inline void SMB::Execute3(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 3>(cpu, bus);
-}
-
-template <bool Debug>
-inline void SMB::Execute4(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 4>(cpu, bus);
-}
-
-template <bool Debug>
-inline void SMB::Execute5(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 5>(cpu, bus);
-}
-
-template <bool Debug>
-inline void SMB::Execute6(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 6>(cpu, bus);
-}
-
-template <bool Debug>
-inline void SMB::Execute7(CPU& cpu, Bus& bus) {
-    ExecuteBit<Debug, 7>(cpu, bus);
 }
 
 template <bool Debug>

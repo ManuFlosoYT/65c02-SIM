@@ -30,39 +30,46 @@ void ATSocketManager::Reset() {
     DisconnectAll();
 }
 
-void ATSocketManager::ConnectTCP(int linkId, const std::string& host, int port) {
+void ATSocketManager::ConnectTCP(int linkId, std::string_view host, int port) {
+    if (linkId < 0 || linkId >= kMaxConnections) {
+        esp.EnqueueResponse("\r\nID ERROR\r\nERROR\r\n");
+        return;
+    }
     auto& conn = connections.at(linkId);
 
-    std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-    conn.StopRxThread();
-    conn.tcpSocket = std::make_unique<asio::ip::tcp::socket>(ioContext);
+    {
+        std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+        conn.StopRxThread();
+        conn.tcpSocket = std::make_unique<asio::ip::tcp::socket>(ioContext);
 
-    asio::ip::tcp::resolver resolver(ioContext);
-    asio::error_code dnsErrCode;
+        asio::ip::tcp::resolver resolver(ioContext);
+        asio::error_code dnsErrCode;
 
-    auto endpoints = resolver.resolve(asio::ip::tcp::v4(), host, std::to_string(port), dnsErrCode);
-    if (dnsErrCode) {
-        conn.tcpSocket.reset();
-        esp.EnqueueResponse("\r\nDNS Fail\r\nERROR\r\n");
-        return;
+        auto endpoints = resolver.resolve(asio::ip::tcp::v4(), host, std::to_string(port), dnsErrCode);
+        if (dnsErrCode) {
+            conn.tcpSocket.reset();
+            esp.EnqueueResponse("\r\nDNS Fail\r\nERROR\r\n");
+            return;
+        }
+
+        asio::error_code connectErrCode;
+        asio::connect(*conn.tcpSocket, endpoints, connectErrCode);
+        if (connectErrCode) {
+            conn.tcpSocket.reset();
+            esp.EnqueueResponse("\r\nERROR\r\n");
+            return;
+        }
+
+        asio::error_code nbErrCode;
+        conn.tcpSocket->non_blocking(true, nbErrCode);
+
+        conn.isHttps = false;
+        conn.protocol = "TCP";
+        conn.remoteHost.assign(host);
+        conn.remotePort = port;
+        conn.active.store(true, std::memory_order_release);
+        conn.rxThread = std::thread(&ATSocketManager::RxLoopTCP, this, linkId);
     }
-
-    asio::error_code connectErrCode;
-    asio::connect(*conn.tcpSocket, endpoints, connectErrCode);
-    if (connectErrCode) {
-        conn.tcpSocket.reset();
-        esp.EnqueueResponse("\r\nERROR\r\n");
-        return;
-    }
-
-    asio::error_code nbErrCode;
-    conn.tcpSocket->non_blocking(true, nbErrCode);
-
-    conn.active = true;
-    conn.protocol = "TCP";
-    conn.remoteHost = host;
-    conn.remotePort = port;
-    conn.rxThread = std::thread(&ATSocketManager::RxLoopTCP, this, linkId);
 
     if (esp.IsMuxEnabled()) {
         esp.EnqueueResponse(std::to_string(linkId) + ",CONNECT\r\n\r\nOK\r\n");
@@ -71,55 +78,66 @@ void ATSocketManager::ConnectTCP(int linkId, const std::string& host, int port) 
     }
 }
 
-void ATSocketManager::ConnectUDP(int linkId, const std::string& host, int port, int localPort, int mode) {
+void ATSocketManager::ConnectUDP(int linkId, std::string_view host, int port, int localPort, int mode) {
+    if (linkId < 0 || linkId >= kMaxConnections) {
+        esp.EnqueueResponse("\r\nID ERROR\r\nERROR\r\n");
+        return;
+    }
     auto& conn = connections.at(linkId);
 
-    std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-    conn.StopRxThread();
-    conn.udpSocket = std::make_unique<asio::ip::udp::socket>(ioContext);
+    {
+        std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+        conn.StopRxThread();
+        conn.udpSocket = std::make_unique<asio::ip::udp::socket>(ioContext);
 
-    asio::error_code openErrCode;
-    openErrCode = conn.udpSocket->open(asio::ip::udp::v4(), openErrCode);
-    if (openErrCode) {
-        conn.udpSocket.reset();
-        esp.EnqueueResponse("\r\nERROR\r\n");
-        return;
-    }
-
-    conn.udpSocket->non_blocking(true, openErrCode);
-    if (openErrCode) {
-        conn.udpSocket.reset();
-        esp.EnqueueResponse("\r\nERROR\r\n");
-        return;
-    }
-
-    if (localPort > 0) {
-        asio::error_code bindErrCode;
-        bindErrCode = conn.udpSocket->bind(asio::ip::udp::endpoint(asio::ip::udp::v4(), static_cast<unsigned short>(localPort)), bindErrCode);
-        if (bindErrCode) {
+        asio::error_code openErrCode;
+        openErrCode = conn.udpSocket->open(asio::ip::udp::v4(), openErrCode);
+        if (openErrCode) {
             conn.udpSocket.reset();
             esp.EnqueueResponse("\r\nERROR\r\n");
             return;
         }
+
+        conn.udpSocket->non_blocking(true, openErrCode);
+        if (openErrCode) {
+            conn.udpSocket.reset();
+            esp.EnqueueResponse("\r\nERROR\r\n");
+            return;
+        }
+
+        if (localPort > 0) {
+            asio::error_code bindErrCode;
+            bindErrCode = conn.udpSocket->bind(
+                asio::ip::udp::endpoint(asio::ip::udp::v4(), static_cast<unsigned short>(localPort)), bindErrCode);
+            if (bindErrCode) {
+                conn.udpSocket.reset();
+                esp.EnqueueResponse("\r\nERROR\r\n");
+                return;
+            }
+        }
+
+        asio::ip::udp::resolver resolver(ioContext);
+        asio::error_code dnsErrCode;
+        auto endpoints = resolver.resolve(asio::ip::udp::v4(), host, std::to_string(port), dnsErrCode);
+
+        if (dnsErrCode) {
+            conn.udpSocket.reset();
+            esp.EnqueueResponse("\r\nDNS Fail\r\nERROR\r\n");
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> ioLock(conn.ioMutex);
+            conn.udpRemoteEndpoint = *endpoints.begin();
+        }
+        conn.udpMode = mode;
+        conn.isHttps = false;
+        conn.protocol = "UDP";
+        conn.remoteHost.assign(host);
+        conn.remotePort = port;
+        conn.active.store(true, std::memory_order_release);
+        conn.rxThread = std::thread(&ATSocketManager::RxLoopUDP, this, linkId);
     }
-
-    asio::ip::udp::resolver resolver(ioContext);
-    asio::error_code dnsErrCode;
-    auto endpoints = resolver.resolve(asio::ip::udp::v4(), host, std::to_string(port), dnsErrCode);
-
-    if (dnsErrCode) {
-        conn.udpSocket.reset();
-        esp.EnqueueResponse("\r\nDNS Fail\r\nERROR\r\n");
-        return;
-    }
-
-    conn.udpRemoteEndpoint = *endpoints.begin();
-    conn.udpMode = mode;
-    conn.active = true;
-    conn.protocol = "UDP";
-    conn.remoteHost = host;
-    conn.remotePort = port;
-    conn.rxThread = std::thread(&ATSocketManager::RxLoopUDP, this, linkId);
 
     if (esp.IsMuxEnabled()) {
         esp.EnqueueResponse(std::to_string(linkId) + ",CONNECT\r\n\r\nOK\r\n");
@@ -129,22 +147,28 @@ void ATSocketManager::ConnectUDP(int linkId, const std::string& host, int port, 
 }
 
 #ifndef TARGET_WASM
-void ATSocketManager::ConnectSSL(int linkId, const std::string& host, int port) {
-    auto& conn = connections.at(linkId);
-
-    std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-    conn.StopRxThread();
-
-    if (host.empty() || port <= 0) {
-        esp.EnqueueResponse("\r\nERROR\r\n");
+void ATSocketManager::ConnectSSL(int linkId, std::string_view host, int port) {
+    if (linkId < 0 || linkId >= kMaxConnections) {
+        esp.EnqueueResponse("\r\nID ERROR\r\nERROR\r\n");
         return;
     }
+    auto& conn = connections.at(linkId);
 
-    conn.active = true;
-    conn.isHttps = true;
-    conn.protocol = "SSL";
-    conn.remoteHost = host;
-    conn.remotePort = port;
+    {
+        std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+        conn.StopRxThread();
+
+        if (host.empty() || port <= 0) {
+            esp.EnqueueResponse("\r\nERROR\r\n");
+            return;
+        }
+
+        conn.isHttps = true;
+        conn.protocol = "SSL";
+        conn.remoteHost.assign(host);
+        conn.remotePort = port;
+        conn.active.store(true, std::memory_order_release);
+    }
 
     if (esp.IsMuxEnabled()) {
         esp.EnqueueResponse(std::to_string(linkId) + ",CONNECT\r\n\r\nOK\r\n");
@@ -166,40 +190,66 @@ void ATSocketManager::DisconnectAll() {
     }
 }
 
-void ATSocketManager::SendDataOnLink(int linkId, const std::string& data) {
-    auto& conn = connections.at(linkId);
-    std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-    if (!conn.active) {
+void ATSocketManager::SendDataOnLink(int linkId, std::string_view data) {
+    if (linkId < 0 || linkId >= kMaxConnections) {
         return;
     }
+    auto& conn = connections.at(linkId);
 
 #ifndef TARGET_WASM
-    if (conn.isHttps && (data.starts_with("GET ") || data.starts_with("POST ") || data.starts_with("HEAD ") ||
-                         data.starts_with("PUT ") || data.starts_with("DELETE ") || data.starts_with("PATCH "))) {
+    bool isHttpsLink = false;
+    std::string httpsHost;
+    int httpsPort = 0;
+    {
+        std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+        if (!conn.active.load(std::memory_order_acquire)) {
+            return;
+        }
+        if (conn.isHttps) {
+            isHttpsLink = true;
+            httpsHost = conn.remoteHost;
+            httpsPort = conn.remotePort;
+        }
+    }
+
+    if (isHttpsLink && (data.starts_with("GET ") || data.starts_with("POST ") || data.starts_with("HEAD ") ||
+                        data.starts_with("PUT ") || data.starts_with("DELETE ") || data.starts_with("PATCH "))) {
         if (httpClient) {
-            httpClient->StartHttpsRequest(linkId, conn.remoteHost, conn.remotePort, data);
+            // Call outside conn.rxThreadMutex so joining a previous httpsThread cannot deadlock with DisconnectLink.
+            httpClient->StartHttpsRequest(linkId, httpsHost, httpsPort, data);
         }
         return;
     }
 #endif
 
-    esp.RecordTraffic(TrafficDirection::NetTX, TrafficChannel::DataPayload, linkId,
-                      "DATA (" + std::to_string(data.size()) + " B)", data);
+    if (!esp.IsSnifferPaused()) {
+        esp.RecordTraffic(TrafficDirection::NetTX, TrafficChannel::DataPayload, linkId,
+                          "DATA (" + std::to_string(data.size()) + " B)", data);
+    }
 
     asio::error_code sendErrCode;
-
-    if (conn.tcpSocket && conn.tcpSocket->is_open()) {
-        asio::write(*conn.tcpSocket, asio::buffer(data), sendErrCode);
+    {
+        std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+        if (!conn.active.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::lock_guard<std::mutex> ioLock(conn.ioMutex);
+        if (conn.tcpSocket && conn.tcpSocket->is_open()) {
+            asio::write(*conn.tcpSocket, asio::buffer(data), sendErrCode);
 #ifndef TARGET_WASM
-    } else if (conn.sslStream) {
-        asio::write(*conn.sslStream, asio::buffer(data), sendErrCode);
+        } else if (conn.sslStream) {
+            asio::write(*conn.sslStream, asio::buffer(data), sendErrCode);
 #endif
-    } else if (conn.udpSocket && conn.udpSocket->is_open()) {
-        conn.udpSocket->send_to(asio::buffer(data), conn.udpRemoteEndpoint, 0, sendErrCode);
+        } else if (conn.udpSocket && conn.udpSocket->is_open()) {
+            conn.udpSocket->send_to(asio::buffer(data), conn.udpRemoteEndpoint, 0, sendErrCode);
+        }
+
+        if (sendErrCode) {
+            conn.active.store(false, std::memory_order_release);
+        }
     }
 
     if (sendErrCode) {
-        conn.active = false;
         esp.EnqueueResponse("\r\nSEND FAIL\r\n");
     }
 }
@@ -208,18 +258,25 @@ void ATSocketManager::RxLoopTCP(int linkId) {
     auto& conn = connections.at(linkId);
     std::array<Byte, 1024> buffer{};
 
-    while (conn.active) {
-        while (conn.active) {
+    while (conn.active.load(std::memory_order_acquire)) {
+        while (conn.active.load(std::memory_order_acquire)) {
             if (esp.IsRxBufferFull()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             } else {
                 break;
             }
         }
-        if (!conn.active) break;
+        if (!conn.active.load(std::memory_order_acquire)) break;
 
         asio::error_code rxErrCode;
-        size_t numBytes = conn.tcpSocket->read_some(asio::buffer(buffer), rxErrCode);
+        size_t numBytes = 0;
+        {
+            std::lock_guard<std::mutex> ioLock(conn.ioMutex);
+            if (!conn.active.load(std::memory_order_acquire) || !conn.tcpSocket) {
+                break;
+            }
+            numBytes = conn.tcpSocket->read_some(asio::buffer(buffer), rxErrCode);
+        }
 
         if (numBytes > 0) {
             esp.EnqueueIPD(linkId, reinterpret_cast<const char*>(buffer.data()), numBytes);
@@ -230,7 +287,7 @@ void ATSocketManager::RxLoopTCP(int linkId) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }
-            conn.active = false;
+            conn.active.store(false, std::memory_order_release);
             esp.EnqueueLinkClosedResponse(linkId);
             break;
         }
@@ -242,18 +299,25 @@ void ATSocketManager::RxLoopSSL(int linkId) {
     auto& conn = connections.at(linkId);
     std::array<Byte, 1024> buffer{};
 
-    while (conn.active) {
-        while (conn.active) {
+    while (conn.active.load(std::memory_order_acquire)) {
+        while (conn.active.load(std::memory_order_acquire)) {
             if (esp.IsRxBufferFull()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             } else {
                 break;
             }
         }
-        if (!conn.active) break;
+        if (!conn.active.load(std::memory_order_acquire)) break;
 
         asio::error_code rxErrCode;
-        size_t numBytes = conn.sslStream->read_some(asio::buffer(buffer), rxErrCode);
+        size_t numBytes = 0;
+        {
+            std::lock_guard<std::mutex> ioLock(conn.ioMutex);
+            if (!conn.active.load(std::memory_order_acquire) || !conn.sslStream) {
+                break;
+            }
+            numBytes = conn.sslStream->read_some(asio::buffer(buffer), rxErrCode);
+        }
 
         if (numBytes > 0) {
             esp.EnqueueIPD(linkId, reinterpret_cast<const char*>(buffer.data()), numBytes);
@@ -262,7 +326,7 @@ void ATSocketManager::RxLoopSSL(int linkId) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }
-            conn.active = false;
+            conn.active.store(false, std::memory_order_release);
             esp.EnqueueLinkClosedResponse(linkId);
             break;
         }
@@ -274,34 +338,41 @@ void ATSocketManager::RxLoopUDP(int linkId) {
     auto& conn = connections.at(linkId);
     std::array<Byte, 1024> buffer{};
 
-    while (conn.active) {
-        while (conn.active) {
+    while (conn.active.load(std::memory_order_acquire)) {
+        while (conn.active.load(std::memory_order_acquire)) {
             if (esp.IsRxBufferFull()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             } else {
                 break;
             }
         }
-        if (!conn.active) break;
+        if (!conn.active.load(std::memory_order_acquire)) break;
 
         asio::error_code rxErrCode;
-        asio::ip::udp::endpoint senderEndpoint;
-        size_t numBytes = conn.udpSocket->receive_from(asio::buffer(buffer), senderEndpoint, 0, rxErrCode);
+        size_t numBytes = 0;
+        {
+            std::lock_guard<std::mutex> ioLock(conn.ioMutex);
+            if (!conn.active.load(std::memory_order_acquire) || !conn.udpSocket) {
+                break;
+            }
+            asio::ip::udp::endpoint senderEndpoint;
+            numBytes = conn.udpSocket->receive_from(asio::buffer(buffer), senderEndpoint, 0, rxErrCode);
+            if (!rxErrCode && numBytes > 0 && (conn.udpMode == 1 || conn.udpMode == 2)) {
+                conn.udpRemoteEndpoint = senderEndpoint;
+            }
+        }
 
         if (rxErrCode) {
             if (rxErrCode == asio::error::would_block || rxErrCode == asio::error::try_again) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 continue;
             }
-            conn.active = false;
+            conn.active.store(false, std::memory_order_release);
             esp.EnqueueLinkClosedResponse(linkId);
             break;
         }
 
         if (numBytes > 0) {
-            if (conn.udpMode == 1 || conn.udpMode == 2) {
-                conn.udpRemoteEndpoint = senderEndpoint;
-            }
             esp.EnqueueIPD(linkId, reinterpret_cast<const char*>(buffer.data()), numBytes);
         }
     }
@@ -362,8 +433,8 @@ void ATSocketManager::StopServer() {
 }
 
 void ATSocketManager::AcceptLoop() {
+    auto socket = std::make_unique<asio::ip::tcp::socket>(ioContext);
     while (serverRunning) {
-        auto socket = std::make_unique<asio::ip::tcp::socket>(ioContext);
         asio::error_code acceptErrCode;
         serverAcceptor->accept(*socket, acceptErrCode);
 
@@ -378,29 +449,38 @@ void ATSocketManager::AcceptLoop() {
             continue;
         }
 
-        int freeId = FindFreeLinkId();
-        if (freeId < 0) {
-            asio::error_code closeErr;
-            socket->close(closeErr);
-            continue;
-        }
-
-        auto& conn = connections.at(freeId);
-        {
-            std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+        int claimedId = -1;
+        for (int i = 0; i < kMaxConnections; ++i) {
+            auto& conn = connections.at(i);
+            // Lock each candidate slot before inspecting active to eliminate the FindFreeLinkId TOCTOU race.
+            std::unique_lock<std::recursive_mutex> lock(conn.rxThreadMutex, std::try_to_lock);
+            if (!lock.owns_lock() || conn.active.load(std::memory_order_acquire)) {
+                continue;
+            }
             conn.StopRxThread();
+            asio::error_code nbErrCode;
+            socket->non_blocking(true, nbErrCode);
             conn.tcpSocket = std::move(socket);
 
             asio::error_code epErrCode;
             auto remoteEp = conn.tcpSocket->remote_endpoint(epErrCode);
-            conn.active = true;
+            conn.isHttps = false;
             conn.protocol = "TCP";
             conn.remoteHost = epErrCode ? "unknown" : remoteEp.address().to_string();
             conn.remotePort = epErrCode ? 0 : static_cast<int>(remoteEp.port());
-            conn.rxThread = std::thread(&ATSocketManager::RxLoopTCP, this, freeId);
+            conn.active.store(true, std::memory_order_release);
+            conn.rxThread = std::thread(&ATSocketManager::RxLoopTCP, this, i);
+            claimedId = i;
+            break;
         }
 
-        esp.EnqueueResponse(std::to_string(freeId) + ",CONNECT\r\n");
+        if (claimedId >= 0) {
+            esp.EnqueueResponse(std::to_string(claimedId) + ",CONNECT\r\n");
+            socket = std::make_unique<asio::ip::tcp::socket>(ioContext);
+        } else {
+            asio::error_code closeErr;
+            socket->close(closeErr);
+        }
     }
 }
 
@@ -431,6 +511,22 @@ bool ATSocketManager::IsConnectionActive(int linkId) const {
 
 const ATConnection& ATSocketManager::GetConnection(int linkId) const {
     return connections.at(linkId);
+}
+
+bool ATSocketManager::GetConnectionStatus(int linkId, std::string& outProtocol, std::string& outHost,
+                                          int& outPort) const {
+    if (linkId < 0 || linkId >= kMaxConnections) {
+        return false;
+    }
+    const auto& conn = connections.at(linkId);
+    std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+    if (!conn.active.load(std::memory_order_acquire)) {
+        return false;
+    }
+    outProtocol = conn.protocol;
+    outHost = conn.remoteHost;
+    outPort = conn.remotePort;
+    return true;
 }
 
 std::string ATSocketManager::GetLocalIP() {

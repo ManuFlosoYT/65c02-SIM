@@ -1,5 +1,7 @@
 #include "Hardware/Core/Emulator/SerialIOBridge.h"
 
+#include <algorithm>
+
 #include "Hardware/Comm/ACIA.h"
 #include "Hardware/Comm/ESP8266/ESP8266.h"
 #include "Hardware/Core/ISerializable.h"
@@ -8,7 +10,9 @@ namespace Core {
 
 void SerialIOBridge::Clear() {
     std::lock_guard<std::mutex> lock(bufferMutex);
-    inputBuffer.clear();
+    head = 0;
+    tail = 0;
+    count = 0;
     hasInput.store(false, std::memory_order_relaxed);
     baudDelay = 0;
 }
@@ -19,8 +23,12 @@ void SerialIOBridge::InjectKey(char key) {
     }
 
     std::lock_guard<std::mutex> lock(bufferMutex);
-    inputBuffer.push_back(key);
-    hasInput.store(true, std::memory_order_relaxed);
+    if (count < inputBuffer.size()) {
+        inputBuffer[tail] = key;
+        tail = (tail + 1U) & (BUFFER_SIZE - 1U);
+        ++count;
+        hasInput.store(true, std::memory_order_relaxed);
+    }
 }
 
 void SerialIOBridge::InjectText(std::string_view text) {
@@ -29,7 +37,7 @@ void SerialIOBridge::InjectText(std::string_view text) {
     }
 
     std::lock_guard<std::mutex> lock(bufferMutex);
-    for (size_t i = 0; i < text.size(); ++i) {
+    for (size_t i = 0; i < text.size() && count < inputBuffer.size(); ++i) {
         char c = text[i];
         if (c == '\0') {
             continue;
@@ -38,26 +46,23 @@ void SerialIOBridge::InjectText(std::string_view text) {
             if (i + 1 < text.size() && text[i + 1] == '\n') {
                 ++i;
             }
-            inputBuffer.push_back('\r');
+            c = '\r';
         } else if (c == '\n') {
-            inputBuffer.push_back('\r');
-        } else {
-            inputBuffer.push_back(c);
+            c = '\r';
         }
+        inputBuffer[tail] = c;
+        tail = (tail + 1U) & (BUFFER_SIZE - 1U);
+        ++count;
     }
 
-    if (!inputBuffer.empty()) {
+    if (count > 0) {
         hasInput.store(true, std::memory_order_relaxed);
     }
 }
 
-bool SerialIOBridge::HasPendingInput(const Hardware::ESP8266& esp8266) const noexcept {
-    return hasInput.load(std::memory_order_relaxed) || (aciaEspBridge && esp8266.HasRxData());
-}
-
 void SerialIOBridge::ProcessSerialInput(Hardware::ACIA& acia, int targetIps, std::atomic<bool>& pendingInterruptAny, Hardware::ESP8266* esp8266) {
     const bool hasKeyInput = hasInput.load(std::memory_order_relaxed);
-    const bool hasEspInput = aciaEspBridge && (esp8266 != nullptr) && esp8266->HasRxData();
+    const bool hasEspInput = aciaEspBridge.load(std::memory_order_relaxed) && (esp8266 != nullptr) && esp8266->HasRxData();
     if (!hasKeyInput && !hasEspInput) {
         return;
     }
@@ -70,18 +75,21 @@ void SerialIOBridge::ProcessSerialInput(Hardware::ACIA& acia, int targetIps, std
     bool gotByte = false;
     if (hasKeyInput) {
         std::lock_guard<std::mutex> lock(bufferMutex);
-        if (!inputBuffer.empty()) {
-            chr = static_cast<Hardware::Byte>(inputBuffer.front());
-            inputBuffer.pop_front();
+        if (count > 0) {
+            chr = static_cast<Hardware::Byte>(inputBuffer[head]);
+            head = (head + 1U) & (BUFFER_SIZE - 1U);
+            --count;
             gotByte = true;
         }
-        if (inputBuffer.empty()) {
+        if (count == 0) {
             hasInput.store(false, std::memory_order_relaxed);
         }
     } else if (hasEspInput) {
         if (esp8266->TryPopRxByte(chr)) {
             gotByte = true;
-            esp8266->RecordTraffic(Hardware::TrafficDirection::RX, Hardware::TrafficChannel::ATResponse, -1, "ESP8266 -> ACIA", std::string(1, static_cast<char>(chr)));
+            const char ch = static_cast<char>(chr);
+            esp8266->RecordTraffic(Hardware::TrafficDirection::RX, Hardware::TrafficChannel::ATResponse, -1,
+                                   "ESP8266 -> ACIA", std::string_view(&ch, 1));
         }
     }
 
@@ -103,28 +111,38 @@ void SerialIOBridge::ProcessSerialInput(Hardware::ACIA& acia, int targetIps, std
         if (frameBits <= 0) {
             frameBits = 10;
         }
-        baudDelay = static_cast<int>((static_cast<int64_t>(ips) * frameBits) / baudRate);
-        if (baudDelay <= 0) {
-            baudDelay = 1;
+        if (ips != cachedTargetIps || baudRate != cachedBaudRate || frameBits != cachedFrameBits) {
+            cachedTargetIps = ips;
+            cachedBaudRate = baudRate;
+            cachedFrameBits = frameBits;
+            cachedBaudDelay = static_cast<int>((static_cast<int64_t>(ips) * frameBits) / baudRate);
+            if (cachedBaudDelay <= 0) {
+                cachedBaudDelay = 1;
+            }
         }
+        baudDelay = cachedBaudDelay;
     }
 }
 
 void SerialIOBridge::ForwardOutputIfBridged(char c, Hardware::ESP8266& esp8266) {
-    if (!aciaEspBridge) {
+    if (!aciaEspBridge.load(std::memory_order_relaxed)) {
         return;
     }
     esp8266.RecordTraffic(Hardware::TrafficDirection::TX, Hardware::TrafficChannel::ATCommand, -1,
-                          "ACIA -> ESP8266", std::string(1, c));
+                          "ACIA -> ESP8266", std::string_view(&c, 1));
     esp8266.Write(0x5004, static_cast<uint8_t>(c));
 }
 
 void SerialIOBridge::SerializeBuffer(std::ostream& out) const {
     std::lock_guard<std::mutex> lock(bufferMutex);
-    auto qSize = static_cast<uint32_t>(inputBuffer.size());
+    auto qSize = static_cast<uint32_t>(count);
     Hardware::ISerializable::Serialize(out, qSize);
-    for (char chr : inputBuffer) {
-        out.write(&chr, 1);
+    if (count > 0) {
+        const size_t firstChunk = std::min(count, BUFFER_SIZE - head);
+        out.write(&inputBuffer[head], static_cast<std::streamsize>(firstChunk));
+        if (count > firstChunk) {
+            out.write(inputBuffer.data(), static_cast<std::streamsize>(count - firstChunk));
+        }
     }
 }
 
@@ -135,14 +153,20 @@ bool SerialIOBridge::DeserializeBuffer(std::istream& inStream) {
         return false;
     }
     std::lock_guard<std::mutex> lock(bufferMutex);
-    inputBuffer.clear();
-    for (size_t i = 0; i < qSize; ++i) {
-        char chr = '\0';
-        inStream.read(&chr, 1);
-        inputBuffer.push_back(chr);
+    head = 0;
+    tail = 0;
+    count = 0;
+    const size_t toRead = std::min<size_t>(qSize, BUFFER_SIZE);
+    if (toRead > 0) {
+        inStream.read(inputBuffer.data(), static_cast<std::streamsize>(toRead));
+        count = toRead;
+        tail = toRead & (BUFFER_SIZE - 1U);
     }
-    hasInput.store(!inputBuffer.empty(), std::memory_order_relaxed);
-    return true;
+    if (qSize > toRead) {
+        inStream.ignore(static_cast<std::streamsize>(qSize - toRead));
+    }
+    hasInput.store(count > 0, std::memory_order_relaxed);
+    return static_cast<bool>(inStream);
 }
 
 } // namespace Core

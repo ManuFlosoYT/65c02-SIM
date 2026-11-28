@@ -24,7 +24,7 @@ const std::string& SourceCodeCache::GetSourceLine(const SymbolTable& table, unsi
         std::string path = file->name;
         std::ifstream fileIn(path);
         if (!fileIn.is_open()) {
-            const std::array<const char*, 3> prefixes = {"", "sdk/", "sdk/microdos/"};
+            const std::array<const char*, 2> prefixes = {"sdk/", "sdk/microdos/"};
             for (const auto* prefix : prefixes) {
                 std::string testPath = std::string(prefix) + path;
                 fileIn.open(testPath);
@@ -36,7 +36,7 @@ const std::string& SourceCodeCache::GetSourceLine(const SymbolTable& table, unsi
         if (fileIn.is_open()) {
             std::string s;
             while (std::getline(fileIn, s)) {
-                linesVec.push_back(s);
+                linesVec.push_back(std::move(s));
             }
         }
         it = fileLines.emplace(fileId, std::move(linesVec)).first;

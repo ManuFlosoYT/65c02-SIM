@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include <asio.hpp>
@@ -36,14 +37,14 @@ public:
 
     void SetHttpClient(ATHttpClient* client) { httpClient = client; }
 
-    void ConnectTCP(int linkId, const std::string& host, int port);
-    void ConnectUDP(int linkId, const std::string& host, int port, int localPort, int mode);
+    void ConnectTCP(int linkId, std::string_view host, int port);
+    void ConnectUDP(int linkId, std::string_view host, int port, int localPort, int mode);
 #ifndef TARGET_WASM
-    void ConnectSSL(int linkId, const std::string& host, int port);
+    void ConnectSSL(int linkId, std::string_view host, int port);
 #endif
     void DisconnectLink(int linkId);
     void DisconnectAll();
-    void SendDataOnLink(int linkId, const std::string& data);
+    void SendDataOnLink(int linkId, std::string_view data);
 
     void StartServer(int port);
     void StopServer();
@@ -52,6 +53,8 @@ public:
     [[nodiscard]] bool IsAnyConnectionActive() const;
     [[nodiscard]] bool IsConnectionActive(int linkId) const;
     [[nodiscard]] const ATConnection& GetConnection(int linkId) const;
+    [[nodiscard]] bool GetConnectionStatus(int linkId, std::string& outProtocol, std::string& outHost,
+                                           int& outPort) const;
 
     [[nodiscard]] std::string GetLocalIP();
 

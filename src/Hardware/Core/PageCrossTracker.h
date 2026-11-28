@@ -1,7 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Hardware {
@@ -26,7 +29,7 @@ class PageCrossTracker {
     PageCrossTracker& operator=(PageCrossTracker&&) noexcept = default;
 
     void OnPageCross(uint16_t pc, uint16_t baseAddr, uint16_t effectiveAddr,
-                     uint16_t subroutineAddr, const std::string& subroutineName);
+                     uint16_t subroutineAddr, std::string_view subroutineName);
 
     void ClearAlerts();
 
@@ -37,6 +40,7 @@ class PageCrossTracker {
 
    private:
     std::vector<PageCrossAlert> alerts;
+    std::unordered_map<uint64_t, size_t> alertIndexByKey;
 };
 
 }  // namespace Hardware

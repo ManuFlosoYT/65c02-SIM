@@ -31,24 +31,24 @@ struct BusTelemetry {
     std::array<std::atomic<uint8_t>, BUS_SIZE> readHeat{};
     std::array<std::atomic<uint8_t>, BUS_SIZE> writeHeat{};
 
-    inline void LogRead(Word address) {
-        if (profilingEnabled) {
+    inline void LogRead(Word address) noexcept {
+        if (profilingEnabled) [[unlikely]] {
             profilerCounts[address]++;
-            profilerReadCounts.at(address)++;
+            profilerReadCounts[address]++;
         }
-        if (heatmapEnabled) {
-            readHeat.at(address).store(255, std::memory_order_relaxed);
+        if (heatmapEnabled) [[unlikely]] {
+            readHeat[address].store(255, std::memory_order_relaxed);
             heatmapDirty.store(true, std::memory_order_relaxed);
         }
     }
 
-    inline void LogWrite(Word address) {
-        if (profilingEnabled) {
+    inline void LogWrite(Word address) noexcept {
+        if (profilingEnabled) [[unlikely]] {
             profilerCounts[address]++;
-            profilerWriteCounts.at(address)++;
+            profilerWriteCounts[address]++;
         }
-        if (heatmapEnabled) {
-            writeHeat.at(address).store(255, std::memory_order_relaxed);
+        if (heatmapEnabled) [[unlikely]] {
+            writeHeat[address].store(255, std::memory_order_relaxed);
             heatmapDirty.store(true, std::memory_order_relaxed);
         }
     }
@@ -120,17 +120,17 @@ struct BusTelemetry {
         heatmapDirty.store(false, std::memory_order_relaxed);
     }
 
-    void DecayHeatmap(uint8_t amount);
+    void DecayHeatmap(uint8_t amount) noexcept;
 
-    [[nodiscard]] inline uint8_t GetReadHeat(Word address) const {
-        return readHeat.at(address).load(std::memory_order_relaxed);
+    [[nodiscard]] inline uint8_t GetReadHeat(Word address) const noexcept {
+        return readHeat[address].load(std::memory_order_relaxed);
     }
 
-    [[nodiscard]] inline uint8_t GetWriteHeat(Word address) const {
-        return writeHeat.at(address).load(std::memory_order_relaxed);
+    [[nodiscard]] inline uint8_t GetWriteHeat(Word address) const noexcept {
+        return writeHeat[address].load(std::memory_order_relaxed);
     }
 
-    [[nodiscard]] inline bool HasActiveHooks() const {
+    [[nodiscard]] inline bool HasActiveHooks() const noexcept {
         return profilingEnabled || heatmapEnabled;
     }
 };

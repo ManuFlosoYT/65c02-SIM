@@ -8,8 +8,12 @@ bool CartridgeLoader::Load(const std::string& path, Cartridge& outCartridge, std
     return CartridgeZipIO::Load(path, outCartridge, errorMsg);
 }
 
+bool CartridgeLoader::LoadFromMemory(std::span<const uint8_t> data, Cartridge& outCartridge, std::string& errorMsg) {
+    return CartridgeZipIO::LoadFromMemory(data, outCartridge, errorMsg);
+}
+
 bool CartridgeLoader::LoadFromMemory(const uint8_t* data, size_t size, Cartridge& outCartridge, std::string& errorMsg) {
-    return CartridgeZipIO::LoadFromMemory(data, size, outCartridge, errorMsg);
+    return LoadFromMemory(std::span<const uint8_t>(data, size), outCartridge, errorMsg);
 }
 
 bool CartridgeLoader::SaveSDToZip(const Cartridge& cart) {

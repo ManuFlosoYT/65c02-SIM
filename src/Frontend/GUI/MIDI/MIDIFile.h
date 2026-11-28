@@ -24,10 +24,10 @@ struct MIDINote {
     std::uint32_t id = 0;
     int pitch = 60;
     int velocity = 100;
+    std::int8_t assignedSidVoice = 0;
+    bool selected = false;
     double startBeat = 0.0;
     double durationBeats = 1.0;
-    bool selected = false;
-    int assignedSidVoice = 0;
 };
 
 struct MIDITrack {
@@ -47,9 +47,9 @@ struct MIDIProject {
     double bpm = 120.0;
     int timeSigNumerator = 4;
     int timeSigDenominator = 4;
+    std::uint32_t nextNoteId = 1;
     std::uint16_t ticksPerQuarterNote = 480;
     std::vector<MIDITrack> tracks;
-    std::uint32_t nextNoteId = 1;
 
     void InitDefaultProject();
     void SetMainTrack(std::size_t trackIndex);

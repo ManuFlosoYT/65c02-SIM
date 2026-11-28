@@ -1,6 +1,6 @@
 # Frontend — Architecture & Graphical User Interface
 
-**Source Directory:** [`src/Frontend/`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/)  
+**Source Directory:** [`src/Frontend/`](https://github.com/ManuFlosoYT/65c02-SIM/tree/master/src/Frontend/)  
 **Technologies:** Dear ImGui (Docking branch) · SDL3 · OpenGL 3.3 Core (GLAD) · ImGuiFileDialog
 
 ---
@@ -46,7 +46,7 @@ To support emulation speeds exceeding **10,000,000 instructions per second (10 M
    - Issues OpenGL draw commands for Dear ImGui draw lists and CRT post-processing passes.
    - Throttles rendering during idle emulator states (`SDL_WaitEventTimeout`) to eliminate unnecessary host GPU/CPU load.
 
-2. **Emulation Thread ([`EmulationEngine`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/EmulationEngine.h)):**
+2. **Emulation Thread ([`EmulationEngine`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/EmulationEngine.h)):**
    - Runs continuously in a dedicated `std::thread` executing precise 10ms execution slices (`EmulateSlice`).
    - Computes target instruction quanta per slice:  
      $$\text{Instructions per slice} = \frac{\text{Target IPS}}{1000 / 10}$$
@@ -57,7 +57,7 @@ To support emulation speeds exceeding **10,000,000 instructions per second (10 M
 
 State mutation across thread boundaries is handled without heavyweight global mutexes:
 
-- **Lock-Free SPSC Queues ([`Hardware::SPSCQueue<T, N>`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/SPSCQueue.h))**: Single-producer single-consumer circular ring buffers with `std::atomic<size_t>` head/tail tracking and acquire-release memory orderings. Used for asynchronous video frame streaming (240 frames deep) and audio PCM streaming.
+- **Lock-Free SPSC Queues ([`Hardware::SPSCQueue<T, N>`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SPSCQueue.h))**: Single-producer single-consumer circular ring buffers with `std::atomic<size_t>` head/tail tracking and acquire-release memory orderings. Used for asynchronous video frame streaming (240 frames deep) and audio PCM streaming.
 - **Atomic Execution Flags**: Emulation status (`running`, `paused`, `halted`, `targetIPS`) are stored in `std::atomic` variables.
 - **Safe State Barrier (`WaitUntilSafeToMutate()`)**: When the UI requires broad structural alterations (such as resetting hardware, flashing a new ROM binary, or resizing memory spaces), the UI invokes `emulator.WaitUntilSafeToMutate()`. The emulation loop pauses cleanly at an instruction boundary, allowing deterministic mutation.
 - **Backend Freeze Watchdog (5s Cycle Progress Monitor)**: When the frontend expects active execution (`HasBackend()`, `!IsPaused()`, `!IsHalted()`, and no active backend error) but `GetTotalCycles()` emits zero cycles for 5,000 ms, `PopupState::UpdateWatchdog()` triggers the `"Backend Frozen"` recovery modal allowing the user to restart the backend (`ExecuteReset`) or ignore the alert.
@@ -90,7 +90,7 @@ sequenceDiagram
 
 ## 3. Central State Architecture: `Control::AppState`
 
-All shared configuration, window visibility toggles, telemetry caches, and subsystem pointers are aggregated into [`Control::AppState`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/AppState.h):
+All shared configuration, window visibility toggles, telemetry caches, and subsystem pointers are aggregated into [`Control::AppState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/AppState.h):
 
 ```cpp
 struct AppState {
@@ -116,18 +116,18 @@ struct AppState {
 
 | Sub-State Struct | Source Header | Responsibilities |
 | :--- | :--- | :--- |
-| [`ROMState`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Holds binary ROM path, loaded status, symbol table (`SymbolTable`), and raw file payload. |
-| [`EmulationState`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Target IPS (default 1,000,000), peripheral enable flags (`gpuEnabled`, `espEnabled`, `sdEnabled`), cycle accuracy mode, auto-reload file watcher, and media recording configuration. |
-| [`IDEState`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/IDEState.h) | `IDEState.h` | Open status, source code buffer, compiler diagnostic output, current file path, and active mode (`IDEMode::C`, `ASM`, `MicroDOS`, `MIDI`). |
-| [`DebuggerState`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Debugger window open toggle and active view mode ([`DebuggerMode`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/UIModalState.h) enum with 10 modules). |
-| [`CRTSettings`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/AppState.h) | `AppState.h` | Boolean toggles for 20 shader effects, monitor phosphor type (`RGB`, `GreenP1`, `AmberP3`, `WhiteP4`), gamma curve, and time uniforms. |
-| [`PopupState`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Modal dialogues, cartridge SD save alerts, and the 5-second backend freeze watchdog state (`backendFrozen`, `UpdateWatchdog`). |
+| [`ROMState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Holds binary ROM path, loaded status, symbol table (`SymbolTable`), and raw file payload. |
+| [`EmulationState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Target IPS (default 1,000,000), peripheral enable flags (`gpuEnabled`, `espEnabled`, `sdEnabled`), cycle accuracy mode, auto-reload file watcher, and media recording configuration. |
+| [`IDEState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/IDEState.h) | `IDEState.h` | Open status, source code buffer, compiler diagnostic output, current file path, and active mode (`IDEMode::C`, `ASM`, `MicroDOS`, `MIDI`). |
+| [`DebuggerState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Debugger window open toggle and active view mode ([`DebuggerMode`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) enum with 10 modules). |
+| [`CRTSettings`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/AppState.h) | `AppState.h` | Boolean toggles for 20 shader effects, monitor phosphor type (`RGB`, `GreenP1`, `AmberP3`, `WhiteP4`), gamma curve, and time uniforms. |
+| [`PopupState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Modal dialogues, cartridge SD save alerts, and the 5-second backend freeze watchdog state (`backendFrozen`, `UpdateWatchdog`). |
 
 ---
 
 ## 4. UI Modules Breakdown
 
-Window rendering is organized into modular drawing routines dispatched from [`Frontend::DrawGUIWindows()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/UIModules.cpp):
+Window rendering is organized into modular drawing routines dispatched from [`Frontend::DrawGUIWindows()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/UIModules.cpp):
 
 ```
 Frontend/GUI/
@@ -155,7 +155,7 @@ Provides primary execution controls:
 - **Speed Limit (IPS)**: Real-time slider adjusting target speed from 10 Hz up to uncapped 50+ MHz.
 - **Performance Readout**: Displays actual real-world IPS achieved, CPU load %, and slice late penalties.
 - **Peripheral Toggles**: Immediate hot-plug toggles for GPU, SID, ESP8266 WiFi, and SD Card.
-- **Registers Dashboard ([`RegistersWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/RegistersWindow.cpp))**: Embedded section displaying 16-bit `PC` and `SP`, 8-bit `A`, `X`, `Y`, colored flags (`NV-BDIZC`), and remaining cycle countdown.
+- **Registers Dashboard ([`RegistersWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/RegistersWindow.cpp))**: Embedded section displaying 16-bit `PC` and `SP`, 8-bit `A`, `X`, `Y`, colored flags (`NV-BDIZC`), and remaining cycle countdown.
 
 ### 4.2 LCDWindow — 2×16 Monospace Display
 Simulates a physical 2-line by 16-character liquid crystal display attached via VIA Port B. Renders ASCII characters and custom character generator RAM (CGRAM) glyphs using retro green/blue backlighting styles.
@@ -167,14 +167,14 @@ Displays the raw 100×75 VRAM surface generated by the GPU (`$2000-$3FFF`).
 - **Palette Controls**: Switch between direct color and indexed palettes.
 
 ### 4.4 SIDViewerWindow & MIDIWorkspaceWindow
-- **SIDViewerWindow ([`SIDViewerWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/SIDViewerWindow.cpp))**: Displays real-time hardware status of the MOS 6581 / 8580 SID sound generator (voice frequencies, pulse width duty cycles, ADSR envelopes, filter cutoff/resonance).
-- **MIDIWorkspaceWindow ([`MIDIWorkspaceWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/MIDI/MIDIWorkspaceWindow.h))**: Specialized workspace rendered when `state.ide.mode == Control::IDEMode::MIDI`, enabling piano roll editing and interactive audio synthesis alongside the SID viewer.
+- **SIDViewerWindow ([`SIDViewerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/SIDViewerWindow.cpp))**: Displays real-time hardware status of the MOS 6581 / 8580 SID sound generator (voice frequencies, pulse width duty cycles, ADSR envelopes, filter cutoff/resonance).
+- **MIDIWorkspaceWindow ([`MIDIWorkspaceWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/MIDI/MIDIWorkspaceWindow.h))**: Specialized workspace rendered when `state.ide.mode == Control::IDEMode::MIDI`, enabling piano roll editing and interactive audio synthesis alongside the SID viewer.
 
 ---
 
 ## 5. Terminal Console & ANSI VT100 Parser
 
-The text console ([`ConsoleWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/ConsoleWindow.cpp)) serves as the interactive serial terminal connected to the W65C51N ACIA device (`$5000-$5003`).
+The text console ([`ConsoleWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/ConsoleWindow.cpp)) serves as the interactive serial terminal connected to the W65C51N ACIA device (`$5000-$5003`).
 
 ### 5.1 Architecture
 
@@ -196,13 +196,13 @@ The text console ([`ConsoleWindow.cpp`](file:///home/manu/Documents/GitHub/65c02
 ```
 
 ### 5.2 TerminalBuffer Details
-[`Console::TerminalBuffer`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/TerminalBuffer.h) maintains:
+[`Console::TerminalBuffer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/TerminalBuffer.h) maintains:
 - **Dual Screen Buffers**: Standard primary buffer and alternate screen buffer (`altScreen`) for full-screen CLI apps (e.g. `vi`, text editors, or `microDOS` shells).
 - **Cursor Tracking**: Coordinates (`cursorX`, `cursorY`), saved positions, and cursor blink timers.
 - **SGR Formatting**: 256-color and 24-bit TrueColor ANSI styling, bold, dim, italic, and underline text.
 
 ### 5.3 VT100 Parser State Machine
-[`Console::AnsiVt100Parser`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/AnsiVt100Parser.h) implements a standard DEC VT100/VT220 state machine:
+[`Console::AnsiVt100Parser`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/AnsiVt100Parser.h) implements a standard DEC VT100/VT220 state machine:
 - **States**: `Ground`, `Escape`, `Csi` (Control Sequence Introducer), `CharsetG0`, `CharsetG1`, `Osc` (Operating System Command).
 - **DEC Special Character Sets**: Translates VT100 line-drawing characters (box characters, corners, crosses) into UTF-8 codepoints.
 - **Bidirectional Control**: Responds to cursor position queries (`ESC [ 6 n`) by injecting coordinates back into the CPU keyboard queue (`InjectKey`).
@@ -214,7 +214,7 @@ The text console ([`ConsoleWindow.cpp`](file:///home/manu/Documents/GitHub/65c02
 To faithfully recreate the visual experience of vintage composite and RGB CRT monitors, the frontend implements a modular GPU post-processing pipeline.
 
 ### 6.1 Ping-Pong FBO Architecture
-[`GUI::GLPostProcessPass`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Video/GLPostProcessPass.h) manages two double-buffered Framebuffer Objects (`m_fbo[2]`, `m_outputTex[2]`):
+[`GUI::GLPostProcessPass`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Video/GLPostProcessPass.h) manages two double-buffered Framebuffer Objects (`m_fbo[2]`, `m_outputTex[2]`):
 1. **Pass 1**: The raw VRAM texture (100×75) is upscaled into FBO 0 at 8× subpixel scaling (800×600).
 2. **Pass 2**: CRT shader kernels process the intermediate texture into FBO 1, sampling previous frames to compute analog persistence.
 3. **Pass 3**: Final composited image is rendered to the ImGui viewport quad.
@@ -268,7 +268,7 @@ The `uMonitorType` uniform shifts the spectral output to replicate historic moni
 
 ## 7. Media Recording Pipeline
 
-The frontend includes a high-throughput, multi-track multimedia exporter ([`MediaExporter.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/MediaExporter.h) & [`FFmpegEncoder.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/FFmpegEncoder.h)) powered by **FFmpeg** (`libavcodec`, `libavformat`, `libswscale`, `libavutil`).
+The frontend includes a high-throughput, multi-track multimedia exporter ([`MediaExporter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/MediaExporter.h) & [`FFmpegEncoder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/FFmpegEncoder.h)) powered by **FFmpeg** (`libavcodec`, `libavformat`, `libswscale`, `libavutil`).
 
 ### 7.1 Pipeline Architecture
 
@@ -298,10 +298,10 @@ The frontend includes a high-throughput, multi-track multimedia exporter ([`Medi
 ```
 
 ### 7.2 Technical Implementation
-- **Zero-Stall Asynchronous PBO Grabber ([`GLPboFrameGrabber`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GLPboFrameGrabber.h))**: Double-buffered OpenGL Pixel Buffer Objects (`glReadPixels` via DMA) prevent the CPU from blocking while reading back GPU framebuffers.
+- **Zero-Stall Asynchronous PBO Grabber ([`GLPboFrameGrabber`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GLPboFrameGrabber.h))**: Double-buffered OpenGL Pixel Buffer Objects (`glReadPixels` via DMA) prevent the CPU from blocking while reading back GPU framebuffers.
 - **Simultaneous Dual-Video Tracks**: The recorder captures both the high-resolution processed CRT view and the raw native 100×75 VRAM pixels simultaneously into independent video tracks inside a single MKV container.
 - **Audio FIFO Buffer (`AVAudioFifo`)**: Synchronizes varying sample packet sizes from the SID synthesis callback to fixed audio codec frame sizes.
-- **Standalone Audio Recorder ([`Hardware::AudioRecorder`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Audio/AudioRecorder.h))**: When recording audio only (`RecordingType::Audio`), the emulator routes PCM samples directly through a lightweight background worker thread writing standard 16-bit PCM WAV streams, avoiding FFmpeg library overhead.
+- **Standalone Audio Recorder ([`Hardware::AudioRecorder`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h))**: When recording audio only (`RecordingType::Audio`), the emulator routes PCM samples directly through a lightweight background worker thread writing standard 16-bit PCM WAV streams, avoiding FFmpeg library overhead.
 - **Encoders Supported**:
   - Video: H.264 / AVC (`libx264`).
   - Audio: FLAC (Lossless 24-bit), WAV (PCM 16-bit), OPUS (Streaming 48 kHz).
@@ -310,7 +310,7 @@ The frontend includes a high-throughput, multi-track multimedia exporter ([`Medi
 
 ## 8. Headless Execution Mode
 
-For continuous integration (CI/CD) test runners, automated regression testing, and headless benchmarks, **65c02-SIM** can be launched entirely without graphical dependencies via [`Frontend::HeadlessRunner`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/HeadlessRunner.h).
+For continuous integration (CI/CD) test runners, automated regression testing, and headless benchmarks, **65c02-SIM** can be launched entirely without graphical dependencies via [`Frontend::HeadlessRunner`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/HeadlessRunner.h).
 
 ### 8.1 Command-Line Syntax
 

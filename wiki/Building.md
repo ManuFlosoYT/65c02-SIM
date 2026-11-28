@@ -22,8 +22,9 @@ This guide provides a comprehensive walkthrough for building the **65c02-SIM** e
 - [Toolchain & Compiler Optimizations](#toolchain--compiler-optimizations)
   - [C++23 Standard](#c23-standard)
   - [Mold Linker Integration](#mold-linker-integration)
-  - [ccache Acceleration](#ccache-acceleration)
-  - [Link-Time Optimization (LTO)](#link-time-optimization-lto)
+  - [ccache Acceleration & Precompiled Headers (PCH)](#ccache-acceleration--precompiled-headers-pch)
+  - [Link-Time Optimization (LTO) & Compiler Flags](#link-time-optimization-lto--compiler-flags)
+  - [Opt-In Architecture & PGO Options](#opt-in-architecture--pgo-options)
 - [Dependency Resolution (`Dependencies.cmake`)](#dependency-resolution-dependenciescmake)
 - [Embedded Resources Pipeline](#embedded-resources-pipeline)
 - [CI/CD Automation](#cicd-automation)
@@ -301,15 +302,22 @@ The repository defines native presets in `CMakePresets.json` (schema version 3, 
 # Configure using presets
 cmake --preset linux-release
 cmake --preset linux-debug
+cmake --preset linux-relwithdebinfo
+cmake --preset linux-release-native
 cmake --preset windows-release
 cmake --preset windows-debug
 
 # Build using presets
 cmake --build --preset linux-release -j$(nproc)
 cmake --build --preset linux-debug -j$(nproc)
+cmake --build --preset linux-relwithdebinfo -j$(nproc)
+cmake --build --preset linux-release-native -j$(nproc)
 cmake --build --preset windows-release -j$(nproc)
 cmake --build --preset windows-debug -j$(nproc)
 ```
+
+- **`linux-relwithdebinfo`**: Configures `RelWithDebInfo` in `build/relwithdebinfo` (Ninja) with `-O3` optimizations and debug symbols for profiling (`perf`, `valgrind`, `gdb`).
+- **`linux-release-native`**: Configures `Release` in `build/release-native` (Ninja) with `ENABLE_NATIVE_ARCH=ON` (`-march=native -mtune=native`).
 
 ---
 
@@ -329,14 +337,17 @@ Modern C++ features utilized across the codebase include `std::span`, `std::expe
 
 ### Mold Linker Integration
 
-On Linux, `cmake/CompilerOptions.cmake` mandates the use of the **mold** high-speed linker:
+On Linux, `cmake/CompilerOptions.cmake` prefers the **mold** high-speed linker when present and checks for `libstdc++.a` (`HAVE_STATIC_LIBSTDCXX`) before enabling static `libstdc++` linking in `Release`:
 
 ```cmake
 if(UNIX AND NOT EMSCRIPTEN)
-    find_program(MOLD_PATH mold REQUIRED)
-    set(CMAKE_LINKER_TYPE MOLD)
-    add_link_options("-fuse-ld=mold")
-    if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    find_program(MOLD_PATH mold)
+    if(MOLD_PATH)
+        set(CMAKE_LINKER_TYPE MOLD)
+        add_link_options("-fuse-ld=mold")
+    endif()
+    # ... checks -print-file-name=libstdc++.a -> HAVE_STATIC_LIBSTDCXX
+    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND HAVE_STATIC_LIBSTDCXX)
         add_link_options("-Wl,--whole-archive" "-lstdc++" "-Wl,--no-whole-archive")
     endif()
 endif()
@@ -346,7 +357,7 @@ Additionally, `build.sh` automatically detects `mold` on Linux and passes `-DCMA
 
 Mold provides a 4x to 10x link-time acceleration over `gold` and `lld`, enabling virtually instantaneous incremental rebuilds when editing frontend or core code.
 
-### ccache Acceleration
+### ccache Acceleration & Precompiled Headers (PCH)
 
 `ccache` is integrated at both the CMake level and inside `build.sh`:
 
@@ -363,14 +374,27 @@ endif()
 - Caps maximum cache size at 15 GB (`ccache -M 15G`).
 - Displays cache hit ratios after build completion via `ccache -s`.
 - Clears cache counters on clean builds via `ccache -z`.
+- **Frontend PCH (`SIM_65C02`)**: `cmake/FrontendTarget.cmake` precompiles `<imgui.h>` alongside core standard headers (`<cstdint>`, `<vector>`, `<string>`, `<string_view>`, `<memory>`, `<algorithm>`, `<functional>`, `<utility>`, `<array>`) via `target_precompile_headers(SIM_65C02 PRIVATE ...)`.
 
-### Link-Time Optimization (LTO)
+### Link-Time Optimization (LTO) & Compiler Flags
 
-In `Release` configurations, Interprocedural Optimization (IPO/LTO) is enabled across all targets:
-- Native Linux / Windows: `-flto=auto -Wl,-O3 -Wl,--as-needed -Wl,--gc-sections -s`
-- Function and loop alignment: `-falign-functions=32 -falign-loops=32 -falign-jumps=32 -falign-labels=32`
-- Symbol visibility: `-fvisibility=hidden -fvisibility-inlines-hidden`
-- Dead code stripping: `-ffunction-sections -fdata-sections`
+In `Release` and `RelWithDebInfo` configurations, `cmake/CompilerOptions.cmake` applies targeted codegen and linker flags across GCC, Clang, and Emscripten:
+- **LTO Handling**:
+  - **Native (GCC / Clang)**: Uses `check_ipo_supported()` (`CheckIPOSupported`) and sets `CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON` when supported.
+  - **Emscripten (Wasm)**: Passes `-flto=full` in `CMAKE_C_FLAGS_RELEASE`, `CMAKE_CXX_FLAGS_RELEASE`, and Release link options.
+- **Common Optimization Flags (`Release` & `RelWithDebInfo`)**: `-O3 -ffunction-sections -fdata-sections -fno-math-errno -fno-trapping-math`, plus `-fno-plt` on Linux ELF (`UNIX AND NOT APPLE AND NOT EMSCRIPTEN`).
+- **Release-Only Flags**: `-DNDEBUG -fomit-frame-pointer` and native linker flags `-Wl,-O3 -Wl,--as-needed -Wl,--gc-sections -s` (`-Wl,--gc-sections` in `RelWithDebInfo`).
+- **Alignment & Visibility**: `-fvisibility=hidden -fvisibility-inlines-hidden` (non-Windows), and `-falign-functions=32 -falign-loops=32 -falign-jumps=32` on GCC (`GNU`, without `-falign-labels=32`).
+
+### Opt-In Architecture & PGO Options
+
+`cmake/CompilerOptions.cmake` exposes three opt-in optimization controls (all `OFF` by default):
+
+| Option | Values | Effect |
+|---|---|---|
+| `ENABLE_NATIVE_ARCH` | `OFF` (default) / `ON` | Adds `-march=native -mtune=native` on GCC/Clang for non-cross native builds. |
+| `ENABLE_WASM_SIMD` | `OFF` (default) / `ON` | Adds `-msimd128` for Emscripten WebAssembly builds. |
+| `PGO_MODE` | `OFF` (default), `GENERATE`, `USE` | Enables Profile-Guided Optimization (`-fprofile-generate` or `-fprofile-use`, plus `-fprofile-correction` on GCC). |
 
 ---
 

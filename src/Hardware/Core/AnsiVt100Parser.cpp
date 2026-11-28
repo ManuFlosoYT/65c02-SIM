@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <string_view>
 
 #include "Hardware/Core/TerminalBuffer.h"
@@ -15,25 +16,30 @@ static constexpr std::array<uint32_t, 16> ANSI_PALETTE = {
 
 static constexpr std::array<uint8_t, 6> CUBE_STEPS = {0, 95, 135, 175, 215, 255};
 
-static uint32_t GetColor256(int index) {
+static constexpr std::array<uint32_t, 256> PALETTE_256 = []() constexpr {
+    std::array<uint32_t, 256> table{};
+    for (int i = 0; i < 16; ++i) {
+        table[static_cast<size_t>(i)] = ANSI_PALETTE[static_cast<size_t>(i)];
+    }
+    for (int i = 16; i < 232; ++i) {
+        int cubeIdx = i - 16;
+        uint32_t r = CUBE_STEPS[static_cast<size_t>(cubeIdx / 36)];
+        uint32_t g = CUBE_STEPS[static_cast<size_t>((cubeIdx / 6) % 6)];
+        uint32_t b = CUBE_STEPS[static_cast<size_t>(cubeIdx % 6)];
+        table[static_cast<size_t>(i)] = 0xFF000000 | (b << 16) | (g << 8) | r;
+    }
+    for (int i = 232; i < 256; ++i) {
+        auto gray = static_cast<uint32_t>(8 + 10 * (i - 232));
+        table[static_cast<size_t>(i)] = 0xFF000000 | (gray << 16) | (gray << 8) | gray;
+    }
+    return table;
+}();
+
+static constexpr uint32_t GetColor256(int index) noexcept {
     if (index < 0 || index > 255) {
         return DEFAULT_FG;
     }
-    if (index < 16) {
-        return ANSI_PALETTE[index];
-    }
-    if (index < 232) {
-        int cubeIdx = index - 16;
-        int rIdx = cubeIdx / 36;
-        int gIdx = (cubeIdx / 6) % 6;
-        int bIdx = cubeIdx % 6;
-        uint32_t r = CUBE_STEPS[rIdx];
-        uint32_t g = CUBE_STEPS[gIdx];
-        uint32_t b = CUBE_STEPS[bIdx];
-        return 0xFF000000 | (b << 16) | (g << 8) | r;
-    }
-    auto gray = static_cast<uint32_t>(8 + 10 * (index - 232));
-    return 0xFF000000 | (gray << 16) | (gray << 8) | gray;
+    return PALETTE_256[static_cast<size_t>(index)];
 }
 
 static bool ParseColor(std::string_view str, uint32_t& outColor) {
@@ -119,8 +125,8 @@ static uint32_t MapDecGraphics(char chr) {
 
 void AnsiVt100Parser::Reset() {
     parserState = ParserState::Ground;
-    oscBuffer.clear();
-    csiParams.clear();
+    oscLength = 0;
+    csiParamCount = 0;
     currentParam = 0;
     hasCurrentParam = false;
     isPrivateMode = false;
@@ -133,19 +139,20 @@ void AnsiVt100Parser::SetResponseCallback(std::function<void(char)> callback) {
 }
 
 void AnsiVt100Parser::ExecuteOsc(TerminalBuffer& buffer) {
-    auto sep = oscBuffer.find(';');
-    if (sep == std::string::npos) {
-        if (oscBuffer == "110") {
+    std::string_view oscView(oscBuffer.data(), oscLength);
+    auto sep = oscView.find(';');
+    if (sep == std::string_view::npos) {
+        if (oscView == "110") {
             buffer.defaultFg = DEFAULT_FG;
             buffer.currentFg = buffer.defaultFg;
-        } else if (oscBuffer == "111") {
+        } else if (oscView == "111") {
             buffer.defaultBg = DEFAULT_BG;
             buffer.currentBg = buffer.defaultBg;
         }
         return;
     }
-    std::string_view cmd = std::string_view(oscBuffer).substr(0, sep);
-    std::string_view val = std::string_view(oscBuffer).substr(sep + 1);
+    std::string_view cmd = oscView.substr(0, sep);
+    std::string_view val = oscView.substr(sep + 1);
     uint32_t col = 0;
     if (cmd == "10" && ParseColor(val, col)) {
         buffer.defaultFg = col;
@@ -157,108 +164,156 @@ void AnsiVt100Parser::ExecuteOsc(TerminalBuffer& buffer) {
 }
 
 void AnsiVt100Parser::HandleSGR(TerminalBuffer& buffer) {
-    if (csiParams.empty()) {
-        csiParams.push_back(0);
+    if (csiParamCount == 0) {
+        csiParams[0] = 0;
+        csiParamCount = 1;
     }
-    for (size_t i = 0; i < csiParams.size(); ++i) {
-        int param = csiParams[i];
-        if (param == 0) {
-            buffer.currentFg = buffer.defaultFg;
-            buffer.currentBg = buffer.defaultBg;
-            buffer.currentAttrs = 0;
-        } else if (param == 1) {
-            buffer.currentAttrs |= ATTR_BOLD;
-        } else if (param == 4) {
-            buffer.currentAttrs |= ATTR_UNDERLINE;
-        } else if (param == 7) {
-            buffer.currentAttrs |= ATTR_INVERSE;
-        } else if (param == 22) {
-            buffer.currentAttrs &= ~ATTR_BOLD;
-        } else if (param == 24) {
-            buffer.currentAttrs &= ~ATTR_UNDERLINE;
-        } else if (param == 27) {
-            buffer.currentAttrs &= ~ATTR_INVERSE;
-        } else if (param >= 30 && param <= 37) {
-            buffer.currentFg = ANSI_PALETTE[param - 30];
-        } else if (param == 38 || param == 48) {
-            bool isFg = (param == 38);
-            if (i + 1 < csiParams.size()) {
-                if (csiParams[i + 1] == 5 && i + 2 < csiParams.size()) {
-                    uint32_t col = GetColor256(csiParams[i + 2]);
-                    if (isFg) {
-                        buffer.currentFg = col;
-                    } else {
-                        buffer.currentBg = col;
+    for (uint8_t i = 0; i < csiParamCount; ++i) {
+        const int param = csiParams[i];
+        switch (param) {
+            case 0:
+                buffer.currentFg = buffer.defaultFg;
+                buffer.currentBg = buffer.defaultBg;
+                buffer.currentAttrs = 0;
+                break;
+            case 1:
+                buffer.currentAttrs |= ATTR_BOLD;
+                break;
+            case 4:
+                buffer.currentAttrs |= ATTR_UNDERLINE;
+                break;
+            case 7:
+                buffer.currentAttrs |= ATTR_INVERSE;
+                break;
+            case 22:
+                buffer.currentAttrs &= ~ATTR_BOLD;
+                break;
+            case 24:
+                buffer.currentAttrs &= ~ATTR_UNDERLINE;
+                break;
+            case 27:
+                buffer.currentAttrs &= ~ATTR_INVERSE;
+                break;
+            case 30:
+            case 31:
+            case 32:
+            case 33:
+            case 34:
+            case 35:
+            case 36:
+            case 37:
+                buffer.currentFg = ANSI_PALETTE[static_cast<size_t>(param - 30)];
+                break;
+            case 38:
+            case 48: {
+                const bool isFg = (param == 38);
+                if (i + 1 < csiParamCount) {
+                    if (csiParams[i + 1] == 5 && i + 2 < csiParamCount) {
+                        uint32_t col = GetColor256(csiParams[i + 2]);
+                        if (isFg) {
+                            buffer.currentFg = col;
+                        } else {
+                            buffer.currentBg = col;
+                        }
+                        i += 2;
+                    } else if (csiParams[i + 1] == 2 && i + 4 < csiParamCount) {
+                        auto r = static_cast<uint32_t>(std::clamp(csiParams[i + 2], 0, 255));
+                        auto g = static_cast<uint32_t>(std::clamp(csiParams[i + 3], 0, 255));
+                        auto b = static_cast<uint32_t>(std::clamp(csiParams[i + 4], 0, 255));
+                        uint32_t col = 0xFF000000 | (b << 16) | (g << 8) | r;
+                        if (isFg) {
+                            buffer.currentFg = col;
+                        } else {
+                            buffer.currentBg = col;
+                        }
+                        i += 4;
                     }
-                    i += 2;
-                } else if (csiParams[i + 1] == 2 && i + 4 < csiParams.size()) {
-                    auto r = static_cast<uint32_t>(std::clamp(csiParams[i + 2], 0, 255));
-                    auto g = static_cast<uint32_t>(std::clamp(csiParams[i + 3], 0, 255));
-                    auto b = static_cast<uint32_t>(std::clamp(csiParams[i + 4], 0, 255));
-                    uint32_t col = 0xFF000000 | (b << 16) | (g << 8) | r;
-                    if (isFg) {
-                        buffer.currentFg = col;
-                    } else {
-                        buffer.currentBg = col;
-                    }
-                    i += 4;
                 }
+                break;
             }
-        } else if (param == 39) {
-            buffer.currentFg = buffer.defaultFg;
-        } else if (param >= 40 && param <= 47) {
-            buffer.currentBg = ANSI_PALETTE[param - 40];
-        } else if (param == 49) {
-            buffer.currentBg = buffer.defaultBg;
-        } else if (param >= 90 && param <= 97) {
-            buffer.currentFg = ANSI_PALETTE[param - 90 + 8];
-        } else if (param >= 100 && param <= 107) {
-            buffer.currentBg = ANSI_PALETTE[param - 100 + 8];
+            case 39:
+                buffer.currentFg = buffer.defaultFg;
+                break;
+            case 40:
+            case 41:
+            case 42:
+            case 43:
+            case 44:
+            case 45:
+            case 46:
+            case 47:
+                buffer.currentBg = ANSI_PALETTE[static_cast<size_t>(param - 40)];
+                break;
+            case 49:
+                buffer.currentBg = buffer.defaultBg;
+                break;
+            case 90:
+            case 91:
+            case 92:
+            case 93:
+            case 94:
+            case 95:
+            case 96:
+            case 97:
+                buffer.currentFg = ANSI_PALETTE[static_cast<size_t>(param - 90 + 8)];
+                break;
+            case 100:
+            case 101:
+            case 102:
+            case 103:
+            case 104:
+            case 105:
+            case 106:
+            case 107:
+                buffer.currentBg = ANSI_PALETTE[static_cast<size_t>(param - 100 + 8)];
+                break;
+            default:
+                break;
         }
     }
 }
 
-void AnsiVt100Parser::ExecuteCsi(char cmd, TerminalBuffer& buffer) {
-    if (hasCurrentParam || !csiParams.empty()) {
-        csiParams.push_back(currentParam);
+void AnsiVt100Parser::ExecuteCsi(char cmd, TerminalBuffer& buffer, std::string* outResponse) {
+    if ((hasCurrentParam || csiParamCount > 0) && csiParamCount < csiParams.size()) {
+        csiParams[csiParamCount++] = currentParam;
     }
 
     switch (cmd) {
         case 'H':
         case 'f': {
-            int row = (!csiParams.empty() && csiParams[0] > 0) ? csiParams[0] : 1;
-            int col = (csiParams.size() > 1 && csiParams[1] > 0) ? csiParams[1] : 1;
+            int row = (csiParamCount > 0 && csiParams[0] > 0) ? csiParams[0] : 1;
+            int col = (csiParamCount > 1 && csiParams[1] > 0) ? csiParams[1] : 1;
             buffer.cursorY = std::clamp(row - 1, 0, TERMINAL_ROWS - 1);
             buffer.cursorX = std::clamp(col - 1, 0, TERMINAL_COLS - 1);
             break;
         }
         case 'A': {
-            int count = (!csiParams.empty() && csiParams[0] > 0) ? csiParams[0] : 1;
+            int count = (csiParamCount > 0 && csiParams[0] > 0) ? csiParams[0] : 1;
             buffer.cursorY = std::max(0, buffer.cursorY - count);
             break;
         }
         case 'B': {
-            int count = (!csiParams.empty() && csiParams[0] > 0) ? csiParams[0] : 1;
+            int count = (csiParamCount > 0 && csiParams[0] > 0) ? csiParams[0] : 1;
             buffer.cursorY = std::min(TERMINAL_ROWS - 1, buffer.cursorY + count);
             break;
         }
         case 'C': {
-            int count = (!csiParams.empty() && csiParams[0] > 0) ? csiParams[0] : 1;
+            int count = (csiParamCount > 0 && csiParams[0] > 0) ? csiParams[0] : 1;
             buffer.cursorX = std::min(TERMINAL_COLS - 1, buffer.cursorX + count);
             break;
         }
         case 'D': {
-            int count = (!csiParams.empty() && csiParams[0] > 0) ? csiParams[0] : 1;
+            int count = (csiParamCount > 0 && csiParams[0] > 0) ? csiParams[0] : 1;
             buffer.cursorX = std::max(0, buffer.cursorX - count);
             break;
         }
         case 'J': {
-            int mode = !csiParams.empty() ? csiParams[0] : 0;
+            int mode = csiParamCount > 0 ? csiParams[0] : 0;
             buffer.ClearDisplay(mode);
             break;
         }
         case 'K': {
-            int mode = !csiParams.empty() ? csiParams[0] : 0;
+            int mode = csiParamCount > 0 ? csiParams[0] : 0;
             buffer.ClearLine(mode);
             break;
         }
@@ -268,7 +323,8 @@ void AnsiVt100Parser::ExecuteCsi(char cmd, TerminalBuffer& buffer) {
         }
         case 'h': {
             if (isPrivateMode) {
-                for (int param : csiParams) {
+                for (uint8_t i = 0; i < csiParamCount; ++i) {
+                    int param = csiParams[i];
                     if (param == 25) {
                         buffer.cursorVisible = true;
                     } else if (param == 1049) {
@@ -277,9 +333,8 @@ void AnsiVt100Parser::ExecuteCsi(char cmd, TerminalBuffer& buffer) {
                             buffer.altSavedCursorY = buffer.cursorY;
                         }
                         buffer.useAltScreen = true;
-                        for (auto& row : buffer.altScreen) {
-                            row.assign(TERMINAL_COLS, Cell{' ', DEFAULT_FG, DEFAULT_BG, 0});
-                        }
+                        buffer.altScreen.fill(Cell{' ', DEFAULT_FG, DEFAULT_BG, 0});
+                        buffer.altTopRow = 0;
                         buffer.cursorX = 0;
                         buffer.cursorY = 0;
                     } else if (param == 47) {
@@ -291,7 +346,8 @@ void AnsiVt100Parser::ExecuteCsi(char cmd, TerminalBuffer& buffer) {
         }
         case 'l': {
             if (isPrivateMode) {
-                for (int param : csiParams) {
+                for (uint8_t i = 0; i < csiParamCount; ++i) {
+                    int param = csiParams[i];
                     if (param == 25) {
                         buffer.cursorVisible = false;
                     } else if (param == 1049) {
@@ -308,10 +364,14 @@ void AnsiVt100Parser::ExecuteCsi(char cmd, TerminalBuffer& buffer) {
             break;
         }
         case 'n': {
-            if (!csiParams.empty() && csiParams[0] == 6 && responseCallback) {
-                std::string resp = "\x1b[" + std::to_string(buffer.cursorY + 1) + ";" + std::to_string(buffer.cursorX + 1) + "R";
-                for (char ch : resp) {
-                    responseCallback(ch);
+            if (csiParamCount > 0 && csiParams[0] == 6 && responseCallback) {
+                std::string resp = std::format("\x1b[{};{}R", buffer.cursorY + 1, buffer.cursorX + 1);
+                if (outResponse != nullptr) {
+                    *outResponse = std::move(resp);
+                } else {
+                    for (char ch : resp) {
+                        responseCallback(ch);
+                    }
                 }
             }
             break;
@@ -331,21 +391,21 @@ void AnsiVt100Parser::ExecuteCsi(char cmd, TerminalBuffer& buffer) {
     }
 }
 
-void AnsiVt100Parser::ProcessChar(char character, TerminalBuffer& buffer) {
+void AnsiVt100Parser::ProcessChar(char character, TerminalBuffer& buffer, std::string* outResponse) {
     auto byteVal = static_cast<uint8_t>(character);
 
-    if (character == 0x1B) {
+    if (character == 0x1B) [[unlikely]] {
         utf8Remaining = 0;
         parserState = ParserState::Escape;
         return;
     }
-    if (character == 0x18 || character == 0x1A) {
+    if (character == 0x18 || character == 0x1A) [[unlikely]] {
         utf8Remaining = 0;
         parserState = ParserState::Ground;
         return;
     }
 
-    if (parserState == ParserState::Ground) {
+    if (parserState == ParserState::Ground) [[likely]] {
         if (utf8Remaining > 0) {
             if ((byteVal & 0xC0) == 0x80) {
                 utf8Codepoint = (utf8Codepoint << 6) | (byteVal & 0x3F);
@@ -407,13 +467,13 @@ void AnsiVt100Parser::ProcessChar(char character, TerminalBuffer& buffer) {
     } else if (parserState == ParserState::Escape) {
         if (character == '[') {
             parserState = ParserState::Csi;
-            csiParams.clear();
+            csiParamCount = 0;
             currentParam = 0;
             hasCurrentParam = false;
             isPrivateMode = false;
         } else if (character == ']') {
             parserState = ParserState::Osc;
-            oscBuffer.clear();
+            oscLength = 0;
         } else if (character == '(') {
             parserState = ParserState::CharsetG0;
         } else if (character == ')') {
@@ -445,8 +505,8 @@ void AnsiVt100Parser::ProcessChar(char character, TerminalBuffer& buffer) {
         } else if (character == 0x1B) {
             ExecuteOsc(buffer);
             parserState = ParserState::Escape;
-        } else if (oscBuffer.size() < 128) {
-            oscBuffer.push_back(character);
+        } else if (oscLength < oscBuffer.size()) {
+            oscBuffer[oscLength++] = character;
         } else {
             parserState = ParserState::Ground;
         }
@@ -462,13 +522,15 @@ void AnsiVt100Parser::ProcessChar(char character, TerminalBuffer& buffer) {
             }
             hasCurrentParam = true;
         } else if (character == ';') {
-            csiParams.push_back(currentParam);
+            if (csiParamCount < csiParams.size()) {
+                csiParams[csiParamCount++] = currentParam;
+            }
             currentParam = 0;
             hasCurrentParam = false;
         } else if (character == '?') {
             isPrivateMode = true;
         } else {
-            ExecuteCsi(character, buffer);
+            ExecuteCsi(character, buffer, outResponse);
             parserState = ParserState::Ground;
         }
     }

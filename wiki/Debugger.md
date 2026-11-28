@@ -1,6 +1,6 @@
 # Integrated Debugger & Analysis Suite
 
-**Source Directory:** [`src/Frontend/GUI/Debugger/`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/)  
+**Source Directory:** [`src/Frontend/GUI/Debugger/`](https://github.com/ManuFlosoYT/65c02-SIM/tree/master/src/Frontend/GUI/Debugger/)  
 **Technologies:** Dear ImGui · OpenGL 3.3 · Modern C++23
 
 ---
@@ -9,7 +9,7 @@
 
 The **65c02-SIM** debugger suite provides deep, non-intrusive visibility into the simulated machine's internal hardware and bus operations. Rather than treating the 65C02 CPU as a black box, the debugger offers real-time hardware telemetry across CPU registers, memory access heatmaps, bus logic timing, digital signal wave analyzers, and peripheral protocol inspectors.
 
-The main debugger operates as a non-modal window toggled via the **Debugger** button in the Control Window. It features 10 specialized operational modes controlled by the [`Control::DebuggerMode`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Control/UIModalState.h) state enumeration:
+The main debugger operates as a non-modal window toggled via the **Debugger** button in the Control Window. It features 10 specialized operational modes controlled by the [`Control::DebuggerMode`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) state enumeration:
 
 ```
 ┌─────────────────┬─────────────────────────────────────────────────────────────┐
@@ -32,7 +32,7 @@ The main debugger operates as a non-modal window toggled via the **Debugger** bu
 
 ## 2. Real-Time Disassembler & Symbol Table Support
 
-The disassembler window ([`DisassemblerWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/DisassemblerWindow.cpp)) decodes memory instructions dynamically around the current Program Counter (`PC`).
+The disassembler window ([`DisassemblerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/DisassemblerWindow.cpp)) decodes memory instructions dynamically around the current Program Counter (`PC`).
 
 ```
 ┌──────┬────────┬──────────────┬──────────┬──────────────┬──────────────────────────────┐
@@ -49,13 +49,13 @@ The disassembler window ([`DisassemblerWindow.cpp`](file:///home/manu/Documents/
 ### 2.1 Code-Data-Log (CDL) Hardware Tracking
 Standard disassemblers often become desynchronized when encountering embedded lookup tables, graphics data, or jump addresses mixed within code segments. 
 
-The bus hardware telemetry tracks memory execution semantics using the [`CDLFlags`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BusTelemetry.h) bitfield:
+The bus hardware telemetry tracks memory execution semantics using the [`CDLFlags`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BusTelemetry.h) bitfield:
 - `CDL_OPCODE (1 << 0)`: Address was fetched as an opcode by the CPU.
 - `CDL_DATA (1 << 1)`: Address was accessed as data by an instruction.
 - `CDL_ZP_POINTER (1 << 2)`: Address was read as a zero-page vector pointer.
 - `CDL_OPERAND (1 << 3)`: Address was read as an instruction operand byte.
 
-[`Hardware::Disassembler::DecodeInstruction()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/Disassembler.cpp) checks:
+[`Hardware::Disassembler::DecodeInstruction()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Disassembler.cpp) checks:
 ```cpp
 if (!isOpcode && isData) {
     inst.opcode = bus.ReadDirect(addr);
@@ -66,12 +66,12 @@ if (!isOpcode && isData) {
 If a memory address was read as data but never fetched as an instruction opcode, the disassembler treats it as `.byte $XX`. This prevents valid data tables from being misparsed as multi-byte opcodes.
 
 ### 2.2 Symbol Table Integration (`.dbg` & `.elf`)
-[`Control::SymbolTable`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/SymbolTable.h) loads symbol metadata from:
-- **CC65 Debug Files (`.dbg`)**: Parsed via [`DbgFormatParser`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/DbgFormatParser.h), loading modules, scopes, spans, line mapping, and symbols.
-- **ELF/DWARF Binaries (`.elf`)**: Parsed via [`ElfSymbolExtractor`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/Compiler/ElfSymbolExtractor.h) and [`DwarfNmParser`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/DwarfNmParser.h), extracting DWARF `.debug_line` tables and `nm` symbol dictionaries.
+[`Control::SymbolTable`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SymbolTable.h) loads symbol metadata from:
+- **CC65 Debug Files (`.dbg`)**: Parsed via [`DbgFormatParser`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/DbgFormatParser.h), loading modules, scopes, spans, line mapping, and symbols.
+- **ELF/DWARF Binaries (`.elf`)**: Parsed via [`ElfSymbolExtractor`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Compiler/ElfSymbolExtractor.h) and [`DwarfNmParser`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/DwarfNmParser.h), extracting DWARF `.debug_line` tables and `nm` symbol dictionaries.
 
 ### 2.3 Hybrid C / Assembly View
-When debug symbols are loaded, the disassembler can interleave high-level source code lines directly above their corresponding 6502 assembly output. Source lines are cached in [`SourceCodeCache`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/SourceCodeCache.h), rendering the origin file and line number (e.g. `// kernel.c:118`).
+When debug symbols are loaded, the disassembler can interleave high-level source code lines directly above their corresponding 6502 assembly output. Source lines are cached in [`SourceCodeCache`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SourceCodeCache.h), rendering the origin file and line number (e.g. `// kernel.c:118`).
 
 ### 2.4 Operand Symbol Resolution
 Operand values are automatically translated to symbolic labels across all 65C02 addressing modes:
@@ -84,22 +84,22 @@ Operand values are automatically translated to symbolic labels across all 65C02 
 
 ## 3. Subroutine Profiler & Flame Graph
 
-The profiler suite ([`ProfilerWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/ProfilerWindow.cpp)) tracks function performance and memory hotspots without intrusive source code instrumenting.
+The profiler suite ([`ProfilerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/ProfilerWindow.cpp)) tracks function performance and memory hotspots without intrusive source code instrumenting.
 
 ### 3.1 Hierarchical Call Stack Profiling
-[`Hardware::SubroutineProfiler`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/SubroutineProfiler.h) hooks directly into instruction dispatch:
+[`Hardware::SubroutineProfiler`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SubroutineProfiler.h) hooks directly into instruction dispatch:
 - **`JSR` (Jump to Subroutine)**: Pushes a new frame onto the internal call stack (up to 128 frames deep) recording entry cycle count.
 - **`RTS` (Return from Subroutine)**: Pops the frame, computing total cycles spent inside the function and attributing child execution time.
 - **`BRK` / `RTI`**: Tracks software breaks and interrupt service routines (`IRQ` / `NMI`).
 
 ### 3.2 Page Crossing Penalty Alerts
 The 65C02 architecture incurs an additional clock cycle penalty when branch instructions or indexed addressing modes (`$1000,X`, `($20),Y`) cross a 256-byte memory page boundary.  
-The [`Hardware::PageCrossTracker`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/PageCrossTracker.h) detects:
+The [`Hardware::PageCrossTracker`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/PageCrossTracker.h) detects:
 $$\text{Page Cross} \iff (\text{Base Address} \ \& \ \text{\$FF00}) \neq (\text{Effective Address} \ \& \ \text{\$FF00})$$
 The profiler flags these penalties under the **Page Cross Alerts** tab, identifying cycle losses in timing-critical loops.
 
 ### 3.3 Flame Graph Visualization
-[`GUI::FlameGraphView`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/FlameGraphView.h) renders an interactive visualization of the call hierarchy:
+[`GUI::FlameGraphView`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/FlameGraphView.h) renders an interactive visualization of the call hierarchy:
 - **Box Width**: Proportional to the cumulative cycles spent in each subroutine relative to total CPU run time.
 - **Box Color**: Distinct color hash derived from the function name or address.
 - **Subroutine Metrics**: Displays total cycles, self cycles, call count, and page cross penalties upon hover.
@@ -122,7 +122,7 @@ Visualizes the access frequency across the entire 64 KB address space:
 - **Logarithmic Normalization**: Memory hotspots (like Zero Page `$0000-$00FF` or Stack `$0100-$01FF`) often have millions of accesses that would otherwise saturate linear scales. The profiler applies:
   $$\text{Intensity} = \frac{\ln(\text{count} + 1)}{\ln(\text{max\_count} + 1)}$$
 - **Channel Isolation**: Inspect Total Accesses, Read Counts (blue tint), or Write Counts (red tint).
-- **Export Capabilities ([`MemoryHeatmapExporter`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/MemoryHeatmapExporter.h))**:
+- **Export Capabilities ([`MemoryHeatmapExporter`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/MemoryHeatmapExporter.h))**:
   - **Export BMP**: Saves a high-resolution 256×256 uncompressed 24-bit bitmap with current logarithmic color mapping.
   - **Export RAW**: Saves a text file containing cycle-accurate access dumps (`0xXXXX: <reads> <writes>`).
 
@@ -130,7 +130,7 @@ Visualizes the access frequency across the entire 64 KB address space:
 
 ## 4. CPU Register & Hex Memory Editor (`DebuggerMode::Debugger`)
 
-The primary Debugger window ([`DebuggerWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/DebuggerWindow.cpp)) provides low-level interactive state inspection and live mutation for both CPU registers and raw memory.
+The primary Debugger window ([`DebuggerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/DebuggerWindow.cpp)) provides low-level interactive state inspection and live mutation for both CPU registers and raw memory.
 
 ### 4.1 Interactive CPU Registers
 - **Real-Time Input Fields**: Direct hexadecimal inputs for `PC`, `SP`, `A`, `X`, and `Y`.
@@ -145,7 +145,7 @@ The primary Debugger window ([`DebuggerWindow.cpp`](file:///home/manu/Documents/
   - While running, heatmap intensity decays exponentially over time (`bus.DecayHeatmap`), producing a visual phosphorescent trail of memory activity.
 
 ### 4.3 Memory Fuzzer & Fault Injection
-Integrated directly into the bottom toolbar of the debugger view via [`Hardware::MemoryFuzzer`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/MemoryFuzzer.h):
+Integrated directly into the bottom toolbar of the debugger view via [`Hardware::MemoryFuzzer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/MemoryFuzzer.h):
 - **Fill Random Junk (`FuzzMemory`)**: Injects pseudo-random bytes across a user-specified memory range (`startAddr` to `endAddr`). Essential for testing that software properly clears uninitialized BSS segments, stacks, or variables.
 - **Corrupt Random Byte (`CorruptRandomByte`)**: Selects a random RAM address and flips random bits or writes garbage data to test software resilience, error handling routines, and memory corruption tolerance.
 
@@ -153,7 +153,7 @@ Integrated directly into the bottom toolbar of the debugger view via [`Hardware:
 
 ## 5. Digital Logic Analyzer & IC Pinout Viewer
 
-For hardware-level debugging, the simulator integrates a digital multichannel logic analyzer and interactive integrated circuit pinout viewer ([`LogicAnalyzerWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/LogicAnalyzerWindow.cpp)). The window features three operational view modes: **Waveforms** (digital tracks), **IC Pinout** (physical DIP package logic levels), and **Split View** (simultaneous waveforms and pinout display).
+For hardware-level debugging, the simulator integrates a digital multichannel logic analyzer and interactive integrated circuit pinout viewer ([`LogicAnalyzerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/LogicAnalyzerWindow.cpp)). The window features three operational view modes: **Waveforms** (digital tracks), **IC Pinout** (physical DIP package logic levels), and **Split View** (simultaneous waveforms and pinout display).
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -175,7 +175,7 @@ For hardware-level debugging, the simulator integrates a digital multichannel lo
 ```
 
 ### 5.1 Logic Analyzer Architecture
-[`Hardware::LogicAnalyzer`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/LogicAnalyzer.h) records a continuous 4096-sample ring buffer of [`LogicSample`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/LogicAnalyzer.h) structures:
+[`Hardware::LogicAnalyzer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/LogicAnalyzer.h) records a continuous 4096-sample ring buffer of [`LogicSample`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/LogicAnalyzer.h) structures:
 
 ```cpp
 struct LogicSample {
@@ -201,7 +201,7 @@ struct LogicSample {
 - **Port Bit Expansion**: Toggle `showPortBits` to unpack Port A and Port B into individual digital tracks (`PA0-PA7`, `PB0-PB7`).
 - **Dual Cursors (Cursor A & Cursor B)**: Draggable timing cursors with real-time computation of delta clock cycles and real-world time ($\Delta t = \frac{\Delta \text{cycles}}{\text{IPS}}$), formatted automatically in $\text{ns}$, $\mu\text{s}$, $\text{ms}$, or $\text{s}$.
 
-### 5.3 Interactive IC Pinout Viewer ([`ICPinoutViewer.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/ICPinoutViewer.cpp))
+### 5.3 Interactive IC Pinout Viewer ([`ICPinoutViewer.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/ICPinoutViewer.cpp))
 Simulates the physical DIP (Dual In-line Package) logic state at the current cycle:
 
 1. **W65C02S CPU (40-Pin PDIP)**:
@@ -216,7 +216,7 @@ Simulates the physical DIP (Dual In-line Package) logic state at the current cyc
 
 ## 6. Memory Scanner (Cheat Engine)
 
-The Memory Scanner ([`MemoryScannerWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/MemoryScannerWindow.cpp) & [`MemoryScanner.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/MemoryScanner.h)) allows developers to locate variable locations in RAM during execution.
+The Memory Scanner ([`MemoryScannerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/MemoryScannerWindow.cpp) & [`MemoryScanner.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/MemoryScanner.h)) allows developers to locate variable locations in RAM during execution.
 
 ### 6.1 Scanning Capabilities
 - **Value Types**:
@@ -242,7 +242,7 @@ The Memory Scanner ([`MemoryScannerWindow.cpp`](file:///home/manu/Documents/GitH
 
 ## 7. Data Inspector & Format Decoders
 
-The Data Inspector ([`DataInspectorWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/DataInspectorWindow.cpp)) decodes memory regions into multiple data formats simultaneously.
+The Data Inspector ([`DataInspectorWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/DataInspectorWindow.cpp)) decodes memory regions into multiple data formats simultaneously.
 
 ### 7.1 Presets & Device Selections
 One-click presets target common architectural structures:
@@ -252,7 +252,7 @@ One-click presets target common architectural structures:
 - **Bus Device Presets**: Automatically adjusts boundaries to match any registered peripheral (`validDevices`: VIA, ACIA, SID, GPU VRAM).
 
 ### 7.2 Inspection Tabs
-1. **ASCII Strings Tab ([`MemoryDataFormatter::DetectAsciiStrings`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/MemoryDataFormatter.h))**:
+1. **ASCII Strings Tab ([`MemoryDataFormatter::DetectAsciiStrings`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/MemoryDataFormatter.h))**:
    - Scans the selected range for null-terminated or printable ASCII text sequences with configurable minimum length (default: 3 characters).
    - Displays offset address, string length, and string text.
 2. **16-bit Pointers Tab**:
@@ -268,7 +268,7 @@ One-click presets target common architectural structures:
 
 ## 8. ESP8266 Network Traffic Sniffer
 
-The Network Sniffer ([`NetworkSnifferWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/NetworkSnifferWindow.cpp)) monitors serial and IP communications handled by the virtual ESP8266 WiFi peripheral.
+The Network Sniffer ([`NetworkSnifferWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/NetworkSnifferWindow.cpp)) monitors serial and IP communications handled by the virtual ESP8266 WiFi peripheral.
 
 ### 8.1 Traffic Direction Badges
 - `TX` (Accent Primary / Cyan): Commands sent from 65C02 to ESP8266 over the bus.
@@ -291,7 +291,7 @@ The Network Sniffer ([`NetworkSnifferWindow.cpp`](file:///home/manu/Documents/Gi
 
 ## 9. Memory Layout & Conflict Viewer
 
-The Memory Layout window ([`MemoryLayoutWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/MemoryLayoutWindow.cpp)) renders a 256×256 texture representing the entire 64 KB memory map.
+The Memory Layout window ([`MemoryLayoutWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/MemoryLayoutWindow.cpp)) renders a 256×256 texture representing the entire 64 KB memory map.
 
 - **Color-Coded Allocations**: Every registered bus device is rendered in a distinctive color according to theme conventions (RAM, ROM, VIA, ACIA, SID, GPU, SD Card).
 - **Overlap & Conflict Highlighting**: If two devices register overlapping addresses (for instance, an incorrectly mapped MMIO peripheral conflicting with RAM), the intersecting area is blended in contrasting warning colors.

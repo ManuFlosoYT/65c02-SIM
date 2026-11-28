@@ -11,29 +11,24 @@ struct RasterTimingGenerator {
     static constexpr uint32_t DISPLAY_HEIGHT = 78;
     static constexpr uint32_t VRAM_HEIGHT_DRAWABLE_BY_CPU = 64;
 
-    uint32_t pixelX = 0;
-    uint32_t pixelY = 0;
-    bool isBlanking = true;
+    uint8_t ticksToNextEvent = static_cast<uint8_t>(VRAM_WIDTH);
+    bool isBlanking = false;
+    uint8_t pixelY = 0;
     bool isYDrawing = true;
-    uint32_t ticksToNextEvent = 0;
 
-    void Reset() {
-        pixelX = 0;
+    constexpr void Reset() noexcept {
+        ticksToNextEvent = static_cast<uint8_t>(VRAM_WIDTH);
+        isBlanking = false;
         pixelY = 0;
         isYDrawing = true;
-        isBlanking = false;
-        ticksToNextEvent = VRAM_WIDTH;
     }
 
-    inline void Clock() {
-        pixelX++;
+    constexpr void Clock() noexcept {
         if (--ticksToNextEvent == 0) [[unlikely]] {
-            if (pixelX == VRAM_WIDTH) {
+            if (!isBlanking) {
                 isBlanking = true;
-                ticksToNextEvent = DISPLAY_WIDTH - VRAM_WIDTH;
+                ticksToNextEvent = static_cast<uint8_t>(DISPLAY_WIDTH - VRAM_WIDTH);
             } else {
-                pixelX = 0;
-
                 if (++pixelY == VRAM_HEIGHT_DRAWABLE_BY_CPU) {
                     isYDrawing = false;
                 } else if (pixelY == DISPLAY_HEIGHT) {
@@ -43,24 +38,27 @@ struct RasterTimingGenerator {
 
                 if (isYDrawing) {
                     isBlanking = false;
-                    ticksToNextEvent = VRAM_WIDTH;
+                    ticksToNextEvent = static_cast<uint8_t>(VRAM_WIDTH);
                 } else {
                     isBlanking = true;
-                    ticksToNextEvent = DISPLAY_WIDTH;
+                    ticksToNextEvent = static_cast<uint8_t>(DISPLAY_WIDTH);
                 }
             }
         }
     }
 
-    [[nodiscard]] inline bool IsInBlankingInterval() const { return isBlanking; }
+    [[nodiscard]] constexpr uint32_t GetPixelX() const noexcept {
+        return (isBlanking ? DISPLAY_WIDTH : VRAM_WIDTH) - ticksToNextEvent;
+    }
 
-    [[nodiscard]] inline uint32_t GetDrawingWaitCycles() const {
+    [[nodiscard]] constexpr bool IsInBlankingInterval() const noexcept { return isBlanking; }
+
+    [[nodiscard]] constexpr uint32_t GetDrawingWaitCycles() const noexcept {
         return (!isBlanking && ticksToNextEvent > 1) ? (ticksToNextEvent - 1) : 0;
     }
 
-    inline void SkipDrawingCycles(uint32_t cycles) {
-        pixelX += cycles;
-        ticksToNextEvent -= cycles;
+    constexpr void SkipDrawingCycles(uint32_t cycles) noexcept {
+        ticksToNextEvent = static_cast<uint8_t>(ticksToNextEvent - cycles);
     }
 };
 

@@ -77,7 +77,7 @@ graph TB
 
 ## The `Core::Emulator` Façade
 
-The [`Core::Emulator`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/Emulator.h) class serves as the **unifying façade** for the entire emulation system. Rather than implementing execution scheduling, configuration parsing, or serialization directly, it aggregates specialized components and coordinates interactions between the user interface, scripting engine, and virtual hardware.
+The [`Core::Emulator`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/Emulator.h) class serves as the **unifying façade** for the entire emulation system. Rather than implementing execution scheduling, configuration parsing, or serialization directly, it aggregates specialized components and coordinates interactions between the user interface, scripting engine, and virtual hardware.
 
 ### Lifecycle Management
 
@@ -116,7 +116,7 @@ Execution runs decoupled from the GUI rendering loop on an independent `std::thr
 
 ### Time-Slice Scheduler & IPS Throttling
 
-The engine achieves accurate instruction-per-second (IPS) pacing through a **10-millisecond time-slice scheduler** (`ThreadLoop` in [`EmulationEngine.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/EmulationEngine.cpp)):
+The engine achieves accurate instruction-per-second (IPS) pacing through a **10-millisecond time-slice scheduler** (`ThreadLoop` in [`EmulationEngine.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/EmulationEngine.cpp)):
 
 ```cpp
 int sliceDurationMs = 10;
@@ -135,18 +135,25 @@ const auto sliceEnd = std::chrono::high_resolution_clock::now();
 - **Instruction Accumulator**: Fractional instruction counts are accumulated across slices, preventing cumulative drift.
 - **Dynamic Sleep vs. Yield**: If the slice finishes ahead of wall-clock deadline (`sleepCheckTime < nextSliceTime`), the worker sleeps via `std::this_thread::sleep_until()`. If execution lags behind, it yields to prevent thread starvation and logs latency via `SchedulerTelemetry`.
 
+### Lock-Free Telemetry (`SchedulerTelemetry`)
+
+[`Core::SchedulerTelemetry`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SchedulerTelemetry.h) exposes live per-second performance counters (`RuntimeStats`) to the UI thread without blocking `EmulationEngine`:
+- **Seqlock Protocol**: `CommitSecond()` increments `alignas(64) std::atomic<uint32_t> seq` to an odd value with a release fence before updating atomic metrics and stores `s + 2U` with `std::memory_order_release` when done. `Snapshot()` loops on `seq` (retrying if odd or changed across an acquire fence) to obtain a tear-free `RuntimeStats` snapshot.
+- **False-Sharing Isolation**: Per-batch accumulators (`batchDurationThisSecond`, `batchCyclesThisSecond`, `batchesThisSecond`) reside on a separate `alignas(64)` cache line so UI `Snapshot()` reads never invalidate emulation-thread batch updates.
+
 ### Batch Execution Pipeline
 
 Calling `Step()` in a tight loop across millions of instructions incurs excessive function call overhead. Inside `EmulateSlice()`, instructions are dispatched in batches of up to **500,000 instructions** (`ProcessBatch`):
 
 ```cpp
-int EmulationEngine::ProcessBatch(int count, bool hooks, bool hasBreakpoints, 
-                                  bool hasComplex, int& batchInstructions,
-                                  uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, 
-                                  int& stopCode);
+int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints,
+                           bool hasComplex, int& batchInstructions,
+                           uint64_t& batchCpuCycles, uint64_t& batchGpuCycles,
+                           int& stopCode);
 ```
 
-- When active hooks (debugger breakpoints, watchpoints, CDL logging) are absent, the batch loop uses an unhooked fast path, maximizing host CPU cache locality and branch predictor efficiency.
+- **Compile-Time `GpuMode` Dispatch**: `Emulator::ProcessBatch` (and `Emulator::Step<Debug>()`) specializes execution on `Emulator::GpuMode` (`None`, `Standard`, `MicroDos`) and `cycleAccurate` via `ProcessBatchImpl<Mode, CycleAccurateMode>` (`StepInternal<Debug, CycleAccurateMode, Mode>`), eliminating runtime GPU pointer indirection and mode branching inside the inner loop.
+- **Unhooked & Idle Fast Paths**: When active hooks (debugger breakpoints, watchpoints, CDL logging) are absent, `ProcessBatchImpl` executes the unhooked fast path. In `GpuMode::Standard`, when peripherals are dormant/idle during active scanlines, it fast-forwards entire drawing intervals via `gpu.SkipDrawingCycles(skip)`.
 - If a breakpoint, watchpoint, or processor stop instruction (`STP`) triggers, `ProcessBatch` halts early and returns the exact stopping code.
 
 ### Safe Mutation Barrier
@@ -176,7 +183,7 @@ The calling thread signals pause and spins lightly until `isActuallyPaused` is a
 
 ## Hardware Configuration (`SystemConfigurator`)
 
-The [`SystemConfigurator`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/SystemConfigurator.h) dynamically constructs the memory layout and sets up peripheral attachments.
+The [`SystemConfigurator`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SystemConfigurator.h) dynamically constructs the memory layout and sets up peripheral attachments.
 
 ### Dynamic Cartridge vs. Default Layout
 
@@ -196,33 +203,37 @@ When loading a program:
 
 - **VRAM Initialization**: Cartridges with embedded graphics (`.vramData`) have their contents automatically copied to GPU memory via `LoadCartridgeVRAMIfPresent()`.
 - **Disk Image Mounting**: Cartridges with an embedded `.sd` image or standalone binaries with an adjacent `.sd` file are mounted automatically into `Hardware::SDCard`.
-- **VIA Port B Callback**: Attaches a lambda callback to VIA Port B to forward LCD control commands (`HandleVIAPortB`).
+- **VIA Port B Callback & Cached `lcdEnabled`**: Attaches a lambda callback to VIA Port B to forward LCD control commands (`HandleVIAPortB`). `SystemConfigurator` caches `emu.lcdEnabled` during layout setup (resetting it to `false` in `SetupHardware` and setting it to `true` when the LCD virtual device is mapped), avoiding per-write bus device lookups.
 
 ---
 
 ## Serial I/O Bridge (`SerialIOBridge`)
 
-The [`SerialIOBridge`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/SerialIOBridge.h) handles communication between host input devices and serial peripherals:
+The [`SerialIOBridge`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SerialIOBridge.h) handles communication between host input devices and serial peripherals:
 
 ```cpp
 class SerialIOBridge {
-    std::deque<char> inputBuffer;
+    static constexpr size_t BUFFER_SIZE = 4096;
+    std::array<char, BUFFER_SIZE> inputBuffer{};
+    size_t head = 0, tail = 0, count = 0;
     mutable std::mutex bufferMutex;
     std::atomic<bool> hasInput{false};
-    int baudDelay = 0;
-    bool aciaEspBridge = false;
+    std::atomic<bool> aciaEspBridge{false};
+
+    alignas(64) int baudDelay = 0;
+    int cachedBaudRate = 0, cachedTargetIps = 0, cachedFrameBits = 0, cachedBaudDelay = 0;
 };
 ```
 
-1. **Thread-Safe Input Injection**: GUI keypresses (`InjectKey`, `InjectText`) are pushed to a thread-safe FIFO.
-2. **Baud Rate Throttling**: The 65C02 CPU reads characters from ACIA at simulated bus speeds. Pushing characters too fast causes buffer overruns in target firmware. `SerialIOBridge` enforces a configurable `baudDelay` between characters matching standard 19200 or 115200 baud timings.
+1. **Fixed 4096-Byte Ring Buffer & Inline Pending Check**: GUI keypresses (`InjectKey`, `InjectText`) push into a zero-allocation 4096-byte circular array (`BUFFER_SIZE = 4096`, indexed via bitmask `(idx + 1U) & (BUFFER_SIZE - 1U)`) guarded by `bufferMutex`. The hot step loop checks `HasPendingInput(const Hardware::ESP8266& esp8266)` inline via relaxed atomics (`hasInput` or `aciaEspBridge && esp8266.HasRxData()`), avoiding calls into `ProcessSerialInput` when idle.
+2. **Cached Baud Rate Throttling**: The 65C02 CPU reads characters from ACIA at simulated bus speeds; pushing characters too fast causes firmware buffer overruns. `SerialIOBridge` caches `cachedBaudDelay` (`(ips * frameBits) / baudRate`) and only recomputes it when `targetIps`, `baudRate`, or `frameBits` changes, isolating `baudDelay` on its own `alignas(64)` cache line away from `bufferMutex` and `hasInput`.
 3. **ACIA <-> ESP8266 Bridge**: When enabled (`SetACIAESPBridge(true)`), serial characters emitted by ACIA are routed directly into the virtual ESP8266 modem, while incoming ESP8266 bytes are pulled one byte at a time via `ESP8266::TryPopRxByte()` with `RDRF` virtual flow control (`acia.CanReceive()`) and `baudDelay` frame pacing to prevent 6551 receiver overruns during large network transfers or CPU interrupts.
 
 ---
 
 ## Memory Bus Architecture (`Hardware::Bus`)
 
-The [`Hardware::Bus`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Bus.h) class orchestrates the entire 16-bit address space (65,536 bytes) with high performance and zero unnecessary abstractions.
+The [`Hardware::Bus`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Bus.h) class orchestrates the entire 16-bit address space (65,536 bytes) with high performance and zero unnecessary abstractions.
 
 ```
 +-------------------------------------------------------------------+
@@ -289,10 +300,11 @@ inline Byte Bus::Read(Word address) {
 
 - **99%+ of memory operations** (RAM variables, zero page, stack, ROM instructions) resolve with a single pointer addition and dereference (`memoryBase[address & 0xFF]`).
 - **Read-Only Protection**: For ROM pages, `pageWriteMap[page]` is set to `nullptr`. Any write attempt to ROM bypasses the fast path and is silently ignored or intercepted by the fallback table without corrupting memory.
+- **64-Byte Cache-Line Alignment**: `Emulator` aligns its hot `CPU` member on a 64-byte boundary (`alignas(64) CPU cpu;`), while [`Hardware::RAM`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Memory/RAM.h) and [`Hardware::ROM`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Memory/ROM.h) allocate their 32 KB backing arrays with `std::align_val_t{64}` via a custom `AlignedDeleter` (`std::unique_ptr<Byte[], AlignedDeleter>`).
 
 ### Device Registration & Conflict Resolution
 
-Peripherals implement the [`IBusDevice`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/IBusDevice.h) interface:
+Peripherals implement the [`IBusDevice`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/IBusDevice.h) interface:
 
 ```cpp
 class IBusDevice : public ISerializable {
@@ -330,23 +342,28 @@ Virtual devices:
 - Appear in the GUI debugger's Memory Layout window.
 - Participate in state serialization and queryable enabled status.
 
-### Global Write Hooks
+### Direct Watchpoint Target & Atomic Breakpoint Bitmasks
 
-The bus supports attaching arbitrary write listener callbacks:
+Instead of invoking type-erased `std::function` callbacks on every write, [`Hardware::Bus`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Bus.h) holds a direct pointer `Hardware::BreakpointManager* watchpointTarget` configured via `SetWatchpointTarget(target)`:
 
 ```cpp
-bus.AddGlobalWriteHook([](Word address, Byte data) {
-    // Invoked on memory writes when debug hooks are active
-});
+if constexpr (Debug) {
+    lastAddress = address;
+    lastData = data;
+    lastRw = false;
+    if (watchpointTarget != nullptr) {
+        watchpointTarget->NotifyWrite(address, data);
+    }
+}
 ```
 
-This mechanism powers memory watchpoints in `BreakpointManager` and cycle-accurate tracing in `LogicAnalyzer`.
+Inside [`Hardware::BreakpointManager`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointManager.h), hot read-mostly state is `alignas(64)`-isolated from `bpMutex` and mutated vectors, maintaining two **1024-word atomic bitmasks** (`std::array<std::atomic<uint64_t>, 1024> pcBreakpointMask` and `watchpointWriteMask`) covering the full 64 KB address space (64 addresses per `uint64_t`). Both `IsPCBreakpoint(address)` and `NotifyWrite(address, value)` check `(mask[address >> 6].load(std::memory_order_relaxed) & (1ULL << (address & 63U))) != 0` lock-free in O(1), acquiring `bpMutex` only on matching addresses or complex condition expressions.
 
 ---
 
 ## Telemetry, CDL & Profiling Subsystems
 
-The [`BusTelemetry`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BusTelemetry.h) structure aggregates profiling and instrumentation metrics with zero overhead when disabled:
+The [`BusTelemetry`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BusTelemetry.h) structure aggregates profiling and instrumentation metrics with zero overhead when disabled:
 
 ### Code-Data-Log (CDL) Engine
 
@@ -384,6 +401,18 @@ To visualize instantaneous memory activity, the bus maintains atomic heat tables
   ```
 - Periodically, the GUI thread calls `bus.DecayHeatmap(amount)` (typically `amount = 2` or `4`), decaying active cells toward `0`.
 - Cells are rendered in the Hex Editor with color-coded luminescence (e.g., bright green for reads, bright red for writes), visually exposing stack activity, zero-page variables, and loop buffers.
+
+### Lock-Free Logic Analyzer (`LogicAnalyzer`)
+
+[`Hardware::LogicAnalyzer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/LogicAnalyzer.h) captures cycle-by-cycle bus and peripheral pin states (`LogicSample`, 16 bytes each) into a lock-free 4096-entry circular buffer (`BUFFER_SIZE = 4096`, power-of-two masked):
+- **Producer Publication (`RecordSample`)**: Writes `buffer[idx & (BUFFER_SIZE - 1)]` first, then advances `alignas(64) std::atomic<uint64_t> writeIndex` with `std::memory_order_release` (`frozen` sits on its own `alignas(64)` cache line).
+- **Consumer Snapshot (`CopyRecentSamples`)**: Loads `writeIndex` with `std::memory_order_acquire` and copies up to `out.size()` recent samples into `std::span<LogicSample> out` via at most two contiguous `std::copy_n` slices across the ring wraparound.
+
+### Lock-Free SPSC Ring Buffer (`SPSCQueue`)
+
+[`Hardware::SPSCQueue<T, N>`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SPSCQueue.h) (also aliased as `Core::SPSCQueue`) provides wait-free single-producer/single-consumer queuing (e.g., audio/event streaming):
+- **Cache-Line Isolation**: Places `tail` + `cachedHead`, `head` + `cachedTail`, and `buffer` on separate `alignas(64)` cache lines to eliminate false sharing, using `cachedHead`/`cachedTail` to avoid cross-core atomic loads on the common path.
+- **Power-of-2 Bitmasking**: `next_index()` selects `(idx + 1) & (N - 1)` at compile time via `if constexpr (std::has_single_bit(N))` (falling back to `(idx + 1) % N` otherwise).
 
 ---
 

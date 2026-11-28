@@ -1,7 +1,8 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -9,13 +10,13 @@
 namespace Core {
 
 struct SnapshotDelta {
-    struct Chunk {
+    struct Run {
         uint32_t offset = 0;
-        std::vector<uint8_t> xorData;
+        uint32_t length = 0;
     };
-    std::vector<Chunk> chunks;
+    std::vector<uint8_t> xorBlob;
+    std::vector<Run> runs;
     std::string fullState;
-    bool isKeyframe = false;
     uint64_t totalCycles = 0;
     uint64_t totalInstructions = 0;
 };
@@ -28,30 +29,40 @@ public:
                                        uint64_t instructions);
     static void ApplyXORDiff(std::string& state, const SnapshotDelta& delta);
 
-    void PushState(std::string currentStateStr, uint64_t currentCycles, uint64_t currentInstructions);
-    void PushPreStepState(std::string currentStateStr, uint64_t currentCycles, uint64_t currentInstructions);
+    void PushState(std::string& currentStateStr, uint64_t currentCycles, uint64_t currentInstructions);
+    void PushPreStepState(std::string& currentStateStr, uint64_t currentCycles, uint64_t currentInstructions);
     bool PopRewind(std::string& outState, uint64_t& outCycles, uint64_t& outInstructions);
 
-    [[nodiscard]] bool CanRewind() const;
+    [[nodiscard]] bool CanRewind() const noexcept;
     void Clear();
 
     void SetEnabled(bool enabled);
-    [[nodiscard]] bool IsEnabled() const { return rewindSnapshotsEnabled; }
+    [[nodiscard]] bool IsEnabled() const noexcept { return rewindSnapshotsEnabled.load(std::memory_order_relaxed); }
 
-    void SetInterval(int n);
-    [[nodiscard]] int GetInterval() const { return rewindInterval; }
+    void SetInterval(int n) noexcept;
+    [[nodiscard]] int GetInterval() const noexcept { return rewindInterval.load(std::memory_order_relaxed); }
 
-    bool ShouldCaptureOnSlice();
+    bool ShouldCaptureOnSlice() noexcept;
 
 private:
-    std::deque<SnapshotDelta> rewindBuffer;
+    void PushDeltaLocked(SnapshotDelta&& delta, std::string& currentStateStr, std::string& prevState,
+                         uint64_t currentCycles, uint64_t currentInstructions);
+
+    static constexpr size_t MAX_REWIND_STATES = 600;
+
+    std::array<SnapshotDelta, MAX_REWIND_STATES> rewindBuffer{};
+    size_t head = 0;
+    size_t count = 0;
+    uint64_t stateEpoch = 0;
+
     std::string lastCapturedState;
     uint64_t lastCapturedCycles = 0;
     uint64_t lastCapturedInstructions = 0;
     mutable std::mutex rewindMutex;
-    static constexpr size_t MAX_REWIND_STATES = 600;
-    int rewindInterval = 1;
-    bool rewindSnapshotsEnabled = true;
+
+    std::atomic<int> rewindInterval{1};
+    std::atomic<bool> rewindSnapshotsEnabled{true};
+    std::atomic<bool> canRewind{false};
     int rewindSliceCounter = 0;
 };
 

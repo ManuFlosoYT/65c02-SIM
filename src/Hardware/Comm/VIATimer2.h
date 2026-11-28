@@ -12,26 +12,26 @@ struct VIATimer2 {
     Word t2l = 0xFFFF;
     bool t2_interrupt_armed = false;
 
-    inline void Reset() {
+    constexpr void Reset() noexcept {
         t2c = 0xFFFF;
         t2l = 0xFFFF;
         t2_interrupt_armed = false;
     }
 
-    [[nodiscard]] inline Byte ReadLow() const { return static_cast<Byte>(t2c & 0xFF); }
-    [[nodiscard]] inline Byte ReadHigh() const { return static_cast<Byte>(t2c >> 8); }
+    [[nodiscard]] constexpr Byte ReadLow() const noexcept { return static_cast<Byte>(t2c & 0xFF); }
+    [[nodiscard]] constexpr Byte ReadHigh() const noexcept { return static_cast<Byte>(t2c >> 8); }
 
-    inline void WriteLow(Byte data) {
+    constexpr void WriteLow(Byte data) noexcept {
         t2l = (t2l & 0xFF00) | data;
     }
 
-    inline void WriteHigh(Byte data) {
+    constexpr void WriteHigh(Byte data) noexcept {
         t2l = (static_cast<Word>(data) << 8) | (t2l & 0xFF);
         t2c = t2l;
         t2_interrupt_armed = true;
     }
 
-    inline void Clock() {
+    constexpr void Clock() noexcept {
         t2c--;
     }
 
@@ -40,7 +40,7 @@ struct VIATimer2 {
         bool interruptTriggered = false;
     };
 
-    inline TickResult Clock(Byte acr) {
+    constexpr TickResult Clock(Byte acr) noexcept {
         TickResult result;
         if ((acr & 0x20) == 0) {
             t2c--;
@@ -52,7 +52,7 @@ struct VIATimer2 {
                 }
 
                 Byte sr_mode = (acr >> 2) & 0x07;
-                if (sr_mode == 1 || sr_mode == 4 || sr_mode == 5) {
+                if (((0x32U >> sr_mode) & 1U) != 0) {
                     t2c = t2l;
                 }
             }
@@ -60,7 +60,7 @@ struct VIATimer2 {
         return result;
     }
 
-    inline TickResult PulsePB6(Byte acr) {
+    constexpr TickResult PulsePB6(Byte acr) noexcept {
         TickResult result;
         t2c--;
         if (t2c == 0xFFFF) [[unlikely]] {
@@ -71,7 +71,7 @@ struct VIATimer2 {
             }
 
             Byte sr_mode = (acr >> 2) & 0x07;
-            if (sr_mode == 1 || sr_mode == 4 || sr_mode == 5) {
+            if (((0x32U >> sr_mode) & 1U) != 0) {
                 t2c = t2l;
             }
         }

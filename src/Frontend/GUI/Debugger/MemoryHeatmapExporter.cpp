@@ -30,14 +30,14 @@ void MemoryHeatmapExporter::UpdateTexture(Control::AppState& state,
     }
 
     if (maxAccess > 0) {
-        float logMax = std::log(static_cast<float>(maxAccess) + 1.0F);
+        const float invLogMax255 = 255.0F / std::log(static_cast<float>(maxAccess) + 1.0F);
         for (std::size_t i = 0; i < readCounts.size(); i++) {
-            std::size_t idx = i * 3U;
-            float rIntensity = std::log(static_cast<float>(writeCounts[i]) + 1.0F) / logMax;
-            float bIntensity = std::log(static_cast<float>(readCounts[i]) + 1.0F) / logMax;
-            pixels[idx + 0] = static_cast<unsigned char>(rIntensity * 255.0F);
+            const std::size_t idx = i * 3U;
+            const uint32_t w = writeCounts[i];
+            const uint32_t r = readCounts[i];
+            pixels[idx + 0] = (w > 0) ? static_cast<unsigned char>(std::log(static_cast<float>(w) + 1.0F) * invLogMax255) : 0;
             pixels[idx + 1] = 0;
-            pixels[idx + 2] = static_cast<unsigned char>(bIntensity * 255.0F);
+            pixels[idx + 2] = (r > 0) ? static_cast<unsigned char>(std::log(static_cast<float>(r) + 1.0F) * invLogMax255) : 0;
         }
     } else {
         std::fill(pixels.begin(), pixels.end(), 0);

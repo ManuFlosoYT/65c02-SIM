@@ -110,7 +110,7 @@ microDOS uses a specialized memory layout designed to maximize application memor
 
 Applications call operating system functions through an indirect Jump Table located at `$FF90` in Kernel ROM. When using the LLVM-MOS toolchain, these symbols are linked automatically via `tools/linker/generate_app_link_ld.py`.
 
-The header file [`sdk/microdos/Libs/app-bios.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/microdos/Libs/app-bios.h) exposes C prototypes for all 35 jump table entries:
+The header file [`sdk/microdos/Libs/app-bios.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/microdos/Libs/app-bios.h) exposes C prototypes for all 35 jump table entries:
 
 | Address | Function Symbol | Prototype / Signature | Description |
 |---|---|---|---|
@@ -230,7 +230,7 @@ sid_set_filter_cutoff(cutoff);       // Configure analog filter cutoff
 3. **16x16 Application Icons:** Reads the 16-byte `.app` header. If flag bit 1 (`APP_FLAG_HAS_ICON = 0x02`) is set, reads 256 bytes from offset 16 in the file directly into the VRAM rectangular window (`.header.1_icon`).
 4. **Desktop Exclusion Flag:** Applications compiled with `MICRODOS_NO_DESKTOP()` (e.g. headless utilities like `cat`, `rm`, `nano`) set flag bit 2 (`APP_FLAG_NO_DESKTOP = 0x04`). `DESKTOP.SYS` filters these out during directory scan.
 5. **5x5 & 3x5 Bitmap Font Rendering Engine:**
-   - Powered by [`sdk/microdos/Libs/Font5x5.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/microdos/Libs/Font5x5.h) and [`sdk/microdos/Libs/Font3x5.h`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/microdos/Libs/Font3x5.h).
+   - Powered by [`sdk/microdos/Libs/Font5x5.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/microdos/Libs/Font5x5.h) and [`sdk/microdos/Libs/Font3x5.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/microdos/Libs/Font3x5.h).
    - **Glyph Bitmaps:** Each character in `Font5x5.h` consists of a 5x5 pixel matrix encoded across 5 bytes (`FONT_5X5_GLYPHS[95][5]`), covering 95 standard printable ASCII characters (ASCII 32 `' '` through 126 `'~'`).
    - **Spacing & Stride:** Fixed 6-pixel horizontal stride (`FONT_STRIDE_X = 6`) and 6-pixel vertical stride (`FONT_STRIDE_Y = 6`) to maintain clean text separation.
    - **Rendering API:**
@@ -370,7 +370,7 @@ All applications are located in `sdk/microdos/Apps/` and compiled to `/bin/*.app
 ## 8. Developer Tutorial: Writing and Packaging a microDOS App
 
 ### Application Header Structure
-Every `.app` binary begins with a 16-byte base header defined in [`sdk/linker/App-Runtime.s`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/linker/App-Runtime.s):
+Every `.app` binary begins with a 16-byte base header defined in [`sdk/linker/App-Runtime.s`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/linker/App-Runtime.s):
 
 ```c
 struct AppHeader {
@@ -422,7 +422,7 @@ int main(void) {
 ```
 
 #### 2. Optional: Add a Custom 16x16 Icon
-Place any 16x16 image (`hello.png`, `hello.bmp`, or `hello.webp`) in `sdk/microdos/Apps/`. The build script will automatically convert it using [`tools/microDOS/image_to_icon.py`](file:///home/manu/Documents/GitHub/65c02-SIM/tools/microDOS/image_to_icon.py) and link it into `.header.1_icon`.
+Place any 16x16 image (`hello.png`, `hello.bmp`, or `hello.webp`) in `sdk/microdos/Apps/`. The build script will automatically convert it using [`tools/microDOS/image_to_icon.py`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/microDOS/image_to_icon.py) and link it into `.header.1_icon`.
 
 If the app should not appear in the graphical desktop, add this macro to the top of the file:
 ```c
@@ -430,7 +430,7 @@ MICRODOS_NO_DESKTOP();
 ```
 
 #### 3. Compile the Application
-Use [`sdk/scripts/compile-bin.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/compile-bin.sh) with the `--microDOS` flag:
+Use [`sdk/scripts/compile-bin.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/compile-bin.sh) with the `--microDOS` flag:
 
 ```bash
 ./sdk/scripts/compile-bin.sh hello --microDOS

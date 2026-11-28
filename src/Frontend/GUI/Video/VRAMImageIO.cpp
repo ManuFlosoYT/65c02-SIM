@@ -17,15 +17,41 @@
 
 namespace GUI {
 
+namespace {
+
+struct RGBTriple {
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+};
+
+constexpr std::array<RGBTriple, 64> BuildVramPaletteLut() noexcept {
+    std::array<RGBTriple, 64> lut{};
+    for (size_t i = 0; i < 64; ++i) {
+        lut[i] = RGBTriple{
+            static_cast<uint8_t>(((i >> 4U) & 0x03U) * 85U),
+            static_cast<uint8_t>(((i >> 2U) & 0x03U) * 85U),
+            static_cast<uint8_t>((i & 0x03U) * 85U),
+        };
+    }
+    return lut;
+}
+
+}  // namespace
+
 void VRAMImageIO::ConvertVRAMToRGB(const Hardware::GPU& gpu, uint8_t* dst) {
-    for (size_t yIndex = 0; yIndex < Hardware::GPU::VRAM_HEIGHT; yIndex++) {
-        for (size_t xIndex = 0; xIndex < Hardware::GPU::VRAM_WIDTH; xIndex++) {
-            size_t idx = (yIndex * Hardware::GPU::VRAM_WIDTH + xIndex) * 3;
-            uint8_t val = gpu.GetVRAM().at(yIndex).at(xIndex);
-            dst[idx + 0] = ((val >> 4) & 0x03) * 85;
-            dst[idx + 1] = ((val >> 2) & 0x03) * 85;
-            dst[idx + 2] = (val & 0x03) * 85;
-        }
+    static constexpr auto kPaletteLut = BuildVramPaletteLut();
+    static constexpr size_t kPixelCount =
+        static_cast<size_t>(Hardware::GPU::VRAM_WIDTH) * Hardware::GPU::VRAM_HEIGHT;
+    static_assert(sizeof(Hardware::GPU::VRAMBuffer) == kPixelCount);
+
+    const auto& frame = gpu.AcquireLatestFrame();
+    const Hardware::Byte* src = frame[0].data();
+    for (size_t i = 0; i < kPixelCount; ++i) {
+        const RGBTriple c = kPaletteLut[src[i] & 0x3FU];
+        dst[i * 3U + 0U] = c.r;
+        dst[i * 3U + 1U] = c.g;
+        dst[i * 3U + 2U] = c.b;
     }
 }
 

@@ -5,7 +5,7 @@
 
 namespace GUI {
 
-void SIDAudioAnalyzer::ComputeFFT(std::vector<std::complex<float>>& a) {
+void SIDAudioAnalyzer::ComputeFFT(std::span<std::complex<float>> a) {
     const size_t n = a.size();
     for (size_t i = 1, j = 0; i < n; ++i) {
         size_t bit = n >> 1U;
@@ -130,10 +130,18 @@ void SIDAudioAnalyzer::ProcessFFT(const Hardware::SID& sid, std::array<float, NU
     std::array<float, FFT_SIZE> samples{};
     sid.GetAudioSnapshot(samples);
 
-    std::vector<std::complex<float>> fftData(FFT_SIZE);
+    static const std::array<float, FFT_SIZE> hannWindow = []() {
+        std::array<float, FFT_SIZE> w{};
+        for (size_t i = 0; i < FFT_SIZE; ++i) {
+            w.at(i) = 0.5F * (1.0F - std::cos(2.0F * std::numbers::pi_v<float> * static_cast<float>(i) /
+                                              static_cast<float>(FFT_SIZE - 1U)));
+        }
+        return w;
+    }();
+
+    std::array<std::complex<float>, FFT_SIZE> fftData{};
     for (size_t i = 0; i < FFT_SIZE; ++i) {
-        float window = 0.5F * (1.0F - std::cos(2.0F * std::numbers::pi_v<float> * static_cast<float>(i) / (FFT_SIZE - 1.0F)));
-        fftData[i] = std::complex<float>(samples.at(i) * window, 0.0F);
+        fftData.at(i) = std::complex<float>(samples.at(i) * hannWindow.at(i), 0.0F);
     }
     ComputeFFT(fftData);
 
@@ -183,11 +191,24 @@ SIDAudioAnalyzer::FilterResponse SIDAudioAnalyzer::ComputeFilterResponse(uint16_
     const double omega0 = 2.0 * std::numbers::pi * cutoffHz;
     const double omega0_sq = omega0 * omega0;
 
+    struct FilterFreqPoint {
+        double omega = 0.0;
+        double omegaSq = 0.0;
+    };
+    static const std::array<FilterFreqPoint, FILTER_POINTS> freqTable = []() {
+        std::array<FilterFreqPoint, FILTER_POINTS> tbl{};
+        for (size_t i = 0; i < FILTER_POINTS; ++i) {
+            const double t = static_cast<double>(i) / 99.0;
+            const double f = 20.0 * std::pow(1000.0, t);
+            const double omega = 2.0 * std::numbers::pi * f;
+            tbl.at(i) = {.omega = omega, .omegaSq = omega * omega};
+        }
+        return tbl;
+    }();
+
     for (size_t i = 0; i < FILTER_POINTS; ++i) {
-        const double t = static_cast<double>(i) / 99.0;
-        const double f = 20.0 * std::pow(1000.0, t);
-        const double omega = 2.0 * std::numbers::pi * f;
-        const double omega_sq = omega * omega;
+        const double omega = freqTable.at(i).omega;
+        const double omega_sq = freqTable.at(i).omegaSq;
         const double termD = (omega0 * omega) / filterQ;
         const double denomDiff = omega0_sq - omega_sq;
         const double denom = std::max(1e-9, std::sqrt((denomDiff * denomDiff) + (termD * termD)));

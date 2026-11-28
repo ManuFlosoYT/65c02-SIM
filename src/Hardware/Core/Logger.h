@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <format>
 #include <fstream>
@@ -71,13 +72,19 @@ public:
     void ClearSinks();
     void SetFileSink(const std::string& path);
 
-    [[nodiscard]] bool ShouldLog(LogLevel level) const noexcept;
+    [[nodiscard]] inline bool ShouldLog(LogLevel level) const noexcept {
+        if (m_mode.load(std::memory_order_relaxed) == LogMode::Discard) {
+            return false;
+        }
+        const auto currentLevel = m_level.load(std::memory_order_relaxed);
+        return currentLevel != LogLevel::Off && level >= currentLevel;
+    }
     void Log(LogLevel level, std::string_view message);
     void Flush();
 
     template <typename... Args>
     void LogFormat(LogLevel level, std::format_string<Args...> fmt, Args&&... args) {
-        if (!ShouldLog(level)) {
+        if (!ShouldLog(level)) [[likely]] {
             return;
         }
         Log(level, std::format(fmt, std::forward<Args>(args)...));
@@ -143,9 +150,9 @@ private:
     Logger(const Logger&) = delete;
     Logger& operator=(const Logger&) = delete;
 
-    mutable std::mutex m_mutex;
-    LogLevel m_level{LogLevel::Info};
-    LogMode m_mode{LogMode::Discard};
+    alignas(64) std::atomic<LogLevel> m_level{LogLevel::Info};
+    std::atomic<LogMode> m_mode{LogMode::Discard};
+    alignas(64) mutable std::mutex m_mutex;
     std::vector<std::shared_ptr<ILogSink>> m_sinks;
 };
 

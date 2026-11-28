@@ -1,8 +1,7 @@
 #include "Hardware/Core/SubroutineProfiler.h"
 
 #include <algorithm>
-#include <array>
-#include <cstdio>
+#include <format>
 #include <unordered_map>
 #include <utility>
 
@@ -10,22 +9,41 @@
 
 namespace Hardware {
 
-std::shared_ptr<FlameGraphNode> FlameGraphNode::FindOrAddChild(uint16_t childAddr, const std::string& childName,
+std::shared_ptr<FlameGraphNode> FlameGraphNode::FindOrAddChild(uint16_t childAddr, std::string_view childName,
                                                                bool interrupt) {
     for (const auto& child : children) {
         if (child && child->address == childAddr && child->isInterrupt == interrupt) {
             if (!childName.empty() && (child->name.empty() || (child->name[0] == '$' && childName[0] != '$'))) {
-                child->name = childName;
+                child->name.assign(childName);
             }
             return child;
         }
     }
     auto newChild = std::make_shared<FlameGraphNode>();
     newChild->address = childAddr;
-    newChild->name = childName;
+    newChild->name.assign(childName);
     newChild->isInterrupt = interrupt;
     children.push_back(newChild);
     return newChild;
+}
+
+FlameGraphNode* SubroutineProfiler::FindOrCreateChild(FlameGraphNode* parent, uint16_t childAddr, bool interrupt,
+                                                      std::string_view explicitName) {
+    for (const auto& child : parent->children) {
+        if (child && child->address == childAddr && child->isInterrupt == interrupt) {
+            if (!explicitName.empty() && (child->name.empty() || (child->name[0] == '$' && explicitName[0] != '$'))) {
+                child->name.assign(explicitName);
+            }
+            return child.get();
+        }
+    }
+    auto newChild = std::make_shared<FlameGraphNode>();
+    newChild->address = childAddr;
+    newChild->name = explicitName.empty() ? ResolveName(childAddr) : std::string(explicitName);
+    newChild->isInterrupt = interrupt;
+    FlameGraphNode* ptr = newChild.get();
+    parent->children.push_back(std::move(newChild));
+    return ptr;
 }
 
 SubroutineProfiler::SubroutineProfiler() {
@@ -38,14 +56,12 @@ void SubroutineProfiler::SetEnabled(bool isEnabled) {
     enabled.store(isEnabled, std::memory_order_release);
 }
 
-bool SubroutineProfiler::IsEnabled() const { return enabled.load(std::memory_order_acquire); }
-
 void SubroutineProfiler::Clear() {
     std::lock_guard<std::mutex> lock(profilerMutex);
     root = std::make_shared<FlameGraphNode>();
     root->name = "Root";
-    callStack.clear();
-    overflowDepth = 0;
+    callStackDepth = 0;
+    overflowDepth.store(0, std::memory_order_relaxed);
     pageCrossTracker.ClearAlerts();
     lastCycle = 0;
 }
@@ -59,7 +75,12 @@ void SubroutineProfiler::ClearPageCrossAlerts() {
 
 void SubroutineProfiler::SetSymbolTable(const Control::SymbolTable* symTable) {
     std::lock_guard<std::mutex> lock(profilerMutex);
+    const size_t symCount = symTable != nullptr ? symTable->GetSymbolCount() : 0;
+    if (symTable == symbolTable && (symTable == nullptr || symCount == lastSymCount)) {
+        return;
+    }
     symbolTable = symTable;
+    lastSymCount = symCount;
     if (symbolTable != nullptr && root != nullptr) {
         auto updateNames = [&](auto& self, const std::shared_ptr<FlameGraphNode>& node, size_t depth = 0) -> void {
             if (!node || depth > MAX_CALL_STACK_DEPTH) {
@@ -97,16 +118,15 @@ void SubroutineProfiler::OnJSR(uint16_t targetAddr, uint16_t returnAddr, uint64_
     }
     lastCycle = std::max(lastCycle, currentCycle);
 
-    if (callStack.size() >= MAX_CALL_STACK_DEPTH) {
-        overflowDepth++;
+    if (callStackDepth >= MAX_CALL_STACK_DEPTH) {
+        overflowDepth.store(overflowDepth.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         return;
     }
 
-    std::string name = ResolveName(targetAddr);
-    auto parent = callStack.empty() ? root : callStack.back().node;
-    auto node = parent->FindOrAddChild(targetAddr, name, false);
+    FlameGraphNode* parent = callStackDepth == 0 ? root.get() : callStack[callStackDepth - 1].node;
+    FlameGraphNode* node = FindOrCreateChild(parent, targetAddr, false);
     node->callCount++;
-    callStack.push_back({node, currentCycle, 0, returnAddr, false});
+    callStack[callStackDepth++] = {node, currentCycle, 0, returnAddr, false};
 }
 
 void SubroutineProfiler::OnRTS(uint64_t currentCycle) {
@@ -118,8 +138,9 @@ void SubroutineProfiler::OnRTS(uint64_t currentCycle) {
         return;
     }
     lastCycle = std::max(lastCycle, currentCycle);
-    if (overflowDepth > 0) {
-        overflowDepth--;
+    const size_t overflow = overflowDepth.load(std::memory_order_relaxed);
+    if (overflow > 0) {
+        overflowDepth.store(overflow - 1, std::memory_order_relaxed);
         return;
     }
     PopFrame(currentCycle);
@@ -135,16 +156,15 @@ void SubroutineProfiler::OnBRK(uint16_t vectorAddr, uint16_t pc, uint64_t curren
     }
     lastCycle = std::max(lastCycle, currentCycle);
 
-    if (callStack.size() >= MAX_CALL_STACK_DEPTH) {
-        overflowDepth++;
+    if (callStackDepth >= MAX_CALL_STACK_DEPTH) {
+        overflowDepth.store(overflowDepth.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         return;
     }
 
-    std::string name = ResolveName(vectorAddr);
-    auto parent = callStack.empty() ? root : callStack.back().node;
-    auto node = parent->FindOrAddChild(vectorAddr, name, true);
+    FlameGraphNode* parent = callStackDepth == 0 ? root.get() : callStack[callStackDepth - 1].node;
+    FlameGraphNode* node = FindOrCreateChild(parent, vectorAddr, true);
     node->callCount++;
-    callStack.push_back({node, currentCycle, 0, pc, true});
+    callStack[callStackDepth++] = {node, currentCycle, 0, pc, true};
 }
 
 void SubroutineProfiler::OnRTI(uint64_t currentCycle) {
@@ -156,14 +176,15 @@ void SubroutineProfiler::OnRTI(uint64_t currentCycle) {
         return;
     }
     lastCycle = std::max(lastCycle, currentCycle);
-    if (overflowDepth > 0) {
-        overflowDepth--;
+    const size_t overflow = overflowDepth.load(std::memory_order_relaxed);
+    if (overflow > 0) {
+        overflowDepth.store(overflow - 1, std::memory_order_relaxed);
         return;
     }
     PopFrame(currentCycle);
 }
 
-void SubroutineProfiler::OnInterrupt(uint16_t vectorAddr, uint64_t currentCycle, const std::string& name) {
+void SubroutineProfiler::OnInterrupt(uint16_t vectorAddr, uint64_t currentCycle, std::string_view name) {
     if (!enabled.load(std::memory_order_relaxed)) {
         return;
     }
@@ -173,16 +194,15 @@ void SubroutineProfiler::OnInterrupt(uint16_t vectorAddr, uint64_t currentCycle,
     }
     lastCycle = std::max(lastCycle, currentCycle);
 
-    if (callStack.size() >= MAX_CALL_STACK_DEPTH) {
-        overflowDepth++;
+    if (callStackDepth >= MAX_CALL_STACK_DEPTH) {
+        overflowDepth.store(overflowDepth.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         return;
     }
 
-    std::string handlerName = name.empty() ? ResolveName(vectorAddr) : name;
-    auto parent = callStack.empty() ? root : callStack.back().node;
-    auto node = parent->FindOrAddChild(vectorAddr, handlerName, true);
+    FlameGraphNode* parent = callStackDepth == 0 ? root.get() : callStack[callStackDepth - 1].node;
+    FlameGraphNode* node = FindOrCreateChild(parent, vectorAddr, true, name);
     node->callCount++;
-    callStack.push_back({node, currentCycle, 0, 0, true});
+    callStack[callStackDepth++] = {node, currentCycle, 0, 0, true};
 }
 
 void SubroutineProfiler::OnPageCross(uint16_t pc, uint16_t baseAddr, uint16_t effectiveAddr) {
@@ -195,9 +215,9 @@ void SubroutineProfiler::OnPageCross(uint16_t pc, uint16_t baseAddr, uint16_t ef
     }
 
     uint16_t subAddr = 0;
-    std::string subName = "Root";
-    if (!callStack.empty()) {
-        auto& activeNode = callStack.back().node;
+    std::string_view subName = "Root";
+    if (callStackDepth > 0) {
+        FlameGraphNode* activeNode = callStack[callStackDepth - 1].node;
         activeNode->pageCrossPenalties++;
         subAddr = activeNode->address;
         subName = activeNode->name;
@@ -209,19 +229,18 @@ void SubroutineProfiler::OnPageCross(uint16_t pc, uint16_t baseAddr, uint16_t ef
 }
 
 void SubroutineProfiler::PopFrame(uint64_t currentCycle) {
-    if (callStack.empty()) {
+    if (callStackDepth == 0) {
         return;
     }
-    CallFrame frame = callStack.back();
-    callStack.pop_back();
+    const CallFrame frame = callStack[--callStackDepth];
 
     uint64_t duration = (currentCycle >= frame.startCycle) ? (currentCycle - frame.startCycle) : 0;
     frame.node->totalCycles += duration;
     uint64_t childDuration = std::min(frame.childCycles, duration);
     frame.node->selfCycles += (duration - childDuration);
 
-    if (!callStack.empty()) {
-        callStack.back().childCycles += duration;
+    if (callStackDepth > 0) {
+        callStack[callStackDepth - 1].childCycles += duration;
     }
 }
 
@@ -270,9 +289,9 @@ SubroutineProfiler::Snapshot SubroutineProfiler::GetSnapshot() const {
 
     uint64_t currentCycle = lastCycle;
     uint64_t activeChildElapsed = 0;
-    for (auto it = callStack.rbegin(); it != callStack.rend(); ++it) {
-        const auto& frame = *it;
-        auto mapIt = nodeMap.find(frame.node.get());
+    for (size_t i = callStackDepth; i > 0; --i) {
+        const auto& frame = callStack[i - 1];
+        auto mapIt = nodeMap.find(frame.node);
         if (mapIt != nodeMap.end() && mapIt->second && currentCycle >= frame.startCycle) {
             uint64_t elapsed = currentCycle - frame.startCycle;
             uint64_t childDuration = frame.childCycles + activeChildElapsed;
@@ -313,9 +332,7 @@ std::string SubroutineProfiler::ResolveName(uint16_t addr) const {
             return sym->name;
         }
     }
-    std::array<char, 6> buf{};
-    std::snprintf(buf.data(), buf.size(), "$%04X", addr);
-    return std::string(buf.data());
+    return std::format("${:04X}", addr);
 }
 
 }  // namespace Hardware

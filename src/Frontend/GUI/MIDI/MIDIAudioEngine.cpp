@@ -12,6 +12,7 @@ void MIDIAudioEngine::EnsureSIDReady(Control::AppState& state) {
         return;
     }
     state.backend->Pause();
+    state.backend->WaitUntilSafeToMutate();
     Hardware::SID& sid = state.backend->GetSID();
     if (!sid.IsSoundEnabled()) {
         sid.EnableSound(true);
@@ -20,7 +21,6 @@ void MIDIAudioEngine::EnsureSIDReady(Control::AppState& state) {
     constexpr double CLOCK_NTSC_HZ = 1000000.0;
     constexpr double CLOCK_PAL_HZ = 985248.0;
     const double sidClock = synth_.IsNTSC() ? CLOCK_NTSC_HZ : CLOCK_PAL_HZ;
-    sid.SetClockRate(sidClock);
     sid.SetCpuClockRate(sidClock);
     if (synth_.GetRegCache(0x18) == -1) {
         synth_.WriteReg(sid, 0x18, 0x0F, true);
@@ -37,7 +37,7 @@ void MIDIAudioEngine::TriggerAuditionNote(Control::AppState& state, int channel,
     EnsureSIDReady(state);
     Hardware::SID& sid = state.backend->GetSID();
 
-    const SIDPatchParams params =
+    const SIDPatchParams& params =
         MIDISoundBank::GetInstrumentParams(program, channel, note, velocity, sid.GetModel(), customWaveOverride);
 
     int voiceIdx = 0;
@@ -152,7 +152,7 @@ void MIDIAudioEngine::Update(Control::AppState& state, const MIDIProject& projec
         remainingSec -= stepSec;
 
         if (transport_.IsPlaying()) {
-            transport_.AdvanceStep(sid, project, stepSec, synth_);
+            transport_.AdvanceStep(sid, project, stepSec, synth_, mainChannel, bassChannel);
         }
 
         if (auditionActive_) {

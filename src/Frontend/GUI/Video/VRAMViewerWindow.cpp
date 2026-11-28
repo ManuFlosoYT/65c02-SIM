@@ -143,7 +143,10 @@ static void DrawVRAMControls(AppState& state) {
         ImGui::SameLine();
         ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
 
-        Byte val = state.backend ? state.backend->GetGPU().GetVRAM().at(static_cast<size_t>(selectedPixelY)).at(static_cast<size_t>(selectedPixelX)) : Byte{0};
+        Byte val = state.backend
+                       ? state.backend->GetGPU().AcquireLatestFrame()[static_cast<size_t>(selectedPixelY)]
+                                                                     [static_cast<size_t>(selectedPixelX)]
+                       : Byte{0};
         ImVec4 col = VRAMColorToRGBA(val);
 
         bool isMapped = false;
@@ -175,11 +178,9 @@ void ForceRefreshVRAM(AppState& state) {
     }
     GPU& gpu = state.backend->GetGPU();
     std::array<unsigned char, static_cast<size_t>(GPU::VRAM_HEIGHT) * static_cast<size_t>(GPU::VRAM_WIDTH) * 3>
-        pixels{};
+        pixels;
     VRAMImageIO::ConvertVRAMToRGB(gpu, pixels.data());
     glBindTexture(GL_TEXTURE_2D, state.render.vramTexture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
     glBindTexture(GL_TEXTURE_2D, 0);
 }
@@ -188,10 +189,10 @@ static void DrawRasterBeamOverlay(AppState& state, ImVec2 imgMin, int scale, flo
     if (!state.backend) {
         return;
     }
-    const GPU& gpu = state.backend->GetGPU();
-    uint16_t beamX = gpu.GetPixelX();
-    uint16_t beamY = gpu.GetPixelY();
-    bool isBlanking = gpu.IsInBlankingInterval();
+    const GPU::BeamSnapshot beam = state.backend->GetGPU().GetBeamSnapshot();
+    const uint32_t beamX = beam.pixelX;
+    const uint32_t beamY = beam.pixelY;
+    const bool isBlanking = beam.isBlanking;
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     float scaleF = static_cast<float>(scale);
@@ -285,6 +286,7 @@ void DrawVRAMViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, fl
         ReleaseGPUResources(state);
         return;
     }
+    const bool needsInitialUpload = (state.render.vramTexture == 0);
     EnsureGPUResources(state);
 
     float leftWidth = work_size.x * 0.5F;
@@ -296,7 +298,20 @@ void DrawVRAMViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, fl
     ImGui::Begin("VRAM Viewer", nullptr, window_flags);
 
     DrawVRAMControls(state);
-    bool vramDirty = state.backend ? state.backend->GetGPU().ConsumeVRAMDirty() : false;
+    static const Backend::IEmulatorBackend* lastVramBackend = nullptr;
+    static uint32_t lastVramVersion = 0;
+    bool vramDirty = false;
+    if (state.backend) {
+        const uint32_t currentVersion = state.backend->GetGPU().GetVRAMVersion();
+        if (needsInitialUpload || state.backend.get() != lastVramBackend || currentVersion != lastVramVersion) {
+            vramDirty = true;
+            lastVramBackend = state.backend.get();
+            lastVramVersion = currentVersion;
+        }
+    } else {
+        lastVramBackend = nullptr;
+        lastVramVersion = 0;
+    }
     if (vramDirty) {
         ForceRefreshVRAM(state);
     }
@@ -357,11 +372,6 @@ void DrawVRAMViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, fl
                 displayTex = state.render.lastDisplayTex;
             }
         } else {
-            glBindTexture(GL_TEXTURE_2D, state.render.vramTexture);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glBindTexture(GL_TEXTURE_2D, 0);
-
             state.render.lastDisplayTex = state.render.vramTexture;
             state.render.lastDisplayW = GPU::VRAM_WIDTH;
             state.render.lastDisplayH = GPU::VRAM_HEIGHT;
@@ -404,8 +414,19 @@ void DrawVRAMViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, fl
                 mouseButtons |= MicroDosGPU::MOUSE_BTN_MIDDLE;
             }
             if (state.backend) {
-                state.backend->GetMicroDosGPU().UpdateHostMouse(static_cast<Byte>(hoveredX), static_cast<Byte>(hoveredY),
-                                                                mouseButtons);
+                static const Backend::IEmulatorBackend* lastMouseBackend = nullptr;
+                static int lastMouseX = -1;
+                static int lastMouseY = -1;
+                static Byte lastMouseButtons = 0xFFU;
+                if (state.backend.get() != lastMouseBackend || hoveredX != lastMouseX ||
+                    hoveredY != lastMouseY || mouseButtons != lastMouseButtons) {
+                    state.backend->GetMicroDosGPU().UpdateHostMouse(static_cast<Byte>(hoveredX),
+                                                                    static_cast<Byte>(hoveredY), mouseButtons);
+                    lastMouseBackend = state.backend.get();
+                    lastMouseX = hoveredX;
+                    lastMouseY = hoveredY;
+                    lastMouseButtons = mouseButtons;
+                }
             }
 
             if (state.emulation.vramPixelInspector) {
@@ -419,7 +440,10 @@ void DrawVRAMViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, fl
                 }
 
                 if (ImGui::BeginItemTooltip()) {
-                    Byte val = state.backend ? state.backend->GetGPU().GetVRAM().at(static_cast<size_t>(hoveredY)).at(static_cast<size_t>(hoveredX)) : Byte{0};
+                    Byte val = state.backend
+                                   ? state.backend->GetGPU().AcquireLatestFrame()[static_cast<size_t>(hoveredY)]
+                                                                                 [static_cast<size_t>(hoveredX)]
+                                   : Byte{0};
                     uint8_t r = (val >> 4) & 0x03;
                     uint8_t g = (val >> 2) & 0x03;
                     uint8_t b = val & 0x03;

@@ -168,7 +168,7 @@ void EmulationEngine::ThreadLoop() {
                 std::this_thread::yield();
             }
 
-            CheckAutoReload(lastWatchCheck);
+            CheckAutoReload(lastWatchCheck, now);
         }
     } catch (const std::exception& e) {
         emulator.SetError(e.what());
@@ -240,6 +240,8 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
         emulator.totalInstructions.fetch_add(localInstructionDelta, std::memory_order_relaxed);
     }
 
+    emulator.PublishActiveGpuFrame();
+
     return {
         .cycles = localCpuCycleDelta + localGpuCycleDelta,
         .cpuCycles = localCpuCycleDelta,
@@ -266,10 +268,16 @@ void EmulationEngine::HandleStop(int code) {
         Core::Logger::Error("Emulator stopped with code: {}", code);
     }
     emulator.sid.SetEmulationPaused(true);
+    emulator.PublishActiveGpuFrame();
 }
 
 void EmulationEngine::CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck) {
     fileWatcher.CheckAutoReload(emulator, lastWatchCheck);
+}
+
+void EmulationEngine::CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck,
+                                      std::chrono::high_resolution_clock::time_point now) {
+    fileWatcher.CheckAutoReload(emulator, lastWatchCheck, now);
 }
 
 }  // namespace Core

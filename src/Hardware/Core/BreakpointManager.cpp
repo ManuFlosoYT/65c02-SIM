@@ -22,13 +22,13 @@ uint32_t BreakpointManager::AddBreakpoint(Breakpoint breakpoint) {
 }
 
 void BreakpointManager::RemoveBreakpoint(uint32_t breakpointId) {
-    std::lock_guard<std::recursive_mutex> lock(bpMutex);
+    std::lock_guard<std::mutex> lock(bpMutex);
     std::erase_if(breakpoints, [breakpointId](const Breakpoint& entry) { return entry.id == breakpointId; });
     UpdateFastPath();
 }
 
 void BreakpointManager::SetEnabled(uint32_t breakpointId, bool enabled) {
-    std::lock_guard<std::recursive_mutex> lock(bpMutex);
+    std::lock_guard<std::mutex> lock(bpMutex);
     for (auto& entry : breakpoints) {
         if (entry.id == breakpointId) {
             entry.enabled = enabled;
@@ -39,7 +39,7 @@ void BreakpointManager::SetEnabled(uint32_t breakpointId, bool enabled) {
 }
 
 void BreakpointManager::ClearAll() {
-    std::lock_guard<std::recursive_mutex> lock(bpMutex);
+    std::lock_guard<std::mutex> lock(bpMutex);
     breakpoints.clear();
     watchpointTriggered = false;
     UpdateFastPath();
@@ -50,14 +50,14 @@ uint32_t BreakpointManager::Evaluate(const CPU& cpu, const Bus& bus) {
         return 0;
     }
 
-    const bool pcCandidate = fastPathBreakpoints.test(cpu.PC);
+    const bool pcCandidate = IsPCBreakpoint(cpu.PC);
     const bool hasComplex = hasComplexBreakpoints.load(std::memory_order_relaxed);
 
     if (!pcCandidate && !hasComplex) {
         return 0;
     }
 
-    std::lock_guard<std::recursive_mutex> lock(bpMutex);
+    std::lock_guard<std::mutex> lock(bpMutex);
     if (pcCandidate) {
         for (const std::size_t idx : simplePCBreakpointIndices) {
             auto& entry = breakpoints[idx];
@@ -99,17 +99,16 @@ uint32_t BreakpointManager::Evaluate(const CPU& cpu, const Bus& bus) {
     return 0;
 }
 
-bool BreakpointManager::CheckBreakpoint(const Breakpoint& breakpoint, const CPU& cpu, const Bus& bus) const {
-    return conditionEvaluator.CheckBreakpoint(breakpoint, cpu, bus, watchpointTriggered, watchpointAddress);
-}
-
 std::vector<Breakpoint> BreakpointManager::GetBreakpointsSnapshot() const {
-    std::lock_guard<std::recursive_mutex> lock(bpMutex);
+    std::lock_guard<std::mutex> lock(bpMutex);
     return breakpoints;
 }
 
 void BreakpointManager::NotifyWrite(uint16_t address, uint8_t /*value*/) {
-    std::lock_guard<std::recursive_mutex> lock(bpMutex);
+    if ((watchpointWriteMask[address >> 6].load(std::memory_order_relaxed) & (1ULL << (address & 63U))) == 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(bpMutex);
     for (const auto& entry : breakpoints) {
         if (!entry.enabled) {
             continue;
@@ -125,20 +124,13 @@ void BreakpointManager::NotifyWrite(uint16_t address, uint8_t /*value*/) {
 }
 
 void BreakpointManager::ClearWatchpointHit() {
-    std::lock_guard<std::recursive_mutex> lock(bpMutex);
+    std::lock_guard<std::mutex> lock(bpMutex);
     watchpointTriggered = false;
 }
 
-bool BreakpointManager::EvaluateCondition(const BreakCondition& cond, const CPU& cpu, const Bus& bus) const {
-    return conditionEvaluator.EvaluateCondition(cond, cpu, bus, watchpointTriggered, watchpointAddress);
-}
-
-bool BreakpointManager::Compare(CompareOp compareOp, uint16_t lhs, uint16_t rhs) {
-    return BreakpointConditionEvaluator::Compare(compareOp, lhs, rhs);
-}
-
 void BreakpointManager::UpdateFastPath() {
-    fastPathBreakpoints.reset();
+    std::array<uint64_t, 1024> nextPcMask{};
+    std::array<uint64_t, 1024> nextWatchMask{};
     simplePCBreakpointIndices.clear();
     complexBreakpointIndices.clear();
     bool any = false;
@@ -156,7 +148,8 @@ void BreakpointManager::UpdateFastPath() {
             breakpointEntry.compoundOp == LogicOp::And;
 
         if (isSimplePCOnly) {
-            fastPathBreakpoints.set(breakpointEntry.conditions.front().address);
+            const uint16_t addr = breakpointEntry.conditions.front().address;
+            nextPcMask[addr >> 6] |= (1ULL << (addr & 63U));
             simplePCBreakpointIndices.push_back(i);
             continue;
         }
@@ -165,23 +158,23 @@ void BreakpointManager::UpdateFastPath() {
         complex = true;
         for (const auto& cond : breakpointEntry.conditions) {
             if (cond.type == BreakpointType::PCAddress) {
-                fastPathBreakpoints.set(cond.address);
+                nextPcMask[cond.address >> 6] |= (1ULL << (cond.address & 63U));
             }
             if (cond.type == BreakpointType::MemoryWatchpoint) {
+                nextWatchMask[cond.address >> 6] |= (1ULL << (cond.address & 63U));
                 watchpoints = true;
             }
-            if (cond.type == BreakpointType::Expression) {
-                if (cond.expression.find("MEM") != std::string::npos ||
-                    cond.expression.find("mem") != std::string::npos ||
-                    cond.expression.find("changed") != std::string::npos) {
-                    watchpoints = true;
-                }
-            }
         }
+    }
+    // Publish bitmasks word-by-word to avoid a transient zeroed blanking window
+    for (std::size_t i = 0; i < 1024; ++i) {
+        pcBreakpointMask[i].store(nextPcMask[i], std::memory_order_release);
+        watchpointWriteMask[i].store(nextWatchMask[i], std::memory_order_release);
     }
     hasAnyBreakpoints.store(any, std::memory_order_relaxed);
     hasComplexBreakpoints.store(complex, std::memory_order_relaxed);
     hasWatchpoints.store(watchpoints, std::memory_order_relaxed);
+    version.store(version.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 }
 
 }  // namespace Hardware

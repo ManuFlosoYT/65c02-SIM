@@ -15,7 +15,7 @@ struct VIATimer1 {
     bool t1Active = false;
     bool t1_pb7_output = true;
 
-    inline void Reset() {
+    constexpr void Reset() noexcept {
         t1c = 0xFFFF;
         t1l = 0xFFFF;
         t1l_l = 0;
@@ -24,17 +24,17 @@ struct VIATimer1 {
         t1_pb7_output = true;
     }
 
-    [[nodiscard]] inline Byte ReadLow() const { return static_cast<Byte>(t1c & 0xFF); }
-    [[nodiscard]] inline Byte ReadHigh() const { return static_cast<Byte>(t1c >> 8); }
-    [[nodiscard]] inline Byte ReadLatchLow() const { return t1l_l; }
-    [[nodiscard]] inline Byte ReadLatchHigh() const { return t1l_h; }
+    [[nodiscard]] constexpr Byte ReadLow() const noexcept { return static_cast<Byte>(t1c & 0xFF); }
+    [[nodiscard]] constexpr Byte ReadHigh() const noexcept { return static_cast<Byte>(t1c >> 8); }
+    [[nodiscard]] constexpr Byte ReadLatchLow() const noexcept { return t1l_l; }
+    [[nodiscard]] constexpr Byte ReadLatchHigh() const noexcept { return t1l_h; }
 
-    inline void WriteLow(Byte data) {
+    constexpr void WriteLow(Byte data) noexcept {
         t1l_l = data;
         t1l = (t1l & 0xFF00) | data;
     }
 
-    inline void WriteHigh(Byte data) {
+    constexpr void WriteHigh(Byte data) noexcept {
         t1l_h = data;
         t1l = (static_cast<Word>(data) << 8) | t1l_l;
         t1c = t1l;
@@ -42,24 +42,24 @@ struct VIATimer1 {
         t1_pb7_output = false;
     }
 
-    inline void WriteCounterLow(Byte data) {
+    constexpr void WriteCounterLow(Byte data) noexcept {
         WriteLow(data);
     }
 
-    inline void WriteCounterHigh(Byte data) {
+    constexpr void WriteCounterHigh(Byte data) noexcept {
         WriteHigh(data);
     }
 
-    inline void WriteLatchLow(Byte data) {
+    constexpr void WriteLatchLow(Byte data) noexcept {
         WriteLow(data);
     }
 
-    inline void WriteLatchHigh(Byte data) {
+    constexpr void WriteLatchHigh(Byte data) noexcept {
         t1l_h = data;
         t1l = (static_cast<Word>(data) << 8) | t1l_l;
     }
 
-    inline void Clock() {
+    constexpr void Clock() noexcept {
         t1c--;
     }
 
@@ -69,7 +69,7 @@ struct VIATimer1 {
         bool pb7Toggled = false;
     };
 
-    inline TickResult Clock(Byte acr) {
+    constexpr TickResult Clock(Byte acr) noexcept {
         t1c--;
         if (t1c == 0xFFFF) [[unlikely]] {
             t1c = t1l;

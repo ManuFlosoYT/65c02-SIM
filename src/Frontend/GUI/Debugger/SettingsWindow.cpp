@@ -10,6 +10,7 @@
 #include <format>
 #include <iterator>
 #include <sstream>
+#include <utility>
 #include <vector>
 #include <filesystem>
 #include "Frontend/Control/CartridgeExporter.h"
@@ -30,6 +31,15 @@ using namespace Hardware;
 
 namespace GUI {
 
+template <typename Fn>
+static void MutateSDCardSafely(Backend::IEmulatorBackend& backend, Fn&& fn) {
+    const bool wasRunning = backend.IsRunning() && !backend.IsPaused();
+    backend.WaitUntilSafeToMutate();
+    std::forward<Fn>(fn)(backend.GetSDCard());
+    if (wasRunning) {
+        backend.Resume();
+    }
+}
 
 static void DrawEmulationSettings(AppState& state) {
     ImGui::SeparatorText("Emulation");
@@ -64,7 +74,9 @@ static void DrawEmulationSettings(AppState& state) {
     }
 #endif
     if (ImGui::Checkbox("Random SD Read Latency", &state.emulation.sdLatencyEnabled)) {
-        state.backend->GetSDCard().SetReadLatencyEnabled(state.emulation.sdLatencyEnabled);
+        MutateSDCardSafely(*state.backend, [&](SDCard& sd) {
+            sd.SetReadLatencyEnabled(state.emulation.sdLatencyEnabled);
+        });
     }
     if (ImGui::Checkbox("Random RAM at Power-On", &state.emulation.ramPowerOnPattern)) {
         state.backend->GetRAM().SetPowerOnPattern(state.emulation.ramPowerOnPattern);
@@ -145,11 +157,11 @@ static void DrawSDCardSettings(AppState& state) {
                 ImGui::TextUnformatted("Host Deletions: Restricted");
             }
             if (ImGui::Button("Sync Folder", ImVec2(ImGui::GetContentRegionAvail().x * 0.5F, 0))) {
-                state.backend->GetSDCard().SyncFromHost();
+                MutateSDCardSafely(*state.backend, [](SDCard& sd) { sd.SyncFromHost(); });
             }
             ImGui::SameLine();
             if (ImGui::Button("Unmount SD Card", ImVec2(-FLT_MIN, 0))) {
-                state.backend->GetSDCard().Unmount();
+                MutateSDCardSafely(*state.backend, [](SDCard& sd) { sd.Unmount(); });
             }
         } else {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0F, 1.0F, 0.0F, 1.0F));
@@ -169,11 +181,11 @@ static void DrawSDCardSettings(AppState& state) {
             }
             ImGui::SameLine();
             if (ImGui::Button("Unmount", ImVec2(-FLT_MIN, 0))) {
-                state.backend->GetSDCard().Unmount();
+                MutateSDCardSafely(*state.backend, [](SDCard& sd) { sd.Unmount(); });
             }
 #else
             if (ImGui::Button("Unmount SD Card", ImVec2(-FLT_MIN, 0))) {
-                state.backend->GetSDCard().Unmount();
+                MutateSDCardSafely(*state.backend, [](SDCard& sd) { sd.Unmount(); });
             }
 #endif
         }
@@ -191,7 +203,7 @@ static void DrawSDCardSettings(AppState& state) {
                 WebFileUtils::download_file("new_sd.img", buffer.data(), buffer.size());
                 
                 if (GUI::IsSDCardEnabled(state)) {
-                    state.backend->GetSDCard().Mount(tempPath);
+                    MutateSDCardSafely(*state.backend, [&](SDCard& sd) { sd.Mount(tempPath); });
                     state.popups.sdCardWebWarning = true;
                 }
             }
@@ -207,7 +219,7 @@ static void DrawSDCardSettings(AppState& state) {
                 }
 
                 if (GUI::IsSDCardEnabled(state)) {
-                    state.backend->GetSDCard().Mount(virtualPath);
+                    MutateSDCardSafely(*state.backend, [&](SDCard& sd) { sd.Mount(virtualPath); });
                     state.popups.sdCardWebWarning = true;
                 } else {
                     state.popups.sdCardDisabled = true;
@@ -427,7 +439,7 @@ void LoadDefaultSettings(AppState& state) {
     Control::ConfigPlatform::SetAutoReload(state, true);
     state.emulation.sdLatencyEnabled = false;
     if (state.backend) {
-        state.backend->GetSDCard().SetReadLatencyEnabled(false);
+        MutateSDCardSafely(*state.backend, [](SDCard& sd) { sd.SetReadLatencyEnabled(false); });
     }
     state.emulation.ramPowerOnPattern = false;
     if (state.backend) {

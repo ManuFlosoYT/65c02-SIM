@@ -21,11 +21,11 @@ enum class DebuggerMode : std::uint8_t {
 };
 
 struct NetworkSnifferState {
+    int filterDirection = 0;  // 0=All, 1=TX, 2=RX, 3=NetTX, 4=NetRX packet filter
+    int selectedPacketIndex = -1;
+    char searchFilter[64] = "";
     bool autoScroll = true;
     bool paused = false;
-    int filterDirection = 0;  // 0=All, 1=TX, 2=RX, 3=NetTX, 4=NetRX packet filter
-    char searchFilter[64] = "";
-    int selectedPacketIndex = -1;
     bool aciaBridgeEnabled = false;
 };
 
@@ -60,17 +60,17 @@ enum class PendingCartridgeAction : std::uint8_t {
 };
 
 struct PopupState {
+    std::string sdCardPendingMountFolder;
+    uint64_t watchdogLastCycles = 0;
+    uint64_t watchdogLastProgressMs = 0;
     bool sdCardDisabled = false;
     bool sdCardWebWarning = false;
     bool sdCardMountSentinelWarning = false;
-    std::string sdCardPendingMountFolder;
     bool showCartridgeSavePrompt = false;
     bool showCartridgeLoaded = false;
     PendingCartridgeAction pendingCartridgeAction = PendingCartridgeAction::None;
     bool backendFrozen = false;
     bool watchdogTracking = false;
-    uint64_t watchdogLastCycles = 0;
-    uint64_t watchdogLastProgressMs = 0;
 
     static constexpr uint64_t kFreezeTimeoutMs = 5000;
 

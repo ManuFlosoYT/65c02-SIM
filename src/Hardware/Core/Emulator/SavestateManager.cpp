@@ -6,13 +6,59 @@
 
 #include <array>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <span>
+#if __has_include(<spanstream>)
+#include <spanstream>
+#endif
 #include <sstream>
+#include <streambuf>
+#include <utility>
 
 namespace Core {
 
-SavestateManager::SavestateManager(Emulator& emulator) : emulator(emulator) {}
+namespace {
+
+class StringBufferStreamBuf final : public std::streambuf {
+   public:
+    explicit StringBufferStreamBuf(std::string& target) noexcept : buffer(target) { buffer.clear(); }
+
+   protected:
+    int_type overflow(int_type ch) override {
+        if (traits_type::eq_int_type(ch, traits_type::eof())) {
+            return traits_type::not_eof(ch);
+        }
+        buffer.push_back(traits_type::to_char_type(ch));
+        return ch;
+    }
+
+    std::streamsize xsputn(const char* s, std::streamsize count) override {
+        if (count > 0) {
+            buffer.append(s, static_cast<size_t>(count));
+        }
+        return count;
+    }
+
+   private:
+    std::string& buffer;
+};
+
+#if !defined(__cpp_lib_spanstream) || __cpp_lib_spanstream < 202106L
+class SpanStreamBuf final : public std::streambuf {
+   public:
+    explicit SpanStreamBuf(std::span<char> data) noexcept {
+        setg(data.data(), data.data(), data.data() + data.size());
+    }
+};
+#endif
+
+}  // namespace
+
+SavestateManager::SavestateManager(Emulator& emulator) : emulator(emulator) {
+    scratchBuffer.reserve(131072);
+}
 
 bool SavestateManager::SaveComponentsState(std::ostream& stateStream) {
     for (auto* component : emulator.components) {
@@ -27,7 +73,7 @@ void SavestateManager::SaveInternalState(std::ostream& stateStream) {
     emulator.SaveInternalState(stateStream);
 }
 
-bool SavestateManager::SaveState(const std::string& filename) {
+bool SavestateManager::SaveState(std::string_view filename) {
     emulator.WaitUntilSafeToMutate();
 
     std::stringstream stateStream;
@@ -36,7 +82,7 @@ bool SavestateManager::SaveState(const std::string& filename) {
     }
     emulator.SaveInternalState(stateStream);
 
-    std::string payload = stateStream.str();
+    std::string payload = std::move(stateStream).str();
     std::string payloadHash = Hardware::SHA256::HashHex(payload);
 
     std::string version = PROJECT_VERSION;
@@ -46,7 +92,7 @@ bool SavestateManager::SaveState(const std::string& filename) {
     std::string metadata = std::string(magic.data()) + version;
     std::string metadataHash = Hardware::SHA256::HashHex(metadata);
 
-    std::ofstream out(filename, std::ios::binary);
+    std::ofstream out(std::filesystem::path(filename), std::ios::binary);
     if (!out.is_open()) {
         return false;
     }
@@ -61,10 +107,10 @@ bool SavestateManager::SaveState(const std::string& filename) {
     return out.good();
 }
 
-bool SavestateManager::LoadState(const std::string& filename, bool forceLoad) {
+bool SavestateManager::LoadState(std::string_view filename, bool forceLoad) {
     emulator.WaitUntilSafeToMutate();
 
-    std::ifstream inFile(filename, std::ios::binary | std::ios::ate);
+    std::ifstream inFile(std::filesystem::path(filename), std::ios::binary | std::ios::ate);
 
     if (!inFile.is_open()) {
         return false;
@@ -140,7 +186,12 @@ bool SavestateManager::LoadState(const std::string& filename, bool forceLoad) {
         Core::Logger::Warn("Warning: Savestate version mismatch! File: {} Current: {}", lastLoadVersion, PROJECT_VERSION);
     }
 
-    std::stringstream stateStream(payload);
+#if defined(__cpp_lib_spanstream) && __cpp_lib_spanstream >= 202106L
+    std::ispanstream stateStream(std::span<char>(payload.data(), payload.size()));
+#else
+    SpanStreamBuf spanBuf(std::span<char>(payload.data(), payload.size()));
+    std::istream stateStream(&spanBuf);
+#endif
 
     bool structuralSuccess = LoadComponentsState(stateStream);
 
@@ -164,17 +215,21 @@ bool SavestateManager::LoadState(const std::string& filename, bool forceLoad) {
 
 void SavestateManager::Rewind() {
     emulator.WaitUntilSafeToMutate();
-    std::string stateToRestore;
     uint64_t cycles = 0;
     uint64_t instructions = 0;
-    if (!rewindHistory.PopRewind(stateToRestore, cycles, instructions)) {
+    if (!rewindHistory.PopRewind(scratchBuffer, cycles, instructions)) {
         return;
     }
 
     emulator.totalCycles.store(cycles, std::memory_order_relaxed);
     emulator.totalInstructions.store(instructions, std::memory_order_relaxed);
 
-    std::stringstream stateStream(stateToRestore);
+#if defined(__cpp_lib_spanstream) && __cpp_lib_spanstream >= 202106L
+    std::ispanstream stateStream(std::span<char>(scratchBuffer.data(), scratchBuffer.size()));
+#else
+    SpanStreamBuf spanBuf(std::span<char>(scratchBuffer.data(), scratchBuffer.size()));
+    std::istream stateStream(&spanBuf);
+#endif
     if (LoadComponentsState(stateStream)) {
         emulator.LoadInternalState(stateStream);
     }
@@ -198,31 +253,31 @@ bool SavestateManager::LoadInternalState(std::istream& stateStream) {
 }
 
 void SavestateManager::SaveStateToBuffer() {
-    std::stringstream stateStream;
+    StringBufferStreamBuf streamBuf(scratchBuffer);
+    std::ostream stateStream(&streamBuf);
     if (!SaveComponentsState(stateStream)) {
         return;
     }
     emulator.SaveInternalState(stateStream);
 
-    std::string currentStateStr = stateStream.str();
     uint64_t currentCycles = emulator.totalCycles.load(std::memory_order_relaxed);
     uint64_t currentInstructions = emulator.totalInstructions.load(std::memory_order_relaxed);
 
-    rewindHistory.PushState(std::move(currentStateStr), currentCycles, currentInstructions);
+    rewindHistory.PushState(scratchBuffer, currentCycles, currentInstructions);
 }
 
 void SavestateManager::CapturePreStepSnapshot() {
-    std::stringstream stateStream;
+    StringBufferStreamBuf streamBuf(scratchBuffer);
+    std::ostream stateStream(&streamBuf);
     if (!SaveComponentsState(stateStream)) {
         return;
     }
     emulator.SaveInternalState(stateStream);
 
-    std::string currentStateStr = stateStream.str();
     uint64_t currentCycles = emulator.totalCycles.load(std::memory_order_relaxed);
     uint64_t currentInstructions = emulator.totalInstructions.load(std::memory_order_relaxed);
 
-    rewindHistory.PushPreStepState(std::move(currentStateStr), currentCycles, currentInstructions);
+    rewindHistory.PushPreStepState(scratchBuffer, currentCycles, currentInstructions);
 }
 
 void SavestateManager::OnSliceStep() {

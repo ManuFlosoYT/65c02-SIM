@@ -6,27 +6,6 @@
 namespace Hardware::Instructions {
 
 template <bool Debug>
-void JSR::Execute(CPU& cpu, Bus& bus) {
-    Word Dir = cpu.FetchWord<Debug>(bus);
-    Word RetDir = cpu.PC - 1;
-
-    cpu.TraceJSR<Debug>(Dir, RetDir);
-
-    cpu.PushWord<Debug>(RetDir, bus);
-
-    cpu.PC = Dir;
-    cpu.UpdatePagePtr(bus);
-}
-
-template <bool Debug>
-void RTS::Execute(CPU& cpu, Bus& bus) {
-    cpu.TraceRTS<Debug>();
-    Word dir = cpu.PopWord<Debug>(bus) + 1;
-    cpu.PC = dir;
-    cpu.UpdatePagePtr(bus);
-}
-
-template <bool Debug>
 void BRK::Execute(CPU& cpu, Bus& bus) {
     cpu.B = true;
     Word returnPc = cpu.PC + 1;
@@ -55,10 +34,6 @@ void RTI::Execute(CPU& cpu, Bus& bus) {
     cpu.UpdatePagePtr(bus);
 }
 
-template void JSR::Execute<true>(CPU&, Bus&);
-template void JSR::Execute<false>(CPU&, Bus&);
-template void RTS::Execute<true>(CPU&, Bus&);
-template void RTS::Execute<false>(CPU&, Bus&);
 template void BRK::Execute<true>(CPU&, Bus&);
 template void BRK::Execute<false>(CPU&, Bus&);
 template void RTI::Execute<true>(CPU&, Bus&);

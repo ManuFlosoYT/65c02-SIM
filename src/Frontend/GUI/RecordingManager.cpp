@@ -3,7 +3,6 @@
 #include "Frontend/GUI/Video/SIDWindowFrameGrabber.h"
 #include "Frontend/MediaExporter.h"
 #include <memory>
-#include <vector>
 #include <span>
 
 using namespace Control;
@@ -52,12 +51,9 @@ static bool InitializeExporter(AppState& state, std::unique_ptr<MediaExporter>& 
     }
 
     sid.SetAudioCallback([mPtr = mediaExporter.get()](const int16_t* samples, int count) {
-        std::vector<float> floatSamples(count);
-        std::span<const int16_t> samplesSpan(samples, static_cast<std::size_t>(count));
-        for (int idx = 0; idx < count; ++idx) {
-            floatSamples[idx] = static_cast<float>(samplesSpan[idx]) / 32767.0F;
+        if (count > 0) {
+            mPtr->PushAudio(std::span<const int16_t>(samples, static_cast<std::size_t>(count)));
         }
-        mPtr->PushAudio(floatSamples.data(), count);
     });
     return true;
 }

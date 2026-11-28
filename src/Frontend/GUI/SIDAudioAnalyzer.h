@@ -1,9 +1,9 @@
 #pragma once
 
 #include <array>
-#include <vector>
 #include <complex>
 #include <cstdint>
+#include <span>
 #include "Hardware/Audio/SID.h"
 
 namespace GUI {
@@ -26,7 +26,7 @@ public:
                     std::array<std::array<float, 3>, NUM_BANDS>& voiceSharesOut,
                     bool should_update);
 
-    static void ComputeFFT(std::vector<std::complex<float>>& a);
+    static void ComputeFFT(std::span<std::complex<float>> a);
 
     static void ComputeVoiceShares(const Hardware::SID& sid,
                                    std::array<std::array<float, 3>, NUM_BANDS>& voiceShares);

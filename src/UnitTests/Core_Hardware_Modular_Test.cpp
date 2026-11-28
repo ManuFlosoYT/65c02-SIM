@@ -13,19 +13,19 @@ TEST(ModularHardwareTest, RasterTimingGeneratorBasic) {
     RasterTimingGenerator rtg;
     rtg.Reset();
 
-    EXPECT_EQ(rtg.pixelX, 0U);
+    EXPECT_EQ(rtg.GetPixelX(), 0U);
     EXPECT_EQ(rtg.pixelY, 0U);
     EXPECT_FALSE(rtg.IsInBlankingInterval());
     EXPECT_EQ(rtg.GetDrawingWaitCycles(), 99U);
 
     rtg.SkipDrawingCycles(50);
-    EXPECT_EQ(rtg.pixelX, 50U);
+    EXPECT_EQ(rtg.GetPixelX(), 50U);
     EXPECT_EQ(rtg.GetDrawingWaitCycles(), 49U);
 
     for (uint32_t i = 0; i < 50; ++i) {
         rtg.Clock();
     }
-    EXPECT_EQ(rtg.pixelX, 100U);
+    EXPECT_EQ(rtg.GetPixelX(), 100U);
     EXPECT_TRUE(rtg.IsInBlankingInterval());
 }
 

@@ -127,7 +127,7 @@ namespace Hardware::Instructions {
 
 inline void LDA::SetFlags(CPU& cpu) {
     cpu.Z = (cpu.A == 0);
-    cpu.N = (cpu.A & 0b10000000) > 0;
+    cpu.N = cpu.A >> 7;
 }
 
 template <bool Debug>
@@ -168,7 +168,7 @@ inline void LDA::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     cpu.A = cpu.ReadByte<Debug>(effectiveAddr, bus);
     SetFlags(cpu);
@@ -179,7 +179,7 @@ inline void LDA::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     cpu.A = cpu.ReadByte<Debug>(effectiveAddr, bus);
     SetFlags(cpu);
@@ -203,7 +203,7 @@ inline void LDA::ExecuteINDY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.ReadWordZP<Debug>(ZP_Dir, bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     cpu.A = cpu.ReadByte<Debug>(effectiveAddr, bus);
     SetFlags(cpu);
@@ -221,7 +221,7 @@ inline void LDA::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 
 inline void LDX::SetFlags(CPU& cpu) {
     cpu.Z = (cpu.X == 0);
-    cpu.N = (cpu.X & 0b10000000) > 0;
+    cpu.N = cpu.X >> 7;
 }
 
 template <bool Debug>
@@ -262,7 +262,7 @@ inline void LDX::ExecuteABSY(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.Y;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 
@@ -272,7 +272,7 @@ inline void LDX::ExecuteABSY(CPU& cpu, Bus& bus) {
 
 inline void LDY::SetFlags(CPU& cpu) {
     cpu.Z = (cpu.Y == 0);
-    cpu.N = (cpu.Y & 0b10000000) > 0;
+    cpu.N = cpu.Y >> 7;
 }
 
 template <bool Debug>
@@ -313,7 +313,7 @@ inline void LDY::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word baseAddr = cpu.FetchWord<Debug>(bus);
     Word effectiveAddr = baseAddr + cpu.X;
 
-    cpu.AddPageCrossPenalty(baseAddr, effectiveAddr);
+    cpu.AddPageCrossPenalty<Debug>(baseAddr, effectiveAddr);
 
     Word Dir = effectiveAddr;
 

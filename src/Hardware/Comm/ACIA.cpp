@@ -6,25 +6,6 @@ namespace Hardware {
 
 ACIA::ACIA() { Reset(); }
 
-void ACIA::UpdateIRQ() {
-    bool irq = false;
-    if ((STATUS & ACIA_STATUS_RDRF) != 0 && (CMD & ACIA_CMD_RX_IRQ_DISABLE) == 0) {
-        irq = true;
-    }
-    if ((STATUS & ACIA_STATUS_TDRE) != 0 && (CMD & 0x0C) == 0x04) {
-        irq = true;
-    }
-    if (dcdInterrupt || dsrInterrupt) {
-        irq = true;
-    }
-
-    if (irq) {
-        STATUS |= ACIA_STATUS_IRQ;
-    } else {
-        STATUS &= ~ACIA_STATUS_IRQ;
-    }
-}
-
 void ACIA::Reset() {
     txData = 0;
     rxData = 0;
@@ -33,7 +14,10 @@ void ACIA::Reset() {
     CTRL = 0;
     
     shiftRegisterTicks = 0;
+    cachedFrameTicks = 0;
+    cachedIps = 0;
     shiftRegisterData = 0;
+    active = false;
     isShifting = false;
     echoPending = false;
     echoByte = 0;
@@ -71,16 +55,20 @@ void ACIA::ClockSlow(int ips) {
 
         if (startShift) {
             isShifting = true;
-            int baud = GetBaudRate();
-            if (baud <= 0) {
-                baud = 115200;
+            if (cachedIps != ips || cachedFrameTicks <= 0) [[unlikely]] {
+                int baud = GetBaudRate();
+                if (baud <= 0) {
+                    baud = 115200;
+                }
+                int ticks = static_cast<int>((static_cast<int64_t>(ips) * GetFrameBits()) / baud);
+                cachedFrameTicks = (ticks <= 0) ? 1 : ticks;
+                cachedIps = ips;
             }
-            shiftRegisterTicks = static_cast<int>((static_cast<int64_t>(ips) * GetFrameBits()) / baud);
-            if (shiftRegisterTicks <= 0) {
-                shiftRegisterTicks = 1;
-            }
+            shiftRegisterTicks = cachedFrameTicks;
         }
     }
+
+    UpdateActive();
 }
 
 void ACIA::Write(Word address, Byte data) {
@@ -88,6 +76,7 @@ void ACIA::Write(Word address, Byte data) {
         case ACIA_DATA & 0x03:
             txData = data;
             STATUS &= ~ACIA_STATUS_TDRE;
+            UpdateActive();
             UpdateIRQ();
             break;
         case ACIA_STATUS & 0x03:
@@ -95,14 +84,23 @@ void ACIA::Write(Word address, Byte data) {
             CMD &= 0xE0;
             STATUS &= ~(ACIA_STATUS_IRQ | ACIA_STATUS_OVRN | ACIA_STATUS_PE | ACIA_STATUS_FE | ACIA_STATUS_RDRF);
             STATUS |= ACIA_STATUS_TDRE;
+            cachedFrameTicks = 0;
+            cachedIps = 0;
+            UpdateActive();
             UpdateIRQ();
             break;
         case ACIA_CMD & 0x03:
             CMD = data;
+            cachedFrameTicks = 0;
+            cachedIps = 0;
+            UpdateActive();
             UpdateIRQ();
             break;
         case ACIA_CTRL & 0x03:
             CTRL = data;
+            cachedFrameTicks = 0;
+            cachedIps = 0;
+            UpdateActive();
             break;
         default:
             break;
@@ -115,6 +113,7 @@ void ACIA::ReceiveData(Byte data) {
     if ((CMD & ACIA_CMD_ECHO) != 0) {
         echoPending = true;
         echoByte = data;
+        UpdateActive();
     }
 
     if ((STATUS & ACIA_STATUS_RDRF) != 0) {
@@ -124,10 +123,6 @@ void ACIA::ReceiveData(Byte data) {
     STATUS |= ACIA_STATUS_RDRF;
 
     UpdateIRQ();
-}
-
-bool ACIA::CanReceive() const {
-    return ((CMD & ACIA_CMD_DTR) != 0) && ((STATUS & ACIA_STATUS_RDRF) == 0);
 }
 
 bool ACIA::SaveState(std::ostream& out) const {
@@ -163,6 +158,9 @@ bool ACIA::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, dsrState);
     ISerializable::Deserialize(inStream, dcdInterrupt);
     ISerializable::Deserialize(inStream, dsrInterrupt);
+    cachedFrameTicks = 0;
+    cachedIps = 0;
+    UpdateActive();
     return inStream.good();
 }
 

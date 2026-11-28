@@ -20,7 +20,7 @@ constexpr Byte ACIA_CMD_ECHO    = 0x10;
 constexpr Byte ACIA_CMD_RX_IRQ_DISABLE = 0x02;
 constexpr Byte ACIA_CMD_DTR     = 0x01;
 
-class ACIA : public IBusDevice {
+class ACIA final : public IBusDevice {
    public:
     ACIA();
     void Reset() override;
@@ -36,39 +36,45 @@ class ACIA : public IBusDevice {
 
     void SetOutputCallback(std::function<void(char)> callback);
 
-    [[nodiscard]] bool HasIRQ() const { return (STATUS & ACIA_STATUS_IRQ) != 0; }
-    [[nodiscard]] bool CanReceive() const;
-    [[nodiscard]] inline int GetBaudRate() const { return ACIAFrameConfig::CalculateBaudRate(CTRL); }
-    [[nodiscard]] inline int GetFrameBits() const { return ACIAFrameConfig::CalculateFrameBits(CTRL, CMD); }
+    [[nodiscard]] bool HasIRQ() const noexcept { return (STATUS & ACIA_STATUS_IRQ) != 0; }
+    [[nodiscard]] inline bool CanReceive() const noexcept;
+    [[nodiscard]] inline int GetBaudRate() const noexcept { return ACIAFrameConfig::CalculateBaudRate(CTRL); }
+    [[nodiscard]] inline int GetFrameBits() const noexcept { return ACIAFrameConfig::CalculateFrameBits(CTRL, CMD); }
 
-    [[nodiscard]] inline bool GetTxPin() const { return !isShifting || ((shiftRegisterData & 0x01) != 0); }
-    [[nodiscard]] inline bool GetRxPin() const { return true; }
-    [[nodiscard]] inline Byte GetTxData() const { return txData; }
-    [[nodiscard]] inline Byte GetRxData() const { return rxData; }
+    [[nodiscard]] inline bool GetTxPin() const noexcept { return !isShifting || ((shiftRegisterData & 0x01) != 0); }
+    [[nodiscard]] inline bool GetRxPin() const noexcept { return true; }
+    [[nodiscard]] inline Byte GetTxData() const noexcept { return txData; }
+    [[nodiscard]] inline Byte GetRxData() const noexcept { return rxData; }
 
-    inline void Clock(int ips = 1000000);
-    [[nodiscard]] bool IsIdle() const;
+    inline void Clock(int ips = 1000000) noexcept;
+    inline void Clock(uint32_t cycles, int ips) noexcept;
+    [[nodiscard]] inline bool IsIdle() const noexcept;
 
    private:
     void ClockSlow(int ips);
-    void UpdateIRQ();
+    inline void UpdateIRQ() noexcept;
+    inline void UpdateActive() noexcept;
 
-    Byte txData;
-    Byte rxData;
-    Byte STATUS;
-    Byte CMD;
-    Byte CTRL;
+    // Hot timing and status scalars packed in Cache Line 0 before outputCallback
+    int shiftRegisterTicks = 0;
+    int cachedFrameTicks = 0;
+    int cachedIps = 0;
 
-    int shiftRegisterTicks;
-    Byte shiftRegisterData;
-    bool isShifting;
-    bool echoPending;
-    Byte echoByte;
+    bool active = false;
+    bool isShifting = false;
+    bool echoPending = false;
+    Byte STATUS = ACIA_STATUS_TDRE;
+    Byte CMD = 0;
+    Byte CTRL = 0;
+    Byte txData = 0;
+    Byte rxData = 0;
+    Byte shiftRegisterData = 0;
+    Byte echoByte = 0;
 
-    bool dcdState;
-    bool dsrState;
-    bool dcdInterrupt;
-    bool dsrInterrupt;
+    bool dcdState = false;
+    bool dsrState = false;
+    bool dcdInterrupt = false;
+    bool dsrInterrupt = false;
 
     std::function<void(char)> outputCallback;
 };
@@ -83,7 +89,25 @@ inline std::string ACIA::GetName() const { return "ACIA"; }
 
 inline void ACIA::SetOutputCallback(std::function<void(char)> callback) { outputCallback = std::move(callback); }
 
-inline Byte ACIA::Read(Word address) {
+inline bool ACIA::CanReceive() const noexcept {
+    return ((CMD & ACIA_CMD_DTR) != 0) && ((STATUS & ACIA_STATUS_RDRF) == 0);
+}
+
+inline void ACIA::UpdateIRQ() noexcept {
+    const unsigned rxIrq = static_cast<unsigned>((STATUS & ACIA_STATUS_RDRF) != 0) &
+                           static_cast<unsigned>((CMD & ACIA_CMD_RX_IRQ_DISABLE) == 0);
+    const unsigned txIrq = static_cast<unsigned>((STATUS & ACIA_STATUS_TDRE) != 0) &
+                           static_cast<unsigned>((CMD & 0x0C) == 0x04);
+    const unsigned irq = rxIrq | txIrq | static_cast<unsigned>(dcdInterrupt) | static_cast<unsigned>(dsrInterrupt);
+    STATUS = static_cast<Byte>((STATUS & ~ACIA_STATUS_IRQ) | (irq != 0U ? ACIA_STATUS_IRQ : 0U));
+}
+
+inline void ACIA::UpdateActive() noexcept {
+    const bool txPending = ((STATUS & ACIA_STATUS_TDRE) == 0) && ((CMD & ACIA_CMD_DTR) != 0) && ((CMD & ACIA_CMD_ECHO) == 0);
+    active = isShifting || echoPending || txPending;
+}
+
+inline Hardware::Byte ACIA::Read(Word address) {
     switch (address & 0x03) {
         case ACIA_DATA & 0x03:
             STATUS &= ~ACIA_STATUS_RDRF;
@@ -105,7 +129,7 @@ inline Byte ACIA::Read(Word address) {
     }
 }
 
-inline Byte ACIA::ReadDirect(Word address) {
+inline Hardware::Byte ACIA::ReadDirect(Word address) {
     switch (address & 0x03) {
         case ACIA_DATA & 0x03:
             return rxData;
@@ -120,23 +144,39 @@ inline Byte ACIA::ReadDirect(Word address) {
     }
 }
 
-inline bool ACIA::IsIdle() const {
-    return !isShifting && !echoPending &&
-           ((STATUS & ACIA_STATUS_TDRE) != 0 || (CMD & ACIA_CMD_DTR) == 0 || (CMD & ACIA_CMD_ECHO) != 0);
+inline bool ACIA::IsIdle() const noexcept {
+    return !active;
 }
 
-inline void ACIA::Clock(int ips) {
-    if (!isShifting) [[likely]] {
-        if (!echoPending && ((STATUS & ACIA_STATUS_TDRE) != 0 || (CMD & ACIA_CMD_DTR) == 0 || (CMD & ACIA_CMD_ECHO) != 0)) [[likely]] {
-            return;
-        }
-        ClockSlow(ips);
+inline void ACIA::Clock(int ips) noexcept {
+    if (!active) [[likely]] {
         return;
     }
-    if (--shiftRegisterTicks > 0) [[likely]] {
+    if (isShifting && --shiftRegisterTicks > 0) [[likely]] {
         return;
     }
     ClockSlow(ips);
+}
+
+inline void ACIA::Clock(uint32_t cycles, int ips) noexcept {
+    if (!active) [[likely]] {
+        return;
+    }
+    while (cycles > 0 && active) {
+        if (isShifting && shiftRegisterTicks > 0) {
+            const uint32_t avail = static_cast<uint32_t>(shiftRegisterTicks);
+            if (cycles < avail) {
+                shiftRegisterTicks -= static_cast<int>(cycles);
+                return;
+            }
+            cycles -= avail;
+            shiftRegisterTicks = 0;
+            ClockSlow(ips);
+            continue;
+        }
+        ClockSlow(ips);
+        --cycles;
+    }
 }
 
 }  // namespace Hardware

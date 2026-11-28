@@ -93,7 +93,7 @@ export LLVM_MOS_DIR="/opt/llvm-mos"
 
 ## 2. Compiling Programs (`sdk/scripts/compile-bin.sh`)
 
-[`sdk/scripts/compile-bin.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/compile-bin.sh) is the central compilation script. It supports building standalone ROM binaries, microDOS applications, assembly sources, and system firmware.
+[`sdk/scripts/compile-bin.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/compile-bin.sh) is the central compilation script. It supports building standalone ROM binaries, microDOS applications, assembly sources, and system firmware.
 
 ### Usage
 ```bash
@@ -152,7 +152,7 @@ Because 6502 programs run within constrained 32 KB or 64 KB memory maps, `compil
 
 ## 4. Hardware Detection & Dynamic Linker Generation
 
-When compiling standard C programs (`sdk/src/<name>.c`), the SDK scans the source file for hardware library inclusions and dynamically generates a collision-free linker script using [`tools/linker/generate_link_ld.py`](file:///home/manu/Documents/GitHub/65c02-SIM/tools/linker/generate_link_ld.py):
+When compiling standard C programs (`sdk/src/<name>.c`), the SDK scans the source file for hardware library inclusions and dynamically generates a collision-free linker script using [`tools/linker/generate_link_ld.py`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/linker/generate_link_ld.py):
 
 | Detected Header | Linker Flag | Reserved Memory Block | Purpose |
 |---|---|---|---|
@@ -168,7 +168,7 @@ The script calculates free RAM ranges between reserved peripherals and creates c
 
 ## 5. Cartridge Packaging (`sdk/scripts/create-cartridge.sh`)
 
-The emulator uses `.65c` cartridge files (compressed ZIP archives containing a `manifest.json` and associated asset binaries). [`sdk/scripts/create-cartridge.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/create-cartridge.sh) automates this process.
+The emulator uses `.65c` cartridge files (compressed ZIP archives containing a `manifest.json` and associated asset binaries). [`sdk/scripts/create-cartridge.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/create-cartridge.sh) automates this process.
 
 ### Syntax
 ```bash
@@ -233,7 +233,7 @@ The converter supports 5 optimization modes (`max_quality`, `quality`, `balanced
 
 ## 7. Automated microDOS Cartridge Builder (`sdk/scripts/create-microdos-cartridge.sh`)
 
-[`sdk/scripts/create-microdos-cartridge.sh`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/scripts/create-microdos-cartridge.sh) builds a complete, production-ready microDOS operating system cartridge from scratch:
+[`sdk/scripts/create-microdos-cartridge.sh`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/scripts/create-microdos-cartridge.sh) builds a complete, production-ready microDOS operating system cartridge from scratch:
 
 1. Compiles the microDOS kernel ROM with LLVM-MOS.
 2. Compiles all 47 applications in `sdk/microdos/Apps/` to `.app` binaries with custom 16x16 icons.

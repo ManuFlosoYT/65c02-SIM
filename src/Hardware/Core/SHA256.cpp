@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cstdint>
-#include <format>
 #include <span>
 
 namespace Hardware {
@@ -114,8 +113,15 @@ std::string SHA256::HashHex(std::string_view input) {
         ProcessBlock(state, tail);
     }
 
-    return std::format("{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}", state[0], state[1], state[2], state[3],
-                       state[4], state[5], state[6], state[7]);
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string hex(64, '\0');
+    for (size_t i = 0; i < 8; ++i) {
+        const uint32_t word = state[i];
+        for (size_t nib = 0; nib < 8; ++nib) {
+            hex[i * 8 + nib] = kHex[(word >> ((7 - nib) * 4)) & 0x0FU];
+        }
+    }
+    return hex;
 }
 
 }  // namespace Hardware

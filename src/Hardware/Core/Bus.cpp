@@ -14,7 +14,7 @@ void Bus::Init() {
     pageReadMap.fill(nullptr);
     pageWriteMap.fill(nullptr);
     hasWriteHooks = false;
-    globalWriteHooks.clear();
+    watchpointTarget = nullptr;
     ClearCDL();
     ClearHeatmap();
     RebuildDeviceMap();
@@ -85,22 +85,12 @@ bool Bus::LoadState(std::istream& inStream) {
 }
 
 void Bus::RegisterDevice(Word startAddress, Word endAddress, IBusDevice* device, bool enabled, bool ignoreCollision) {
-    registeredDevices.push_back({startAddress, endAddress, device, enabled, ignoreCollision, false});
+    registeredDevices.push_back({device, startAddress, endAddress, enabled, ignoreCollision, false});
     RebuildDeviceMap();
 }
 
 void Bus::RegisterVirtualDevice(IBusDevice* device, bool enabled) {
-    registeredDevices.push_back({0, 0, device, enabled, false, true});
-}
-
-void Bus::AddGlobalWriteHook(const BusWriteHook& hook) {
-    globalWriteHooks.push_back(hook);
-    hasWriteHooks = !globalWriteHooks.empty();
-}
-
-void Bus::ClearGlobalWriteHooks() {
-    globalWriteHooks.clear();
-    hasWriteHooks = false;
+    registeredDevices.push_back({device, 0, 0, enabled, false, true});
 }
 
 const std::vector<DeviceRegistration>& Bus::GetRegisteredDevices() const { return registeredDevices; }

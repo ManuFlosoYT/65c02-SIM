@@ -30,7 +30,7 @@ std::unique_ptr<Stmt> Parser::declaration() {
 }
 
 std::unique_ptr<Stmt> Parser::varDeclaration() {
-    Token name = consume(TokenType::Identifier, "Expect variable name.");
+    const Token& name = consume(TokenType::Identifier, "Expect variable name.");
 
     std::unique_ptr<Expr> initializer = nullptr;
     if (match({TokenType::Equal})) {
@@ -135,13 +135,12 @@ std::unique_ptr<Expr> Parser::assignment() {
     std::unique_ptr<Expr> expr = logicalOr();
 
     if (match({TokenType::Equal})) {
-        Token equals = previous();
+        const Token& equals = previous();
         std::unique_ptr<Expr> value = assignment();
 
         if (expr && expr->kind == ExprKind::Variable) {
             auto* varExpr = static_cast<VariableExpr*>(expr.get());
-            Token name = varExpr->name;
-            return std::make_unique<AssignExpr>(name, std::move(value));
+            return std::make_unique<AssignExpr>(std::move(varExpr->name), std::move(value));
         }
 
         throw error(equals, "Invalid assignment target.");
@@ -154,7 +153,7 @@ std::unique_ptr<Expr> Parser::logicalOr() {
     std::unique_ptr<Expr> expr = logicalAnd();
 
     while (match({TokenType::OrOr})) {
-        Token op = previous();
+        const Token& op = previous();
         std::unique_ptr<Expr> right = logicalAnd();
         expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
     }
@@ -166,7 +165,7 @@ std::unique_ptr<Expr> Parser::logicalAnd() {
     std::unique_ptr<Expr> expr = equality();
 
     while (match({TokenType::AndAnd})) {
-        Token op = previous();
+        const Token& op = previous();
         std::unique_ptr<Expr> right = equality();
         expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
     }
@@ -178,7 +177,7 @@ std::unique_ptr<Expr> Parser::equality() {
     std::unique_ptr<Expr> expr = comparison();
 
     while (match({TokenType::BangEqual, TokenType::EqualEqual})) {
-        Token op = previous();
+        const Token& op = previous();
         std::unique_ptr<Expr> right = comparison();
         expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
     }
@@ -190,7 +189,7 @@ std::unique_ptr<Expr> Parser::comparison() {
     std::unique_ptr<Expr> expr = term();
 
     while (match({TokenType::Greater, TokenType::GreaterEqual, TokenType::Less, TokenType::LessEqual})) {
-        Token op = previous();
+        const Token& op = previous();
         std::unique_ptr<Expr> right = term();
         expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
     }
@@ -202,7 +201,7 @@ std::unique_ptr<Expr> Parser::term() {
     std::unique_ptr<Expr> expr = factor();
 
     while (match({TokenType::Minus, TokenType::Plus})) {
-        Token op = previous();
+        const Token& op = previous();
         std::unique_ptr<Expr> right = factor();
         expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
     }
@@ -214,7 +213,7 @@ std::unique_ptr<Expr> Parser::factor() {
     std::unique_ptr<Expr> expr = unary();
 
     while (match({TokenType::Slash, TokenType::Star})) {
-        Token op = previous();
+        const Token& op = previous();
         std::unique_ptr<Expr> right = unary();
         expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
     }
@@ -224,7 +223,7 @@ std::unique_ptr<Expr> Parser::factor() {
 
 std::unique_ptr<Expr> Parser::unary() {
     if (match({TokenType::Bang, TokenType::Minus})) {
-        Token op = previous();
+        const Token& op = previous();
         std::unique_ptr<Expr> right = unary();
         return std::make_unique<UnaryExpr>(op, std::move(right));
     }
@@ -239,15 +238,15 @@ std::unique_ptr<Expr> Parser::call() {
         if (match({TokenType::LeftParen})) {
             expr = finishCall(std::move(expr));
         } else if (match({TokenType::Dot})) {
-            Token name = consume(TokenType::Identifier, "Expect property name after '.'.");
+            const Token& name = consume(TokenType::Identifier, "Expect property name after '.'.");
             expr = std::make_unique<GetExpr>(std::move(expr), name);
         } else if (match({TokenType::LeftBracket})) {
-            Token bracket = previous();
+            const Token& bracket = previous();
             std::unique_ptr<Expr> index = expression();
             consume(TokenType::RightBracket, "Expect ']' after index.");
             expr = std::make_unique<IndexExpr>(std::move(expr), bracket, std::move(index));
         } else if (match({TokenType::Changed})) {
-            Token keyword = previous();
+            const Token& keyword = previous();
             expr = std::make_unique<ChangedExpr>(std::move(expr), keyword);
         } else {
             break;
@@ -266,7 +265,7 @@ std::unique_ptr<Expr> Parser::finishCall(std::unique_ptr<Expr> callee) {
         }
     }
 
-    Token paren = consume(TokenType::RightParen, "Expect ')' after arguments.");
+    const Token& paren = consume(TokenType::RightParen, "Expect ')' after arguments.");
 
     return std::make_unique<CallExpr>(std::move(callee), paren, std::move(arguments));
 }
@@ -315,7 +314,7 @@ bool Parser::check(TokenType type) const {
     return peek().type == type;
 }
 
-Token Parser::advance() {
+const Token& Parser::advance() {
     if (!isAtEnd()) {
         current++;
     }
@@ -326,15 +325,15 @@ bool Parser::isAtEnd() const {
     return peek().type == TokenType::Eof;
 }
 
-Token Parser::peek() const {
+const Token& Parser::peek() const {
     return tokens[current];
 }
 
-Token Parser::previous() const {
+const Token& Parser::previous() const {
     return tokens[current - 1];
 }
 
-Token Parser::consume(TokenType type, const std::string& message) {
+const Token& Parser::consume(TokenType type, std::string_view message) {
     if (check(type)) {
         return advance();
     }
@@ -342,8 +341,8 @@ Token Parser::consume(TokenType type, const std::string& message) {
     throw error(peek(), message);
 }
 
-ParseError Parser::error(const Token& token, const std::string& message) {
-    return {token, message};
+ParseError Parser::error(const Token& token, std::string_view message) {
+    return {token, std::string(message)};
 }
 
 void Parser::synchronize() {

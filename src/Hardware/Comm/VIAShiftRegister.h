@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <cstdint>
 
 namespace Hardware {
@@ -12,26 +13,26 @@ struct VIAShiftRegister {
     bool sr_active = false;
     bool sr_out_cb2 = true;
 
-    inline void Reset() {
+    constexpr void Reset() noexcept {
         sr = 0;
         sr_cnt = 0;
         sr_active = false;
         sr_out_cb2 = true;
     }
 
-    inline Byte Read() {
+    constexpr Byte Read() noexcept {
         sr_active = true;
         sr_cnt = 0;
         return sr;
     }
 
-    inline void Write(Byte data) {
+    constexpr void Write(Byte data) noexcept {
         sr = data;
         sr_active = true;
         sr_cnt = 0;
     }
 
-    inline void Clock() {
+    constexpr void Clock() noexcept {
     }
 
     struct ShiftResult {
@@ -41,7 +42,7 @@ struct VIAShiftRegister {
         bool interruptTriggered = false;
     };
 
-    inline ShiftResult Clock(Byte acr, bool timer2_underflowed, bool cb2_in) {
+    constexpr ShiftResult Clock(Byte acr, bool timer2_underflowed, bool cb2_in) noexcept {
         ShiftResult res;
         if (!sr_active) {
             return res;
@@ -79,7 +80,7 @@ struct VIAShiftRegister {
                 sr_out_cb2 = (sr & 0x80) != 0;
                 res.cb2Updated = true;
                 res.cb2Out = sr_out_cb2;
-                sr = static_cast<Byte>((sr << 1) | (sr_out_cb2 ? 1 : 0));
+                sr = std::rotl(sr, 1);
             } else {
                 sr = static_cast<Byte>((sr << 1) | (cb2_in ? 1 : 0));
             }
@@ -96,7 +97,7 @@ struct VIAShiftRegister {
         return res;
     }
 
-    inline ShiftResult ShiftExternalCB1(Byte acr, bool cb2_in) {
+    constexpr ShiftResult ShiftExternalCB1(Byte acr, bool cb2_in) noexcept {
         ShiftResult res;
         if (!sr_active) {
             return res;
@@ -108,7 +109,7 @@ struct VIAShiftRegister {
                 sr_out_cb2 = (sr & 0x80) != 0;
                 res.cb2Updated = true;
                 res.cb2Out = sr_out_cb2;
-                sr = static_cast<Byte>((sr << 1) | (sr_out_cb2 ? 1 : 0));
+                sr = std::rotl(sr, 1);
             } else {
                 sr = static_cast<Byte>((sr << 1) | (cb2_in ? 1 : 0));
             }

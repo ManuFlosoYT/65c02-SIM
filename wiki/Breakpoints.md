@@ -1,9 +1,9 @@
 # Breakpoints & Execution Traps
 
 **Source Files:**  
-- Engine Backend: [`src/Hardware/Core/BreakpointManager.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointManager.h) & [`BreakpointManager.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointManager.cpp)  
-- Condition Evaluator: [`src/Hardware/Core/BreakpointConditionEvaluator.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointConditionEvaluator.h) & [`BreakpointConditionEvaluator.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointConditionEvaluator.cpp)  
-- User Interface: [`src/Frontend/GUI/Debugger/BreakpointWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/Debugger/BreakpointWindow.cpp)
+- Engine Backend: [`src/Hardware/Core/BreakpointManager.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointManager.h) & [`BreakpointManager.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointManager.cpp)  
+- Condition Evaluator: [`src/Hardware/Core/BreakpointConditionEvaluator.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointConditionEvaluator.h) & [`BreakpointConditionEvaluator.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointConditionEvaluator.cpp)  
+- User Interface: [`src/Frontend/GUI/Debugger/BreakpointWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Debugger/BreakpointWindow.cpp)
 
 ---
 
@@ -41,10 +41,10 @@ Breakpoints are evaluated cleanly at instruction boundaries inside the core exec
 
 ## 2. High-Performance Evaluation Architecture
 
-To avoid degrading emulation performance from 10+ MHz down to kHz speeds when thousands of instructions execute per frame, the [`BreakpointManager`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointManager.h) employs a multi-tiered evaluation pipeline:
+To avoid degrading emulation performance from 10+ MHz down to kHz speeds when thousands of instructions execute per frame, the [`BreakpointManager`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointManager.h) employs a multi-tiered evaluation pipeline:
 
 ### 2.1 Fast-Path Bitset (`fastPathBreakpoints`)
-For standard Program Counter address breakpoints (e.g. `PC == $8050`), the manager maintains a 65,536-bit direct lookup table ([`std::bitset<65536>`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointManager.h#L60)).
+For standard Program Counter address breakpoints (e.g. `PC == $8050`), the manager maintains a 65,536-bit direct lookup table ([`std::bitset<65536>`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointManager.h#L60)).
 - Evaluation requires only an $O(1)$ bit test: `fastPathBreakpoints.test(cpu.PC)`.
 - Eliminates mutex locks, heap allocations, and condition iteration for address traps.
 
@@ -58,7 +58,7 @@ The engine maintains relaxed atomic flags:
 
 ## 3. Breakpoint Types & Access Modes
 
-The system defines six core condition primitives in [`Hardware::BreakpointType`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointConditionEvaluator.h#L18):
+The system defines six core condition primitives in [`Hardware::BreakpointType`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointConditionEvaluator.h#L18):
 
 | Breakpoint Type | Enum Identifier | Access Type | Description | Trigger Example |
 | :--- | :--- | :---: | :--- | :--- |
@@ -91,7 +91,7 @@ All register and memory condition comparisons support standard relational operat
 
 ## 4. Complex Expression Grammar & Syntax
 
-The breakpoint engine includes an embedded expression evaluator backed by the simulator's custom scripting language lexer and parser ([`System::Hardware::Scripting::Lang`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Scripting/Lang/AST.h)). Expressions are compiled into an Abstract Syntax Tree (AST) when the breakpoint is created and evaluated against the live CPU and Bus contexts without runtime string manipulation.
+The breakpoint engine includes an embedded expression evaluator backed by the simulator's custom scripting language lexer and parser ([`System::Hardware::Scripting::Lang`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/Lang/AST.h)). Expressions are compiled into an Abstract Syntax Tree (AST) when the breakpoint is created and evaluated against the live CPU and Bus contexts without runtime string manipulation.
 
 ### 4.1 Syntax Rules & Symbols
 
@@ -173,7 +173,7 @@ Dynamically reconstructs a 16-bit little-endian vector stored at zero-page locat
 
 ## 5. Compound Breakpoints & Logic Operations
 
-A single breakpoint entry can combine multiple conditions using either **AND** or **OR** compound logic ([`Hardware::LogicOp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BreakpointConditionEvaluator.h#L30)):
+A single breakpoint entry can combine multiple conditions using either **AND** or **OR** compound logic ([`Hardware::LogicOp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BreakpointConditionEvaluator.h#L30)):
 
 - **`LogicOp::And`**: All listed conditions must evaluate to `true` simultaneously for the trap to trigger.
 - **`LogicOp::Or`**: The trap triggers if any single condition evaluates to `true`.
@@ -205,8 +205,8 @@ Each breakpoint entry supports individual operational flags:
 ## 7. IDE Line Breakpoints Integration
 
 When source code is edited or debug symbols are loaded via the integrated IDE or compiler toolchain:
-1. Clicking the gutter margin next to any line number in [`IDEWindow.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Frontend/GUI/IDEWindow.cpp) toggles a line breakpoint.
-2. The IDE queries [`Control::SymbolTable::GetLineForAddress()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/SymbolTable.h#L98) to translate the source file and line into an exact 16-bit address.
+1. Clicking the gutter margin next to any line number in [`IDEWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/IDEWindow.cpp) toggles a line breakpoint.
+2. The IDE queries [`Control::SymbolTable::GetLineForAddress()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SymbolTable.h#L98) to translate the source file and line into an exact 16-bit address.
 3. An active `PCAddress` breakpoint is registered in `BreakpointManager`.
 4. When hit, the IDE editor automatically highlights the source code line with an execution arrow.
 

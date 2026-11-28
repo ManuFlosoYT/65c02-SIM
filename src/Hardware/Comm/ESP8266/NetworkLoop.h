@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "Hardware/Comm/ESP8266/ATSocketManager.h"
 #include "Hardware/Comm/ESP8266/ATHttpClient.h"
@@ -22,30 +23,32 @@ public:
 
     void Reset();
 
-    void ConnectTCP(int linkId, const std::string& host, int port);
-    void ConnectUDP(int linkId, const std::string& host, int port, int localPort, int mode);
+    void ConnectTCP(int linkId, std::string_view host, int port);
+    void ConnectUDP(int linkId, std::string_view host, int port, int localPort, int mode);
 #ifndef TARGET_WASM
-    void ConnectSSL(int linkId, const std::string& host, int port);
+    void ConnectSSL(int linkId, std::string_view host, int port);
 #endif
     void DisconnectLink(int linkId);
     void DisconnectAll();
-    void SendDataOnLink(int linkId, const std::string& data);
+    void SendDataOnLink(int linkId, std::string_view data);
 
     void StartServer(int port);
     void StopServer();
 
-    void StartPing(const std::string& host);
+    void StartPing(std::string_view host);
 
 #ifndef TARGET_WASM
-    void StartHttpClientRequest(int opt, int contentType, const std::string& url,
-                                const std::string& host, const std::string& path,
-                                const std::string& postData);
+    void StartHttpClientRequest(int opt, int contentType, std::string_view url,
+                                std::string_view host, std::string_view path,
+                                std::string_view postData);
 #endif
 
     [[nodiscard]] int FindFreeLinkId() const;
     [[nodiscard]] bool IsAnyConnectionActive() const;
     [[nodiscard]] bool IsConnectionActive(int linkId) const;
     [[nodiscard]] const ATConnection& GetConnection(int linkId) const;
+    [[nodiscard]] bool GetConnectionStatus(int linkId, std::string& outProtocol, std::string& outHost,
+                                           int& outPort) const;
 
     [[nodiscard]] std::string GetLocalIP();
 
@@ -57,7 +60,6 @@ public:
     [[nodiscard]] const ATPingService& GetPingService() const { return pingService; }
 
 private:
-    ESP8266& esp;
     ATSocketManager socketManager;
     ATHttpClient httpClient;
     ATPingService pingService;

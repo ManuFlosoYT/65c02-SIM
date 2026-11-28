@@ -7,7 +7,6 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
-#include <ranges>
 #include <stdexcept>
 
 
@@ -16,7 +15,7 @@ using namespace Hardware;
 namespace Core {
 
 Emulator::Emulator() : cpu(), scriptEngine(*this), engine(*this), savestateManager(*this) {
-    components = {&bus, &cpu, &ram, &rom, &via, &sid, &acia, &sdcard, &esp8266, &lcd, &gpu, &microDosGpu, &consoleSerializable};
+    components = {&bus, &cpuSerializable, &ram, &rom, &via, &sid, &acia, &sdcard, &esp8266, &lcd, &gpu, &microDosGpu, &consoleSerializable};
     SetOutputCallback(nullptr);
     cpu.SetProfiler(&subroutineProfiler);
     SetupHardware();
@@ -111,14 +110,15 @@ int Emulator::Step() {
     bool hooks = bus.HasActiveHooks() || breakpointManager.HasAnyBreakpointsFast() ||
                  logicAnalyzerEnabled.load(std::memory_order_relaxed);
 
-    if (!gpuEnabled || !activeGpu->BlocksCPU() || rasterBeamSlowMotion.load(std::memory_order_relaxed)) {
+    Hardware::GPU* const curGpu = activeGpu.load(std::memory_order_relaxed);
+    if (!gpuEnabled || !curGpu->BlocksCPU() || rasterBeamSlowMotion.load(std::memory_order_relaxed)) {
         res = hooks ? Step<true>() : Step<false>();
     } else {
         // Advance through the full drawing interval until the CPU executes one instruction
         static constexpr int MAX_GPU_STEP_CYCLES = GPU::DISPLAY_WIDTH * GPU::DISPLAY_HEIGHT;
         bool cpuRan = false;
         for (int i = 0; i < MAX_GPU_STEP_CYCLES && !cpuRan; ++i) {
-            cpuRan = activeGpu->IsInBlankingInterval();
+            cpuRan = curGpu->IsInBlankingInterval();
             res = hooks ? Step<true>() : Step<false>();
             if (res != 0) {
                 break;
@@ -130,34 +130,34 @@ int Emulator::Step() {
         engine.HandleStop(res);
     }
 
+    PublishActiveGpuFrame();
+
     if (recordSnapshot) {
         savestateManager.SaveStateToBuffer();
     }
     return res;
 }
 
-template <bool Debug, bool CycleAccurateMode>
-void Emulator::RunCPUTick(int& res, bool& cpuStepped) {
-    if (gpuEnabled) {
-        if (activeGpu->BlocksCPU()) {
-            activeGpu->Clock();
-            if (activeGpu->IsInBlankingInterval()) {
-                if constexpr (CycleAccurateMode) {
-                    res = cpu.StepCycleAccurate<Debug>(bus);
-                } else {
-                    res = cpu.StepFast<Debug>(bus);
-                }
-                cpuStepped = true;
-            }
-        } else {
+template <bool Debug, bool CycleAccurateMode, Emulator::GpuMode Mode>
+inline void Emulator::RunCPUTick(int& res, bool& cpuStepped) {
+    if constexpr (Mode == GpuMode::Standard) {
+        gpu.GPU::Clock();
+        if (gpu.IsInBlankingInterval()) {
             if constexpr (CycleAccurateMode) {
                 res = cpu.StepCycleAccurate<Debug>(bus);
             } else {
                 res = cpu.StepFast<Debug>(bus);
             }
             cpuStepped = true;
-            activeGpu->Clock();
         }
+    } else if constexpr (Mode == GpuMode::MicroDos) {
+        if constexpr (CycleAccurateMode) {
+            res = cpu.StepCycleAccurate<Debug>(bus);
+        } else {
+            res = cpu.StepFast<Debug>(bus);
+        }
+        cpuStepped = true;
+        microDosGpu.Clock();
     } else {
         if constexpr (CycleAccurateMode) {
             res = cpu.StepCycleAccurate<Debug>(bus);
@@ -168,9 +168,14 @@ void Emulator::RunCPUTick(int& res, bool& cpuStepped) {
     }
 }
 
-void Emulator::SyncHardwareCycles(bool cpuStepped, bool isNewInstruction, int ips) {
+template <Emulator::GpuMode Mode>
+inline void Emulator::SyncHardwareCycles(bool cpuStepped, bool isNewInstruction, int ips) {
     lastStepCpuCycles = cpuStepped ? 1 : 0;
-    lastStepGpuCycles = (gpuEnabled && !cpuStepped) ? 1 : 0;
+    if constexpr (Mode == GpuMode::Standard) {
+        lastStepGpuCycles = cpuStepped ? 0 : 1;
+    } else {
+        lastStepGpuCycles = 0;
+    }
     serialBridge.DecrementBaudDelay();
 
     via.Clock();
@@ -189,11 +194,7 @@ void Emulator::SyncHardwareCycles(bool cpuStepped, bool isNewInstruction, int ip
             lastStepCpuCycles += extra;
             serialBridge.DecrementBaudDelay(extraCycles);
             via.Clock(extra);
-            if (!acia.IsIdle()) [[unlikely]] {
-                for (int i = 0; i < extraCycles; ++i) {
-                    acia.Clock(ips);
-                }
-            }
+            acia.Clock(extra, ips);
             if (sidEnabled) {
                 sid.Clock(extra);
             }
@@ -248,12 +249,11 @@ void Emulator::HandleInterrupts() {
     pendingInterruptAny.store(stillPending, std::memory_order_relaxed);
 }
 
-template <bool Debug>
-void Emulator::HandleSerialInput() {
-    serialBridge.ProcessSerialInput(acia, engine.GetTargetIPS(), pendingInterruptAny, &esp8266);
+void Emulator::HandleSerialInput(int ips) {
+    serialBridge.ProcessSerialInput(acia, ips, pendingInterruptAny, &esp8266);
 }
 
-template <bool Debug, bool CycleAccurateMode>
+template <bool Debug, bool CycleAccurateMode, Emulator::GpuMode Mode>
 int Emulator::StepInternal(int ips) {
     int res = 0;
     bool cpuStepped = false;
@@ -264,13 +264,11 @@ int Emulator::StepInternal(int ips) {
 
     if constexpr (CycleAccurateMode) {
         isNewInstruction = (cpu.remainingCycles == 0);
-        RunCPUTick<Debug, true>(res, cpuStepped);
-    } else {
-        RunCPUTick<Debug, false>(res, cpuStepped);
     }
-    SyncHardwareCycles(cpuStepped, isNewInstruction, ips);
+    RunCPUTick<Debug, CycleAccurateMode, Mode>(res, cpuStepped);
+    SyncHardwareCycles<Mode>(cpuStepped, isNewInstruction, ips);
     if (serialBridge.HasPendingInput(esp8266)) [[unlikely]] {
-        HandleSerialInput<Debug>();
+        HandleSerialInput(ips);
     }
 
     if (cpuStepped && pendingInterruptAny.load(std::memory_order_relaxed)) [[unlikely]] {
@@ -300,7 +298,33 @@ int Emulator::Step() {
         sid.SetCpuClockRate(static_cast<double>(ips));
     }
     bool isNewInstruction = !cpu.cycleAccurate || (cpu.remainingCycles == 0);
-    int res = cpu.cycleAccurate ? StepInternal<Debug, true>(ips) : StepInternal<Debug, false>(ips);
+    const GpuMode mode = GetActiveGpuMode();
+    int res = 0;
+    if (cpu.cycleAccurate) {
+        switch (mode) {
+            case GpuMode::None:
+                res = StepInternal<Debug, true, GpuMode::None>(ips);
+                break;
+            case GpuMode::Standard:
+                res = StepInternal<Debug, true, GpuMode::Standard>(ips);
+                break;
+            case GpuMode::MicroDos:
+                res = StepInternal<Debug, true, GpuMode::MicroDos>(ips);
+                break;
+        }
+    } else {
+        switch (mode) {
+            case GpuMode::None:
+                res = StepInternal<Debug, false, GpuMode::None>(ips);
+                break;
+            case GpuMode::Standard:
+                res = StepInternal<Debug, false, GpuMode::Standard>(ips);
+                break;
+            case GpuMode::MicroDos:
+                res = StepInternal<Debug, false, GpuMode::MicroDos>(ips);
+                break;
+        }
+    }
     totalCycles.fetch_add(lastStepCpuCycles + lastStepGpuCycles, std::memory_order_relaxed);
     if (lastStepCpuCycles > 0 && isNewInstruction) {
         totalInstructions.fetch_add(1, std::memory_order_relaxed);
@@ -309,14 +333,8 @@ int Emulator::Step() {
 }
 template int Emulator::Step<true>();
 template int Emulator::Step<false>();
-template int Emulator::StepInternal<true, true>(int);
-template int Emulator::StepInternal<false, true>(int);
-template int Emulator::StepInternal<true, false>(int);
-template int Emulator::StepInternal<false, false>(int);
 template void Emulator::HandleInterrupts<true>();
 template void Emulator::HandleInterrupts<false>();
-template void Emulator::HandleSerialInput<true>();
-template void Emulator::HandleSerialInput<false>();
 
 void Emulator::InjectKey(char key) {
     serialBridge.InjectKey(key);
@@ -365,27 +383,21 @@ void Emulator::SetSIDEnabled(bool enabled) {
 void Emulator::EnsureWatchpointWriteHook() {
     bool hasWatchpoints = breakpointManager.HasWatchpointsFast();
     if (hasWatchpoints && !watchpointWriteHookInstalled) {
-        bus.AddGlobalWriteHook([this](Word addr, Byte data) { breakpointManager.NotifyWrite(addr, data); });
+        bus.SetWatchpointTarget(&breakpointManager);
         watchpointWriteHookInstalled = true;
         return;
     }
 
     if (!hasWatchpoints && watchpointWriteHookInstalled) {
-        bus.ClearGlobalWriteHooks();
+        bus.SetWatchpointTarget(nullptr);
         watchpointWriteHookInstalled = false;
         return;
     }
 }
 
 void Emulator::HandleVIAPortB(Byte val) {
-    const auto& devices = bus.GetRegisteredDevices();
-    for (const auto& dev : std::views::reverse(devices)) {
-        if (dev.device == &lcd) {
-            if (dev.enabled) {
-                lcd.Update(val);
-            }
-            return;
-        }
+    if (lcdEnabled) {
+        lcd.Update(val);
     }
 }
 
@@ -417,62 +429,41 @@ void Emulator::SampleLogicAnalyzer(Word addr, Byte data, bool rw, bool sync) {
     logicAnalyzer.RecordSample(sample);
 }
 
-int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
-                           uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode) {
-    stopCode = std::numeric_limits<int>::min();
-    int ips = engine.GetTargetIPS();
-    if (ips <= 0) {
-        ips = 1000000;
-    }
-    if (sidEnabled) {
-        sid.SetCpuClockRate(static_cast<double>(ips));
-    }
-
-    if (cpu.cycleAccurate) {
+template <Emulator::GpuMode Mode, bool CycleAccurateMode>
+int Emulator::ProcessBatchImpl(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
+                               uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode, int ips) {
+    if constexpr (CycleAccurateMode) {
         if (!hooks && !hasBreakpoints) [[likely]] {
             uint64_t localCpuCycles = 0;
             uint64_t localGpuCycles = 0;
             int localInstructions = 0;
             int i = 0;
             while (i < count) {
-                if (gpuEnabled && activeGpu->BlocksCPU() && !activeGpu->IsInBlankingInterval()) {
-                    const uint32_t waitCycles = activeGpu->GetDrawingWaitCycles();
-                    if (waitCycles > 0 && (!sidEnabled || sid.IsDormant()) && via.IsIdle() &&
-                        acia.IsIdle() && serialBridge.GetBaudDelay() == 0 &&
-                        !pendingInterruptAny.load(std::memory_order_relaxed) &&
-                        !serialBridge.HasPendingInput(esp8266)) [[likely]] {
-                        const auto rem = static_cast<uint32_t>(count - i);
-                        const uint32_t skip = (rem < waitCycles) ? rem : waitCycles;
-                        activeGpu->SkipDrawingCycles(skip);
-                        via.Clock(skip);
-                        if (sidEnabled) {
-                            sid.Clock(skip);
+                if constexpr (Mode == GpuMode::Standard) {
+                    if (!gpu.IsInBlankingInterval()) {
+                        const uint32_t waitCycles = gpu.GetDrawingWaitCycles();
+                        if (waitCycles > 0 && (!sidEnabled || sid.IsDormant()) && via.IsIdle() &&
+                            acia.IsIdle() && serialBridge.GetBaudDelay() == 0 &&
+                            !pendingInterruptAny.load(std::memory_order_relaxed) &&
+                            !serialBridge.HasPendingInput(esp8266)) [[likely]] {
+                            const auto rem = static_cast<uint32_t>(count - i);
+                            const uint32_t skip = (rem < waitCycles) ? rem : waitCycles;
+                            gpu.SkipDrawingCycles(skip);
+                            via.Clock(skip);
+                            if (sidEnabled) {
+                                sid.Clock(skip);
+                            }
+                            localGpuCycles += skip;
+                            i += static_cast<int>(skip);
+                            continue;
                         }
-                        localGpuCycles += skip;
-                        i += static_cast<int>(skip);
-                        continue;
                     }
                 }
 
                 const bool isNew = (cpu.remainingCycles == 0);
                 bool cpuStepped = false;
                 int res = 0;
-                if (gpuEnabled) {
-                    if (activeGpu->BlocksCPU()) {
-                        activeGpu->Clock();
-                        if (activeGpu->IsInBlankingInterval()) {
-                            res = cpu.StepCycleAccurate<false>(bus);
-                            cpuStepped = true;
-                        }
-                    } else {
-                        res = cpu.StepCycleAccurate<false>(bus);
-                        cpuStepped = true;
-                        activeGpu->Clock();
-                    }
-                } else {
-                    res = cpu.StepCycleAccurate<false>(bus);
-                    cpuStepped = true;
-                }
+                RunCPUTick<false, true, Mode>(res, cpuStepped);
 
                 if (cpuStepped) {
                     localCpuCycles++;
@@ -490,7 +481,7 @@ int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasC
                     sid.Clock();
                 }
                 if (serialBridge.HasPendingInput(esp8266)) [[unlikely]] {
-                    HandleSerialInput<false>();
+                    HandleSerialInput(ips);
                 }
                 if (via.isIRQAsserted() || acia.HasIRQ()) [[unlikely]] {
                     pendingInterruptAny.store(true, std::memory_order_relaxed);
@@ -505,7 +496,11 @@ int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasC
                     batchCpuCycles += localCpuCycles;
                     batchGpuCycles += localGpuCycles;
                     lastStepCpuCycles = cpuStepped ? 1 : 0;
-                    lastStepGpuCycles = (gpuEnabled && !cpuStepped) ? 1 : 0;
+                    if constexpr (Mode == GpuMode::Standard) {
+                        lastStepGpuCycles = cpuStepped ? 0 : 1;
+                    } else {
+                        lastStepGpuCycles = 0;
+                    }
                     stopCode = res;
                     return i;
                 }
@@ -528,7 +523,7 @@ int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasC
                     }
                 }
             }
-            int res = hooks ? StepInternal<true, true>(ips) : StepInternal<false, true>(ips);
+            int res = hooks ? StepInternal<true, true, Mode>(ips) : StepInternal<false, true, Mode>(ips);
 
             if (isNew && lastStepCpuCycles > 0) {
                 batchInstructions++;
@@ -544,7 +539,7 @@ int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasC
     } else {
         if (!hooks && !hasBreakpoints) [[likely]] {
             for (int i = 0; i < count; ++i) {
-                int res = StepInternal<false, false>(ips);
+                int res = StepInternal<false, false, Mode>(ips);
                 if (lastStepCpuCycles > 0) {
                     batchInstructions++;
                 }
@@ -569,7 +564,7 @@ int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasC
                     }
                 }
             }
-            int res = hooks ? StepInternal<true, false>(ips) : StepInternal<false, false>(ips);
+            int res = hooks ? StepInternal<true, false, Mode>(ips) : StepInternal<false, false, Mode>(ips);
 
             if (lastStepCpuCycles > 0) {
                 batchInstructions++;
@@ -581,6 +576,46 @@ int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasC
                 stopCode = res;
                 return i + 1;
             }
+        }
+    }
+    return count;
+}
+
+int Emulator::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
+                           uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode) {
+    stopCode = std::numeric_limits<int>::min();
+    int ips = engine.GetTargetIPS();
+    if (ips <= 0) {
+        ips = 1000000;
+    }
+    if (sidEnabled) {
+        sid.SetCpuClockRate(static_cast<double>(ips));
+    }
+
+    const GpuMode mode = GetActiveGpuMode();
+    if (cpu.cycleAccurate) {
+        switch (mode) {
+            case GpuMode::None:
+                return ProcessBatchImpl<GpuMode::None, true>(
+                    count, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles, batchGpuCycles, stopCode, ips);
+            case GpuMode::Standard:
+                return ProcessBatchImpl<GpuMode::Standard, true>(
+                    count, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles, batchGpuCycles, stopCode, ips);
+            case GpuMode::MicroDos:
+                return ProcessBatchImpl<GpuMode::MicroDos, true>(
+                    count, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles, batchGpuCycles, stopCode, ips);
+        }
+    } else {
+        switch (mode) {
+            case GpuMode::None:
+                return ProcessBatchImpl<GpuMode::None, false>(
+                    count, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles, batchGpuCycles, stopCode, ips);
+            case GpuMode::Standard:
+                return ProcessBatchImpl<GpuMode::Standard, false>(
+                    count, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles, batchGpuCycles, stopCode, ips);
+            case GpuMode::MicroDos:
+                return ProcessBatchImpl<GpuMode::MicroDos, false>(
+                    count, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles, batchGpuCycles, stopCode, ips);
         }
     }
     return count;

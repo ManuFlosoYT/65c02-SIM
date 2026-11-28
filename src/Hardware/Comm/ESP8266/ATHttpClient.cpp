@@ -20,9 +20,14 @@ ATHttpClient::~ATHttpClient() {
 
 void ATHttpClient::Reset() {
 #ifndef TARGET_WASM
+    cancelRequested.store(true, std::memory_order_release);
     if (httpClientThread.joinable()) {
         httpClientThread.join();
     }
+    if (httpsThread.joinable()) {
+        httpsThread.join();
+    }
+    cancelRequested.store(false, std::memory_order_release);
 #endif
 }
 
@@ -65,12 +70,17 @@ bool ATHttpClient::ParseUrlComponents(const std::string& url, std::string& schem
     return !host.empty();
 }
 
-void ATHttpClient::StartHttpsRequest(int linkId, const std::string& host, int port, const std::string& requestData) {
+void ATHttpClient::StartHttpsRequest(int linkId, std::string_view host, int port, std::string_view requestData) {
     esp.RecordTraffic(TrafficDirection::NetTX, TrafficChannel::TLS_HTTP, linkId, "HTTPS Req", requestData);
-    std::thread(&ATHttpClient::PerformHttpsRequest, this, linkId, host, port, requestData).detach();
+    if (httpsThread.joinable()) {
+        httpsThread.join();
+    }
+    cancelRequested.store(false, std::memory_order_release);
+    httpsThread = std::thread(&ATHttpClient::PerformHttpsRequest, this, linkId, std::string(host), port,
+                              std::string(requestData));
 }
 
-void ATHttpClient::PerformHttpsRequest(int linkId, const std::string& host, int port, const std::string& requestData) {
+void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, std::string requestData) {
     std::string method = "GET";
     std::string path = "/";
     size_t lineEnd = requestData.find("\r\n");
@@ -144,6 +154,10 @@ void ATHttpClient::PerformHttpsRequest(int linkId, const std::string& host, int 
             res = cli.Get(path, headers);
         }
 
+        if (cancelRequested.load(std::memory_order_acquire)) {
+            return;
+        }
+
         if (res) {
             std::string responseData = "HTTP/1.1 " + std::to_string(res->status) + " " + res->reason + "\r\n";
             for (const auto& [k, v] : res->headers) {
@@ -151,16 +165,20 @@ void ATHttpClient::PerformHttpsRequest(int linkId, const std::string& host, int 
             }
             responseData += "\r\n" + res->body;
 
-            esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, linkId,
-                              "HTTPS " + std::to_string(res->status), responseData);
+            if (!esp.IsSnifferPaused()) {
+                esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, linkId,
+                                  "HTTPS " + std::to_string(res->status), responseData);
+            }
 
             constexpr size_t kChunkSize = 512;
             for (size_t offset = 0; offset < responseData.size(); offset += kChunkSize) {
                 size_t len = std::min(kChunkSize, responseData.size() - offset);
-                while (esp.IsRxBufferFull() && esp.GetNetworkLoop().IsConnectionActive(linkId)) {
+                while (!cancelRequested.load(std::memory_order_acquire) && esp.IsRxBufferFull() &&
+                       esp.GetNetworkLoop().IsConnectionActive(linkId)) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
-                if (!esp.GetNetworkLoop().IsConnectionActive(linkId)) {
+                if (cancelRequested.load(std::memory_order_acquire) ||
+                    !esp.GetNetworkLoop().IsConnectionActive(linkId)) {
                     break;
                 }
                 esp.EnqueueIPD(linkId, responseData.data() + offset, len);
@@ -173,28 +191,33 @@ void ATHttpClient::PerformHttpsRequest(int linkId, const std::string& host, int 
             esp.EnqueueIPD(linkId, failResp.data(), failResp.size());
         }
     } catch (const std::exception& e) {
+        if (cancelRequested.load(std::memory_order_acquire)) {
+            return;
+        }
         std::string errStr = std::string("HTTPS exception: ") + e.what();
         esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, linkId, "HTTPS Exception", errStr);
         std::string failResp = "HTTP/1.1 500 Internal Server Error\r\n\r\n" + errStr;
         esp.EnqueueIPD(linkId, failResp.data(), failResp.size());
     }
-    if (esp.GetNetworkLoop().IsConnectionActive(linkId)) {
+    if (!cancelRequested.load(std::memory_order_acquire) && esp.GetNetworkLoop().IsConnectionActive(linkId)) {
         esp.GetNetworkLoop().DisconnectLink(linkId);
         esp.EnqueueLinkClosedResponse(linkId);
     }
 }
 
-void ATHttpClient::StartHttpClientRequest(int opt, int contentType, const std::string& url,
-                                          const std::string& host, const std::string& path,
-                                          const std::string& postData) {
+void ATHttpClient::StartHttpClientRequest(int opt, int contentType, std::string_view url,
+                                          std::string_view host, std::string_view path,
+                                          std::string_view postData) {
     if (httpClientThread.joinable()) {
         httpClientThread.join();
     }
-    httpClientThread = std::thread(&ATHttpClient::PerformHttpClientRequest, this, opt, contentType, url, host, path, postData);
+    cancelRequested.store(false, std::memory_order_release);
+    httpClientThread = std::thread(&ATHttpClient::PerformHttpClientRequest, this, opt, contentType,
+                                   std::string(url), std::string(host), std::string(path), std::string(postData));
 }
 
-void ATHttpClient::PerformHttpClientRequest(int opt, int contentType, const std::string& url, const std::string& host,
-                                            const std::string& path, const std::string& postData) {
+void ATHttpClient::PerformHttpClientRequest(int opt, int contentType, std::string url, std::string host,
+                                            std::string path, std::string postData) {
     std::string reqScheme = "https";
     std::string reqHost = host;
     int reqPort = 443;
@@ -260,14 +283,22 @@ void ATHttpClient::PerformHttpClientRequest(int opt, int contentType, const std:
                 break;
         }
 
+        if (cancelRequested.load(std::memory_order_acquire)) {
+            return;
+        }
+
         if (res) {
-            esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, -1,
-                              "HTTPCLIENT " + std::to_string(res->status), res->body);
+            if (!esp.IsSnifferPaused()) {
+                esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, -1,
+                                  "HTTPCLIENT " + std::to_string(res->status), res->body);
+            }
             std::string resp = "+HTTPCLIENT:" + std::to_string(res->body.size()) + "," + res->body + "\r\n\r\nOK\r\n";
-            while (esp.IsRxBufferFull()) {
+            while (!cancelRequested.load(std::memory_order_acquire) && esp.IsRxBufferFull()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
-            esp.EnqueueResponse(resp);
+            if (!cancelRequested.load(std::memory_order_acquire)) {
+                esp.EnqueueResponse(resp);
+            }
         } else {
             std::string errStr = "HTTPCLIENT error: " + httplib::to_string(res.error());
             esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, -1, "HTTPCLIENT Error", errStr);

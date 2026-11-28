@@ -3,11 +3,11 @@
 The save-state and time-travel debugging system in **65c02-SIM** provides deterministic, instantaneous state preservation and bidirectional execution history. Built using **modern C++23**, the system combines a strict component serialization protocol, SHA-256 cryptographic integrity verification, and a high-performance circular snapshot buffer with dynamic XOR delta compression.
 
 **Primary Files:**
-- Manager: [`src/Hardware/Core/Emulator/SavestateManager.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/SavestateManager.h) / [`.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/SavestateManager.cpp)
-- Rewind Buffer: [`src/Hardware/Core/Emulator/RewindHistoryBuffer.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/RewindHistoryBuffer.h) / [`.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/RewindHistoryBuffer.cpp)
-- Interface: [`src/Hardware/Core/ISerializable.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/ISerializable.h)
-- Serializer: [`src/Hardware/Core/BinarySerializer.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BinarySerializer.h)
-- Cryptography: [`src/Hardware/Core/SHA256.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/SHA256.h)
+- Manager: [`src/Hardware/Core/Emulator/SavestateManager.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.h) / [`.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp)
+- Rewind Buffer: [`src/Hardware/Core/Emulator/RewindHistoryBuffer.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.h) / [`.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.cpp)
+- Interface: [`src/Hardware/Core/ISerializable.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/ISerializable.h)
+- Serializer: [`src/Hardware/Core/BinarySerializer.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BinarySerializer.h)
+- Cryptography: [`src/Hardware/Core/SHA256.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SHA256.h)
 
 ---
 
@@ -27,16 +27,16 @@ graph TD
     end
 
     subgraph Serialization_Pipeline ["Serialization Pipeline"]
-        CompList["Component Vector: Bus, CPU, RAM, ROM, VIA, SID, ACIA, SD, ESP, LCD, GPU, Console"]
+        CompList["Component Vector: Bus, CPUSerializable, RAM, ROM, VIA, SID, ACIA, SD, ESP, LCD, GPU, Console"]
         Internal["Emulator Internal State: Baud, IPS, Cycles, Input Buffer"]
-        PayloadStream["Binary std::stringstream Payload"]
+        PayloadStream["Binary Stream: scratchBuffer / Payload + Zero-Copy Span Reader"]
     end
 
     subgraph Storage_and_Verification ["Storage & Integrity Validation"]
         DiskFile["Binary .state File on Disk"]
         SHA["Dual SHA-256 Checksums: Payload Hash + Metadata Hash"]
-        RewindBuf["RewindHistoryBuffer: Circular Deque of 600 Deltas"]
-        XOR["Dynamic XOR Delta Compression Engine"]
+        RewindBuf["RewindHistoryBuffer: Fixed 600-Slot Circular Array"]
+        XOR["64-bit XOR Delta Compression Engine"]
     end
 
     UI --> Barrier
@@ -56,7 +56,7 @@ graph TD
 
 ## The `ISerializable` Interface & C++23 Binary Serializer
 
-Every physical peripheral, memory unit, and internal controller implements the [`ISerializable`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/ISerializable.h) interface:
+Every physical peripheral, memory unit, and internal controller implements the [`ISerializable`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/ISerializable.h) interface:
 
 ```cpp
 class ISerializable {
@@ -67,7 +67,7 @@ public:
 };
 ```
 
-Low-level primitives and trivially copyable structs are serialized via [`Hardware::BinarySerializer`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/BinarySerializer.h) using modern C++23 type traits and `std::bit_cast`:
+Low-level primitives and trivially copyable structs are serialized via [`Hardware::BinarySerializer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BinarySerializer.h) using modern C++23 type traits and `std::bit_cast`:
 
 ```cpp
 template <typename T>
@@ -87,12 +87,12 @@ Strings and dynamic vectors are encoded with an explicit 32-bit length prefix an
 
 ### Hardware Component Serialization Sequence
 
-When serializing machine state, [`SavestateManager::SaveComponentsState()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/SavestateManager.cpp) walks `Emulator::components` in strict deterministic order:
+When serializing machine state, [`SavestateManager::SaveComponentsState()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp) walks `Emulator::components` in strict deterministic order:
 
 | Step | Component | Class | Contents Serialized |
 | :---: | :--- | :--- | :--- |
 | **1** | **Memory Bus** | `Hardware::Bus` | Registered device list count, address boundaries (`startAddress`, `endAddress`), device names, `enabled`, `ignoreCollision`. |
-| **2** | **CPU Core** | `Hardware::CPU` | Registers (`PC`, `SP`, `A`, `X`, `Y`), Status byte (`GetStatus()`), `isInit`, `waiting`, `remainingCycles`, `cycleAccurate`, `cycleCount`. |
+| **2** | **CPU Core** | `Hardware::CPU` (`CPUSerializable`) | Registers (`PC`, `SP`, `A`, `X`, `Y`), Status byte (`GetStatus()`), `isInit`, `waiting`, `remainingCycles`, `cycleAccurate`, `cycleCount`. |
 | **3** | **RAM** | `Hardware::RAM` | Complete 32 KB raw SRAM memory buffer (`0x0000`–`0x7FFF`). |
 | **4** | **ROM** | `Hardware::ROM` | Complete 32 KB raw ROM memory buffer (`0x8000`–`0xFFFF`). |
 | **5** | **VIA 6522** | `Hardware::VIA` | Port A & B I/O data, Data Direction Registers (`DDRA`, `DDRB`), Timers T1/T2 counters and latches, Shift Register (`SR`), `ACR`, `PCR`, `IFR`, `IER`. |
@@ -103,11 +103,19 @@ When serializing machine state, [`SavestateManager::SaveComponentsState()`](file
 | **10**| **LCD Display**| `Hardware::LCD` | 16×2 character DDRAM buffer, CGRAM custom characters, cursor position, display on/off and shift modes. |
 | **11**| **GPU** | `Hardware::GPU` | 7.5 KB VRAM buffer (`$2000`–`$3DFF`), raster beam coordinates, color palette registers, render flags. |
 | **12**| **MicroDOS GPU**| `Hardware::MicroDosGPU`| 80×25 text buffer, attribute matrix, cursor position, hardware font bank. |
-| **13**| **Console** | `Core::ConsoleSerializable` | Integrated terminal line history, input prompt buffer, scroll coordinates. |
+| **13**| **Console** | `Console::TerminalBuffer` (`ConsoleSerializable`) | Cursor/color state, scrollback history, and bulk-buffered `screen` / `altScreen` cell grids (13-byte packed wire format per cell). |
+
+- **Bulk-Buffered `TerminalBuffer` Serialization**: In [`TerminalBuffer.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/TerminalBuffer.cpp), `SaveState()` and `LoadState()` pack/unpack each cell's 13-byte wire layout (`kSerializedCellSize = 13`: 4-byte `codepoint`, 4-byte `fg`, 4-byte `bg`, 1-byte `attributes`) into a single contiguous staging buffer (`std::vector<char> gridBuf(kSerializedGridBytes)`) and execute one `out.write` / `inputStream.read` per grid (`screen` and `altScreen`), eliminating thousands of per-field stream calls while preserving exact binary wire compatibility.
+
+### Zero-Copy Span Deserialization & Reusable Snapshot Buffer
+
+[`SavestateManager`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp) avoids intermediate `std::stringstream` heap allocations on both load and 100 Hz rewind capture paths:
+- **Zero-Copy Deserialization (`std::ispanstream` / `SpanStreamBuf`)**: Both `LoadState()` and `Rewind()` read directly from the in-memory `std::span<char>` buffer (`payload` or `scratchBuffer`) using C++23 `std::ispanstream` when `__cpp_lib_spanstream >= 202106L` is available, or a lightweight `SpanStreamBuf` (`std::streambuf::setg`) fallback otherwise.
+- **Reusable `scratchBuffer` (`StringBufferStreamBuf`)**: Pre-reserved to `131072` bytes in `SavestateManager`'s constructor, `scratchBuffer` is written directly via a custom `StringBufferStreamBuf` (`overflow` / `xsputn`) during `SaveStateToBuffer()` and `CapturePreStepSnapshot()` at 100 Hz.
 
 ### Internal Emulator State Serialization
 
-Following the hardware components, [`Emulator::SaveInternalState()`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/Emulator.cpp) appends runtime engine configuration:
+Following the hardware components, [`Emulator::SaveInternalState()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/Emulator.cpp) appends runtime engine configuration:
 - `baudDelay` (current ACIA serial delay counter)
 - `gpuEnabled` (active GPU flag)
 - `targetIPS` (target execution frequency)
@@ -149,7 +157,7 @@ To protect against file truncation, silent bit-rot, and malicious corruption, th
 
 ## Loading & Integrity Validation Workflow
 
-When loading a save state via [`SavestateManager::LoadState(filename, forceLoad)`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/SavestateManager.cpp):
+When loading a save state via [`SavestateManager::LoadState(filename, forceLoad)`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp):
 
 ```mermaid
 flowchart TD
@@ -204,65 +212,71 @@ In development or reverse-engineering scenarios, users may intentionally modify 
 
 ### Circular History Buffer (`RewindHistoryBuffer`)
 
-The rewind buffer maintains a bounded circular queue of up to **600 snapshots** ([`MAX_REWIND_STATES = 600`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/RewindHistoryBuffer.h)):
+The rewind buffer maintains a fixed-size **600-slot circular array** ([`MAX_REWIND_STATES = 600`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.h)) with zero ring-node allocations and lock-free UI availability checks:
 
 ```cpp
 class RewindHistoryBuffer {
-    std::deque<SnapshotDelta> rewindBuffer;
+    static constexpr size_t MAX_REWIND_STATES = 600;
+    std::array<SnapshotDelta, MAX_REWIND_STATES> rewindBuffer{};
+    size_t head = 0;
+    size_t count = 0;
+    uint64_t stateEpoch = 0;
+
     std::string lastCapturedState;
     uint64_t lastCapturedCycles = 0;
     uint64_t lastCapturedInstructions = 0;
     mutable std::mutex rewindMutex;
-    int rewindInterval = 1;
-    bool rewindSnapshotsEnabled = true;
+
+    std::atomic<int> rewindInterval{1};
+    std::atomic<bool> rewindSnapshotsEnabled{true};
+    std::atomic<bool> canRewind{false};
+    int rewindSliceCounter = 0;
 };
 ```
 
-At a default capture interval of 1 slice (10 ms), the 600-entry queue provides **6 full seconds of continuous real-time rewind**, or hundreds of discrete single-step operations.
+- **Lock-Free `CanRewind()` & Off-Lock Diffing**: `CanRewind()` reads `canRewind.load(std::memory_order_acquire)` without acquiring `rewindMutex`. `PushState()` and `PushPreStepState()` run `CreateXORDiff()` *outside* `rewindMutex` (checking `stateEpoch` before committing via `PushDeltaLocked`) so concurrent `Clear()` or `CanRewind()` calls never stall behind a full-state XOR scan, and `PushDeltaLocked` swaps `currentStateStr` with `prevState` to preserve `scratchBuffer` capacity.
+- At a default capture interval of 1 slice (10 ms), the 600-slot ring provides **6 full seconds of continuous real-time rewind**, or hundreds of discrete single-step operations.
 
-### Dynamic XOR Delta Compression
+### Flattened 64-Bit XOR Delta Compression
 
 Storing 600 full snapshots of the machine state (64 KB RAM/ROM + 7.5 KB VRAM + peripherals ≈ 80 KB per snapshot) would require ~50 MB of memory and introduce cache thrashing during execution.
 
-Instead, [`RewindHistoryBuffer`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/Core/Emulator/RewindHistoryBuffer.cpp) employs a **dynamic XOR delta compression algorithm**:
+Instead, [`RewindHistoryBuffer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.cpp) employs a **flattened XOR delta compression layout** (`xorBlob` + `Run` table):
 
 ```cpp
 struct SnapshotDelta {
-    struct Chunk {
+    struct Run {
         uint32_t offset = 0;
-        std::vector<uint8_t> xorData;
+        uint32_t length = 0;
     };
-    std::vector<Chunk> chunks;
+    std::vector<uint8_t> xorBlob;
+    std::vector<Run> runs;
     std::string fullState;
-    bool isKeyframe = false;
     uint64_t totalCycles = 0;
     uint64_t totalInstructions = 0;
 };
 ```
 
-1. **Delta Generation (`CreateXORDiff`)**:
-   Between consecutive states, only modified memory locations generate XOR difference chunks. Contiguous modified bytes are grouped into a `Chunk`:
-   ```cpp
-   chunk.offset = start;
-   chunk.xorData[j] = oldState[start + j] ^ newState[start + j];
-   ```
+1. **64-Bit Word-Scanning Delta Generation (`CreateXORDiff`)**:
+   Unchanged regions are skipped 8 bytes at a time via `uint64_t` `std::memcpy` comparisons before locating contiguous modified byte runs. Instead of allocating a `std::vector<uint8_t>` per chunk, all XOR bytes are appended sequentially into a single flat `xorBlob`, indexed by compact `{offset, length}` descriptors in `runs`.
 2. **Keyframe Fallback (40% Rule)**:
    If an operation (such as loading a new cartridge, zeroing RAM, or filling VRAM) modifies more than 40% of the entire state size:
    ```cpp
-   if (totalDiffBytes > (len * 4) / 10) {
-       delta.chunks.clear();
-       delta.isKeyframe = true;
+   if (totalDiffBytes * 5 > len * 2) {
+       delta.runs.clear();
+       delta.xorBlob.clear();
        delta.fullState = oldState;
    }
    ```
-   The engine automatically promotes the snapshot to a full keyframe, avoiding inefficient diff storage.
+   The engine automatically promotes the snapshot to a full keyframe (`!delta.fullState.empty()`), avoiding inefficient diff storage.
 3. **Delta Application (`ApplyXORDiff`)**:
-   To rewind, the most recent delta is popped and applied backwards in constant time:
+   To rewind, the most recent delta is popped and replayed sequentially from `delta.xorBlob` across each `{offset, length}` entry in `delta.runs`:
    ```cpp
-   for (const auto& chunk : delta.chunks) {
-       for (size_t j = 0; j < chunk.xorData.size(); ++j) {
-           state[chunk.offset + j] ^= chunk.xorData[j];
+   for (const auto& run : delta.runs) {
+       for (size_t j = 0; j < run.length; ++j) {
+           statePtr[run.offset + j] ^= static_cast<char>(blobPtr[blobOffset + j]);
        }
+       blobOffset += run.length;
    }
    ```
    Because bitwise XOR is its own inverse (`(A ^ B) ^ B = A`), applying the diff instantly restores the exact predecessor state with **over 90% memory savings**.

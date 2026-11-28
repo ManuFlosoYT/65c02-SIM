@@ -86,7 +86,7 @@ Standard Mode                          microDOS Mode
 
 ## 3. LLVM-MOS Linker Script Architecture
 
-The toolchain uses GNU linker scripts compliant with LLVM-MOS. The base script is [`sdk/linker/link.ld`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/linker/link.ld):
+The toolchain uses GNU linker scripts compliant with LLVM-MOS. The base script is [`sdk/linker/link.ld`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/linker/link.ld):
 
 ```ld
 /* Linker script base for 65c02-SIM with LLVM-MOS */
@@ -165,7 +165,7 @@ User zero-page variables begin immediately following `__rc31` (`ORIGIN = __rc31 
 To prevent memory collisions between user data and hardware MMIO regions, the SDK dynamically generates customized linker scripts at compile time.
 
 ### 1. `generate_link_ld.py` (Standard Programs & Kernel)
-Located at [`tools/linker/generate_link_ld.py`](file:///home/manu/Documents/GitHub/65c02-SIM/tools/linker/generate_link_ld.py).
+Located at [`tools/linker/generate_link_ld.py`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/linker/generate_link_ld.py).
 During compilation, `compile-bin.sh` inspects the program’s `#include` directives:
 ```bash
 python3 tools/linker/generate_link_ld.py [--gpu] [--double-buffer] [--net] [--sid] [--microDOS]
@@ -180,7 +180,7 @@ python3 tools/linker/generate_link_ld.py [--gpu] [--double-buffer] [--net] [--si
 ---
 
 ### 2. `generate_app_link_ld.py` (microDOS Applications)
-Located at [`tools/linker/generate_app_link_ld.py`](file:///home/manu/Documents/GitHub/65c02-SIM/tools/linker/generate_app_link_ld.py).
+Located at [`tools/linker/generate_app_link_ld.py`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/linker/generate_app_link_ld.py).
 Generates linker scripts specifically for microDOS `.app` binaries:
 ```bash
 python3 tools/linker/generate_app_link_ld.py [--gpu] [--overlays <N>]
@@ -207,4 +207,4 @@ python3 tools/linker/generate_app_link_ld.py [--gpu] [--overlays <N>]
    overlay_1   (rx) : ORIGIN = 0x012800, LENGTH = 0x2000
    overlay_2   (rx) : ORIGIN = 0x022800, LENGTH = 0x2000
    ```
-   Each overlay page is mapped to load at `$2800` (size `$2000` = 8 KB). Resident trampolines (`OVERLAY_TRAMPOLINE`) in [`sdk/linker/App-Runtime.s`](file:///home/manu/Documents/GitHub/65c02-SIM/sdk/linker/App-Runtime.s) automatically page the required bank into the `$2800` window via `os_load_app_page` before executing overlay code.
+   Each overlay page is mapped to load at `$2800` (size `$2000` = 8 KB). Resident trampolines (`OVERLAY_TRAMPOLINE`) in [`sdk/linker/App-Runtime.s`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/sdk/linker/App-Runtime.s) automatically page the required bank into the `$2800` window via `os_load_app_page` before executing overlay code.

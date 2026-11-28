@@ -4,50 +4,44 @@
 
 namespace System::Hardware::Scripting::Lang {
 
-std::optional<int64_t> EmulatorScriptContext::ResolveVariable(const std::string& name) const {
-    if (m_cpu == nullptr) {
+std::optional<int64_t> EmulatorScriptContext::ResolveVariable(std::string_view name) const {
+    if (m_cpu == nullptr || name.empty() || name.size() > 2) {
         return std::nullopt;
     }
-    if (name == "PC" || name == "pc") {
-        return static_cast<int64_t>(m_cpu->PC);
+    const auto c0 = static_cast<unsigned char>(name[0]) | 0x20u;
+    if (name.size() == 1) {
+        switch (c0) {
+            case 'a': return static_cast<int64_t>(m_cpu->A);
+            case 'x': return static_cast<int64_t>(m_cpu->X);
+            case 'y': return static_cast<int64_t>(m_cpu->Y);
+            case 'c': return static_cast<int64_t>(m_cpu->C);
+            case 'z': return static_cast<int64_t>(m_cpu->Z);
+            case 'i': return static_cast<int64_t>(m_cpu->I);
+            case 'd': return static_cast<int64_t>(m_cpu->D);
+            case 'b': return static_cast<int64_t>(m_cpu->B);
+            case 'v': return static_cast<int64_t>(m_cpu->V);
+            case 'n': return static_cast<int64_t>(m_cpu->N);
+            default: return std::nullopt;
+        }
     }
-    if (name == "A" || name == "a") {
-        return static_cast<int64_t>(m_cpu->A);
-    }
-    if (name == "X" || name == "x") {
-        return static_cast<int64_t>(m_cpu->X);
-    }
-    if (name == "Y" || name == "y") {
-        return static_cast<int64_t>(m_cpu->Y);
-    }
-    if (name == "SP" || name == "sp") {
-        return static_cast<int64_t>(m_cpu->SP);
-    }
-    if (name == "C" || name == "c") {
-        return static_cast<int64_t>(m_cpu->C);
-    }
-    if (name == "Z" || name == "z") {
-        return static_cast<int64_t>(m_cpu->Z);
-    }
-    if (name == "I" || name == "i") {
-        return static_cast<int64_t>(m_cpu->I);
-    }
-    if (name == "D" || name == "d") {
-        return static_cast<int64_t>(m_cpu->D);
-    }
-    if (name == "B" || name == "b") {
-        return static_cast<int64_t>(m_cpu->B);
-    }
-    if (name == "V" || name == "v") {
-        return static_cast<int64_t>(m_cpu->V);
-    }
-    if (name == "N" || name == "n") {
-        return static_cast<int64_t>(m_cpu->N);
+    switch (c0) {
+        case 'p':
+            if (name == "PC" || name == "pc") {
+                return static_cast<int64_t>(m_cpu->PC);
+            }
+            break;
+        case 's':
+            if (name == "SP" || name == "sp") {
+                return static_cast<int64_t>(m_cpu->SP);
+            }
+            break;
+        default:
+            break;
     }
     return std::nullopt;
 }
 
-bool EmulatorScriptContext::IsMemoryIdentifier(const std::string& name) {
+bool EmulatorScriptContext::IsMemoryIdentifier(std::string_view name) {
     return name == "MEM" || name == "mem";
 }
 

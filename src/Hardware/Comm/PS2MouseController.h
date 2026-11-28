@@ -42,15 +42,9 @@ struct PS2MouseController {
         return true;
     }
 
-    bool fpgaClkOut = true;
-    bool fpgaDataOut = true;
-    bool mouseClkOut = true;
-    bool mouseDataOut = true;
-    bool prevPs2Clk = true;
-
-    PS2LinkState linkState = PS2LinkState::PowerOnSelfTestAA;
     uint32_t stateCounter = 0U;
     uint16_t shiftReg = 0U;
+    PS2LinkState linkState = PS2LinkState::PowerOnSelfTestAA;
     uint8_t bitIndex = 0U;
     uint8_t lastRxByte = 0U;
     uint8_t lastHostTxByte = 0U;
@@ -60,6 +54,11 @@ struct PS2MouseController {
     uint8_t posY = 0U;
     uint8_t buttons = 0U;
     bool mouseDirtyFlag = false;
+    bool fpgaClkOut = true;
+    bool fpgaDataOut = true;
+    bool mouseClkOut = true;
+    bool mouseDataOut = true;
+    bool prevPs2Clk = true;
 
     [[nodiscard]] constexpr bool GetPS2Clk() const noexcept { return fpgaClkOut && mouseClkOut; }
     [[nodiscard]] constexpr bool GetPS2Data() const noexcept { return fpgaDataOut && mouseDataOut; }
@@ -135,29 +134,29 @@ struct PS2MouseController {
             if ((b & 0x08U) == 0U) {
                 return;
             }
-            packet.at(0) = b;
+            packet[0] = b;
             packetIndex = 1U;
             return;
         }
         if (packetIndex == 1U) {
-            packet.at(1) = b;
+            packet[1] = b;
             packetIndex = 2U;
             return;
         }
-        packet.at(2) = b;
+        packet[2] = b;
         packetIndex = 0U;
 
-        uint8_t status = packet.at(0);
+        uint8_t status = packet[0];
         buttons = static_cast<uint8_t>(status & 0x07U);
         int16_t dx = ((status & 0x10U) != 0U)
-                         ? static_cast<int16_t>(static_cast<int16_t>(packet.at(1)) - 256)
-                         : static_cast<int16_t>(packet.at(1));
+                         ? static_cast<int16_t>(static_cast<int16_t>(packet[1]) - 256)
+                         : static_cast<int16_t>(packet[1]);
         if ((status & 0x40U) != 0U) {
             dx = ((status & 0x10U) != 0U) ? -255 : 255;
         }
         int16_t dy = ((status & 0x20U) != 0U)
-                         ? static_cast<int16_t>(static_cast<int16_t>(packet.at(2)) - 256)
-                         : static_cast<int16_t>(packet.at(2));
+                         ? static_cast<int16_t>(static_cast<int16_t>(packet[2]) - 256)
+                         : static_cast<int16_t>(packet[2]);
         if ((status & 0x80U) != 0U) {
             dy = ((status & 0x20U) != 0U) ? -255 : 255;
         }
@@ -169,6 +168,9 @@ struct PS2MouseController {
     }
 
     constexpr void Clock() noexcept {
+        if (linkState == PS2LinkState::StreamMode) [[likely]] {
+            return;
+        }
         switch (linkState) {
             case PS2LinkState::PowerOnSelfTestAA:
                 ReceiveByte(0xAAU);

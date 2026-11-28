@@ -1,16 +1,21 @@
 #include "Interpreter.h"
+#include <array>
 #include <cstdint>
-#include <iostream>
 
 #include "Hardware/Core/Logger.h"
 
 namespace System::Hardware::Scripting::Lang {
 
 Interpreter::Interpreter()
-    : globals(std::make_shared<Environment>()), environment(globals) {}
+    : globals(std::make_shared<Environment>()), environment(globals.get()) {
+    envPool.reserve(16);
+}
 
-void Interpreter::defineBuiltin(const std::string& name, BuiltinFunc func) {
-    builtins[name] = std::move(func);
+void Interpreter::defineBuiltin(std::string name, BuiltinFunc func) {
+    auto [it, inserted] = builtins.insert_or_assign(std::move(name), std::move(func));
+    if (std::string_view key = it->first; key.starts_with("emu.")) {
+        emuBuiltins[key.substr(4)] = &it->second;
+    }
 }
 
 void Interpreter::interpret(const std::vector<std::unique_ptr<Stmt>>& statements) {
@@ -101,10 +106,10 @@ void Interpreter::execute(Stmt* stmt) {
     }
 }
 
-void Interpreter::executeBlock(const std::vector<std::unique_ptr<Stmt>>& statements, std::shared_ptr<Environment> env) {
-    std::shared_ptr<Environment> previous = this->environment;
+void Interpreter::executeBlock(const std::vector<std::unique_ptr<Stmt>>& statements, Environment* env) {
+    Environment* previous = this->environment;
     try {
-        this->environment = std::move(env);
+        this->environment = env;
         for (const auto& statement : statements) {
             if (breakOut || continueLoop) {
                 break;
@@ -160,7 +165,9 @@ Value Interpreter::visitBinaryExpr(BinaryExpr* expr) {
                 return std::get<int64_t>(left) + std::get<int64_t>(right);
             }
             if (std::holds_alternative<std::string>(left) && std::holds_alternative<std::string>(right)) {
-                return std::get<std::string>(left) + std::get<std::string>(right);
+                auto& lhs = std::get<std::string>(left);
+                lhs += std::get<std::string>(right);
+                return Value(std::move(lhs));
             }
             throw RuntimeError(expr->op, "Operands must be two numbers or two strings.");
         case TokenType::Slash:
@@ -212,6 +219,18 @@ Value Interpreter::visitVariableExpr(VariableExpr* expr) {
 }
 
 Value Interpreter::visitIndexExpr(IndexExpr* expr) {
+    if (expr->object && expr->object->kind == ExprKind::Variable) {
+        auto* varExpr = static_cast<VariableExpr*>(expr->object.get());
+        if (EmulatorScriptContext::IsMemoryIdentifier(varExpr->name.lexeme)) {
+            Value indexVal = evaluate(expr->index.get());
+            if (!std::holds_alternative<int64_t>(indexVal)) {
+                throw RuntimeError(expr->bracket, "Memory address index must be a number.");
+            }
+            auto addr = static_cast<uint16_t>(std::get<int64_t>(indexVal));
+            return context.ReadMemory(addr);
+        }
+    }
+
     Value object = evaluate(expr->object.get());
     Value indexVal = evaluate(expr->index.get());
 
@@ -230,12 +249,12 @@ Value Interpreter::visitChangedExpr(ChangedExpr* expr) {
     Value current = evaluate(expr->expression.get());
     auto it = changedPrevValues_.find(expr);
     if (it == changedPrevValues_.end()) {
-        changedPrevValues_.emplace(expr, current);
+        changedPrevValues_.emplace(expr, std::move(current));
         return false;
     }
 
     bool changed = !isEqual(current, it->second);
-    it->second = current;
+    it->second = std::move(current);
     return changed;
 }
 
@@ -246,19 +265,57 @@ Value Interpreter::visitAssignExpr(AssignExpr* expr) {
 }
 
 Value Interpreter::visitCallExpr(CallExpr* expr) {
-    Value callee = evaluate(expr->callee.get());
+    bool isDirectEmu = false;
+    std::string_view directEmuName;
+    const BuiltinFunc* directFunc = nullptr;
+    Value callee;
 
-    std::vector<Value> arguments;
-    arguments.reserve(expr->arguments.size());
-    for (const auto& arg : expr->arguments) {
-        arguments.push_back(evaluate(arg.get()));
+    if (expr->callee && expr->callee->kind == ExprKind::Get) {
+        auto* getExpr = static_cast<GetExpr*>(expr->callee.get());
+        if (getExpr->object && getExpr->object->kind == ExprKind::Variable &&
+            static_cast<VariableExpr*>(getExpr->object.get())->name.lexeme == "emu") {
+            isDirectEmu = true;
+            directEmuName = getExpr->name.lexeme;
+            auto it = emuBuiltins.find(directEmuName);
+            if (it != emuBuiltins.end()) {
+                directFunc = it->second;
+            }
+        }
+    }
+
+    if (!isDirectEmu) {
+        callee = evaluate(expr->callee.get());
+    }
+
+    const size_t argCount = expr->arguments.size();
+    std::array<Value, 4> stackArgs;
+    std::vector<Value> heapArgs;
+    std::span<const Value> argSpan;
+    if (argCount <= stackArgs.size()) {
+        for (size_t i = 0; i < argCount; ++i) {
+            stackArgs[i] = evaluate(expr->arguments[i].get());
+        }
+        argSpan = std::span<const Value>(stackArgs.data(), argCount);
+    } else {
+        heapArgs.reserve(argCount);
+        for (const auto& arg : expr->arguments) {
+            heapArgs.push_back(evaluate(arg.get()));
+        }
+        argSpan = heapArgs;
+    }
+
+    if (isDirectEmu) {
+        if (directFunc != nullptr) {
+            return (*directFunc)(argSpan);
+        }
+        throw RuntimeError(expr->paren, "Unknown builtin function 'emu." + std::string(directEmuName) + "'.");
     }
 
     if (std::holds_alternative<Callable>(callee)) {
-        std::string funcName = std::get<Callable>(callee).name;
+        const auto& funcName = std::get<Callable>(callee).name;
         auto it = builtins.find(funcName);
         if (it != builtins.end()) {
-            return it->second(arguments);
+            return it->second(argSpan);
         }
         throw RuntimeError(expr->paren, "Unknown builtin function '" + funcName + "'.");
     }
@@ -299,11 +356,33 @@ void Interpreter::visitVarStmt(VarStmt* stmt) {
         value = evaluate(stmt->initializer.get());
     }
 
-    environment->define(stmt->name.lexeme, value);
+    environment->define(stmt->name.lexeme, std::move(value));
 }
 
 void Interpreter::visitBlockStmt(BlockStmt* stmt) {
-    executeBlock(stmt->statements, std::make_shared<Environment>(environment));
+    std::unique_ptr<Environment> pooled;
+    if (!envPool.empty()) {
+        pooled = std::move(envPool.back());
+        envPool.pop_back();
+        pooled->reset(environment);
+    } else {
+        pooled = std::make_unique<Environment>(environment);
+    }
+
+    struct PoolReturnGuard {
+        std::vector<std::unique_ptr<Environment>>& pool;
+        std::unique_ptr<Environment>& env;
+        ~PoolReturnGuard() {
+            if (env) {
+                env->reset(nullptr);
+                if (pool.size() < pool.capacity()) {
+                    pool.push_back(std::move(env));
+                }
+            }
+        }
+    } guard{envPool, pooled};
+
+    executeBlock(stmt->statements, pooled.get());
 }
 
 void Interpreter::visitIfStmt(IfStmt* stmt) {

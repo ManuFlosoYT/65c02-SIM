@@ -1,5 +1,6 @@
 #include "Frontend/HeadlessRunner.h"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -125,10 +126,11 @@ int HeadlessRunner::Run(const Args& args, int sidSampleRate) {
         std::ofstream out(args.dumpMemPath, std::ios::binary);
         if (out.is_open()) {
             auto& mem = backend->GetMem();
+            std::array<char, 0x10000> dumpBuf;
             for (uint32_t addr = 0; addr <= 0xFFFF; ++addr) {
-                char val = static_cast<char>(mem.Read<true>(static_cast<uint16_t>(addr)));
-                out.write(&val, 1);
+                dumpBuf[addr] = static_cast<char>(mem.Read<true>(static_cast<uint16_t>(addr)));
             }
+            out.write(dumpBuf.data(), static_cast<std::streamsize>(dumpBuf.size()));
         } else {
             Core::Logger::Error("Headless: Failed to open dump file {}", args.dumpMemPath);
         }

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <span>
 #include <vector>
 
 namespace gsl {
@@ -15,6 +16,28 @@ using owner = T;
 }
 
 namespace Core {
+
+namespace {
+
+bool ExtractEntryToVector(mz_zip_archive* zip_archive, const char* filename, std::vector<uint8_t>& outData) {
+    mz_uint32 fileIndex = 0;
+    if (mz_zip_reader_locate_file_v2(zip_archive, filename, nullptr, 0, &fileIndex) == MZ_FALSE) {
+        return false;
+    }
+    mz_zip_archive_file_stat fileStat{};
+    if (mz_zip_reader_file_stat(zip_archive, fileIndex, &fileStat) == MZ_FALSE) {
+        return false;
+    }
+    outData.resize(static_cast<size_t>(fileStat.m_uncomp_size));
+    if (!outData.empty() &&
+        mz_zip_reader_extract_to_mem(zip_archive, fileIndex, outData.data(), outData.size(), 0) == MZ_FALSE) {
+        outData.clear();
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
 
 bool CartridgeZipIO::ReplaceFileWithBackup(const std::filesystem::path& sourceZipPath, const std::filesystem::path& tempZipPath) {
     std::filesystem::path backupZipPath = sourceZipPath;
@@ -63,12 +86,12 @@ bool CartridgeZipIO::Load(const std::string& path, Cartridge& outCartridge, std:
     return success;
 }
 
-bool CartridgeZipIO::LoadFromMemory(const uint8_t* data, size_t size, Cartridge& outCartridge, std::string& errorMsg) {
+bool CartridgeZipIO::LoadFromMemory(std::span<const uint8_t> data, Cartridge& outCartridge, std::string& errorMsg) {
     outCartridge = Cartridge{};
     mz_zip_archive zip_archive;
     memset(&zip_archive, 0, sizeof(zip_archive));
 
-    if (mz_zip_reader_init_mem(&zip_archive, data, size, 0) == MZ_FALSE) {
+    if (mz_zip_reader_init_mem(&zip_archive, data.data(), data.size(), 0) == MZ_FALSE) {
         errorMsg = "Failed to open ZIP from memory";
         return false;
     }
@@ -78,18 +101,30 @@ bool CartridgeZipIO::LoadFromMemory(const uint8_t* data, size_t size, Cartridge&
     return success;
 }
 
+bool CartridgeZipIO::LoadFromMemory(const uint8_t* data, size_t size, Cartridge& outCartridge, std::string& errorMsg) {
+    return LoadFromMemory(std::span<const uint8_t>(data, size), outCartridge, errorMsg);
+}
+
 bool CartridgeZipIO::LoadInternal(void* zip_archive_ptr, Cartridge& outCartridge, std::string& errorMsg) {
     auto* zip_archive = static_cast<mz_zip_archive*>(zip_archive_ptr);
 
-    size_t manifestSize = 0;
-    void* manifestData = mz_zip_reader_extract_file_to_heap(zip_archive, "manifest.json", &manifestSize, 0);
-    if (manifestData == nullptr) {
+    mz_uint32 manifestIndex = 0;
+    if (mz_zip_reader_locate_file_v2(zip_archive, "manifest.json", nullptr, 0, &manifestIndex) == MZ_FALSE) {
         errorMsg = "Cartridge is missing manifest.json";
         return false;
     }
-
-    std::string manifestStr(static_cast<const char*>(manifestData), manifestSize);
-    mz_free(manifestData);
+    mz_zip_archive_file_stat manifestStat{};
+    if (mz_zip_reader_file_stat(zip_archive, manifestIndex, &manifestStat) == MZ_FALSE) {
+        errorMsg = "Cartridge is missing manifest.json";
+        return false;
+    }
+    std::string manifestStr(static_cast<size_t>(manifestStat.m_uncomp_size), '\0');
+    if (!manifestStr.empty() &&
+        mz_zip_reader_extract_to_mem(zip_archive, manifestIndex, manifestStr.data(), manifestStr.size(), 0) ==
+            MZ_FALSE) {
+        errorMsg = "Failed to extract manifest.json";
+        return false;
+    }
 
     try {
         auto manifestJson = nlohmann::json::parse(manifestStr);
@@ -152,12 +187,7 @@ bool CartridgeZipIO::ExtractDbgData(void* zip_archive_ptr, Cartridge& outCartrid
     }
 
     if (!outCartridge.dbgFileName.empty()) {
-        size_t dbgSize = 0;
-        void* dbgData = mz_zip_reader_extract_file_to_heap(zip_archive, outCartridge.dbgFileName.c_str(), &dbgSize, 0);
-        if (dbgData != nullptr) {
-            outCartridge.dbgData.resize(dbgSize);
-            std::memcpy(outCartridge.dbgData.data(), dbgData, dbgSize);
-
+        if (ExtractEntryToVector(zip_archive, outCartridge.dbgFileName.c_str(), outCartridge.dbgData)) {
             std::string tempDbgPath;
 #ifdef TARGET_WASM
             tempDbgPath = "/tmp/" + outCartridge.dbgFileName;
@@ -174,12 +204,12 @@ bool CartridgeZipIO::ExtractDbgData(void* zip_archive_ptr, Cartridge& outCartrid
 #endif
             gsl::owner<FILE*> dbgFile = fopen(tempDbgPath.c_str(), "wb");
             if (dbgFile != nullptr) {
-                if (fwrite(dbgData, 1, dbgSize, dbgFile) == dbgSize) {
+                if (fwrite(outCartridge.dbgData.data(), 1, outCartridge.dbgData.size(), dbgFile) ==
+                    outCartridge.dbgData.size()) {
                     outCartridge.dbgFilePath = tempDbgPath;
                 }
                 fclose(dbgFile);
             }
-            mz_free(dbgData);
             return true;
         }
     }
@@ -188,68 +218,42 @@ bool CartridgeZipIO::ExtractDbgData(void* zip_archive_ptr, Cartridge& outCartrid
 
 bool CartridgeZipIO::ExtractSDCard(void* zip_archive_ptr, Cartridge& outCartridge, std::string& errorMsg) {
     auto* zip_archive = static_cast<mz_zip_archive*>(zip_archive_ptr);
-    size_t sdSize = 0;
-    void* sdData = mz_zip_reader_extract_file_to_heap(zip_archive, "sdcard.img", &sdSize, 0);
-    if (sdData != nullptr) {
-        std::string tempPath;
-#ifdef TARGET_WASM
-        tempPath = "/tmp/sdcard.img";
-#else
-        tempPath = std::filesystem::temp_directory_path().string() + "/65c02sim_" +
-                   std::filesystem::path(outCartridge.sourceZipPath).filename().string() + ".sdcard.img";
-#endif
-        gsl::owner<FILE*> sdFile = fopen(tempPath.c_str(), "wb");
-        if (sdFile == nullptr) {
-            mz_free(sdData);
-            errorMsg = "Failed to open temporary SD card file for writing";
-            return false;
-        }
-        if (fwrite(sdData, 1, sdSize, sdFile) != sdSize) {
-            fclose(sdFile);
-            mz_free(sdData);
-            errorMsg = "Failed to write temporary SD card file";
-            return false;
-        }
-        if (fclose(sdFile) != 0) {
-            mz_free(sdData);
-            errorMsg = "Failed to close temporary SD card file";
-            return false;
-        }
-        outCartridge.sdCardPath = tempPath;
-        mz_free(sdData);
+    mz_uint32 sdIndex = 0;
+    if (mz_zip_reader_locate_file_v2(zip_archive, "sdcard.img", nullptr, 0, &sdIndex) == MZ_FALSE) {
+        return true;
     }
+
+    std::string tempPath;
+#ifdef TARGET_WASM
+    tempPath = "/tmp/sdcard.img";
+#else
+    tempPath = std::filesystem::temp_directory_path().string() + "/65c02sim_" +
+               std::filesystem::path(outCartridge.sourceZipPath).filename().string() + ".sdcard.img";
+#endif
+    // Stream directly to disk to avoid buffering multi-MB SD images in RAM.
+    if (mz_zip_reader_extract_to_file(zip_archive, sdIndex, tempPath.c_str(), 0) == MZ_FALSE) {
+        errorMsg = "Failed to extract temporary SD card file";
+        return false;
+    }
+    outCartridge.sdCardPath = tempPath;
     return true;
 }
 
 bool CartridgeZipIO::ReadRomData(void* zip_archive, const std::string& romFileName, Cartridge& outCartridge,
                                  std::string& errorMsg) {
-    size_t romSize = 0;
-    void* romData =
-        mz_zip_reader_extract_file_to_heap(static_cast<mz_zip_archive*>(zip_archive), romFileName.c_str(), &romSize, 0);
-    if (romData == nullptr) {
+    if (!ExtractEntryToVector(static_cast<mz_zip_archive*>(zip_archive), romFileName.c_str(), outCartridge.romData)) {
         errorMsg = "Cartridge is missing ROM file: " + romFileName;
         return false;
     }
-
-    outCartridge.romData.resize(romSize);
-    std::memcpy(outCartridge.romData.data(), romData, romSize);
-    mz_free(romData);
     return true;
 }
 
 bool CartridgeZipIO::ReadVramData(void* zip_archive, const std::string& vramFileName, Cartridge& outCartridge,
                                   std::string& errorMsg) {
-    size_t vramSize = 0;
-    void* vramData = mz_zip_reader_extract_file_to_heap(static_cast<mz_zip_archive*>(zip_archive), vramFileName.c_str(),
-                                                        &vramSize, 0);
-    if (vramData == nullptr) {
+    if (!ExtractEntryToVector(static_cast<mz_zip_archive*>(zip_archive), vramFileName.c_str(), outCartridge.vramData)) {
         errorMsg = "Cartridge is missing VRAM file: " + vramFileName;
         return false;
     }
-
-    outCartridge.vramData.resize(vramSize);
-    std::memcpy(outCartridge.vramData.data(), vramData, vramSize);
-    mz_free(vramData);
     return true;
 }
 

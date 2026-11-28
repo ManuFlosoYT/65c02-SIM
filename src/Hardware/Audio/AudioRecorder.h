@@ -1,15 +1,22 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <fstream>
+#include <span>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include "Hardware/Core/SPSCQueue.h"
 
 namespace Hardware {
+
+struct AudioChunk {
+    static constexpr size_t CAPACITY = 512;
+    std::array<int16_t, CAPACITY> data{};
+    uint16_t count = 0;
+};
 
 class AudioRecorder {
    public:
@@ -26,7 +33,12 @@ class AudioRecorder {
 
     void Stop();
 
-    void PushAudio(const int16_t* data, size_t numSamples);
+    void PushAudio(std::span<const int16_t> samples);
+    void PushAudio(const int16_t* data, size_t numSamples) {
+        if (data != nullptr && numSamples > 0) {
+            PushAudio(std::span<const int16_t>(data, numSamples));
+        }
+    }
 
    private:
     void WorkerThread();
@@ -34,9 +46,9 @@ class AudioRecorder {
     std::ofstream outFile;
     uint32_t totalDataBytes{0};
 
-    SPSCQueue<std::vector<int16_t>, 128> audioQueue;
+    SPSCQueue<AudioChunk, 128> audioQueue;
     std::atomic<uint32_t> wakeUpCount{0};
-    
+
     std::thread worker;
     std::atomic<bool> running{false};
 };

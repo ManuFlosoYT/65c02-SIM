@@ -69,99 +69,91 @@ public:
 namespace Hardware::Instructions {
 
 template <bool Debug>
-inline void BCC::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
-    if (cpu.C == 0) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
+inline void TakeBranch(CPU& cpu, Bus& bus, int8_t dir) {
+    const Word oldPC = cpu.PC;
+    const Word target = static_cast<Word>(oldPC + dir);
+    cpu.remainingCycles++;
+    cpu.AddPageCrossPenalty<Debug>(oldPC, target);
+    cpu.PC = target;
+    if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
         cpu.UpdatePagePtr(bus);
+    }
+}
+
+template <bool Debug>
+inline void BCC::Execute(CPU& cpu, Bus& bus) {
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
+    if (cpu.C == 0) {
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BCS::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     if (cpu.C == 1) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
-        cpu.UpdatePagePtr(bus);
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BEQ::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     if (cpu.Z == 1) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
-        cpu.UpdatePagePtr(bus);
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BNE::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     if (cpu.Z == 0) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
-        cpu.UpdatePagePtr(bus);
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BMI::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     if (cpu.N == 1) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
-        cpu.UpdatePagePtr(bus);
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BPL::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     if (cpu.N == 0) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
-        cpu.UpdatePagePtr(bus);
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BVC::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     if (cpu.V == 0) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
-        cpu.UpdatePagePtr(bus);
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BVS::Execute(CPU& cpu, Bus& bus) {
-    int8_t dir = cpu.FetchByte<Debug>(bus);
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     if (cpu.V == 1) {
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + dir));
-        cpu.PC += dir;
-        cpu.UpdatePagePtr(bus);
+        TakeBranch<Debug>(cpu, bus, dir);
     }
 }
 
 template <bool Debug>
 inline void BRA::Execute(CPU& cpu, Bus& bus) {
-    int8_t offset = cpu.FetchByte<Debug>(bus);
-    cpu.AddPageCrossPenalty(cpu.PC, static_cast<Word>(cpu.PC + offset));
-    cpu.PC += offset;
-    cpu.UpdatePagePtr(bus);
+    const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
+    const Word oldPC = cpu.PC;
+    const Word target = static_cast<Word>(oldPC + offset);
+    cpu.AddPageCrossPenalty<Debug>(oldPC, target);
+    cpu.PC = target;
+    if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
+        cpu.UpdatePagePtr(bus);
+    }
 }
 
 }  // namespace Hardware::Instructions

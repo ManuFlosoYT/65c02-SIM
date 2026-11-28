@@ -34,6 +34,7 @@ struct DeviceConfig {
 struct Cartridge {
     CartridgeMetadata metadata;
     CartridgeConfig config;
+    bool loaded = false;
     std::vector<DeviceConfig> busDevices;
     std::vector<uint8_t> romData;
     std::vector<uint8_t> vramData;
@@ -45,7 +46,6 @@ struct Cartridge {
     std::string sdCardPath;
     std::string sourceZipPath;
     std::string version;
-    bool loaded = false;
 };
 
 } // namespace Core

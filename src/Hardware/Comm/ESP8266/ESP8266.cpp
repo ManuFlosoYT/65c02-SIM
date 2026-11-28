@@ -1,12 +1,15 @@
 #include "Hardware/Comm/ESP8266/ESP8266.h"
 
-#include <chrono>
+#include <array>
+#include <charconv>
+#include <cstring>
 
 namespace Hardware {
 
 ESP8266::ESP8266()
     : statusReg(0),
       ctrlReg(0),
+      rxBuffer(std::make_unique<Byte[]>(kRxBufferSize)),
       networkLoop(*this),
       atHandler(this) {
     atHandler.SetNetworkLoop(&networkLoop);
@@ -17,13 +20,12 @@ ESP8266::~ESP8266() = default;
 
 void ESP8266::Reset() {
     networkLoop.Reset();
-    statusReg = 0;
+    statusReg.store(0, std::memory_order_relaxed);
     ctrlReg = 0;
     {
-        std::lock_guard<std::mutex> lock(rxMutex);
-        while (!rxQueue.empty()) {
-            rxQueue.pop();
-        }
+        std::lock_guard<std::mutex> lock(rxProducerMutex);
+        rxHead.store(0, std::memory_order_relaxed);
+        rxTail.store(0, std::memory_order_relaxed);
     }
     atHandler.Reset();
 }
@@ -85,6 +87,11 @@ bool ESP8266::SaveState(std::ostream& out) const {
 
 bool ESP8266::LoadState(std::istream& inStream) {
     networkLoop.Reset();
+    {
+        std::lock_guard<std::mutex> lock(rxProducerMutex);
+        rxHead.store(0, std::memory_order_relaxed);
+        rxTail.store(0, std::memory_order_relaxed);
+    }
 
     Byte sReg = 0;
     ISerializable::Deserialize(inStream, sReg);
@@ -95,50 +102,99 @@ bool ESP8266::LoadState(std::istream& inStream) {
     return inStream.good();
 }
 
-void ESP8266::SetRxByteCallback(std::function<void(Byte)> callback) { rxByteCallback = std::move(callback); }
+void ESP8266::SetRxByteCallback(std::function<void(Byte)> callback) {
+    std::lock_guard<std::mutex> lock(rxCallbackMutex);
+    rxByteCallback = std::move(callback);
+}
 
-void ESP8266::EnqueueResponse(const std::string& response) {
+void ESP8266::EnqueueResponse(std::string_view response) {
     RecordTraffic(TrafficDirection::RX, TrafficChannel::ATResponse, -1, "RESPONSE", response);
-    std::lock_guard<std::mutex> lock(rxMutex);
-    if (rxQueue.size() + response.length() > 65536) {
+    if (response.empty()) {
         return;
     }
-    for (char chr : response) {
-        rxQueue.push(static_cast<Byte>(chr));
-        if (rxByteCallback) {
-            rxByteCallback(static_cast<Byte>(chr));
+
+    bool enqueued = false;
+    {
+        std::lock_guard<std::mutex> lock(rxProducerMutex);
+        const uint32_t head = rxHead.load(std::memory_order_relaxed);
+        const uint32_t tail = rxTail.load(std::memory_order_acquire);
+        if (static_cast<size_t>(head - tail) + response.size() <= kRxBufferSize) {
+            for (size_t i = 0; i < response.size(); ++i) {
+                rxBuffer[(head + i) & kRxBufferMask] = static_cast<Byte>(response[i]);
+            }
+            rxHead.store(head + static_cast<uint32_t>(response.size()), std::memory_order_seq_cst);
+            statusReg.fetch_or(0x80, std::memory_order_seq_cst);
+            enqueued = true;
         }
     }
-    if (!rxQueue.empty()) {
-        statusReg.fetch_or(0x80);
+
+    if (enqueued) {
+        std::function<void(Byte)> callbackCopy;
+        {
+            std::lock_guard<std::mutex> cbLock(rxCallbackMutex);
+            callbackCopy = rxByteCallback;
+        }
+        if (callbackCopy) {
+            for (char chr : response) {
+                callbackCopy(static_cast<Byte>(chr));
+            }
+        }
     }
 }
 
 void ESP8266::EnqueueIPD(int linkId, const char* data, size_t bytesRead) {
-    RecordTraffic(TrafficDirection::RX, TrafficChannel::DataPayload, linkId, "+IPD (" + std::to_string(bytesRead) + " B)",
-                  std::string(data, bytesRead));
+    if (!IsSnifferPaused()) {
+        std::string tag = "+IPD (" + std::to_string(bytesRead) + " B)";
+        RecordTraffic(TrafficDirection::RX, TrafficChannel::DataPayload, linkId, tag,
+                      std::string_view(data, bytesRead));
+    }
 
-    std::string header;
+    std::array<char, 64> headerBuf{};
+    char* ptr = headerBuf.data();
+    constexpr std::string_view kPrefix = "+IPD,";
+    std::memcpy(ptr, kPrefix.data(), kPrefix.size());
+    ptr += kPrefix.size();
     if (IsMuxEnabled()) {
-        header = "+IPD," + std::to_string(linkId) + "," + std::to_string(bytesRead) + ":";
-    } else {
-        header = "+IPD," + std::to_string(bytesRead) + ":";
+        ptr = std::to_chars(ptr, headerBuf.data() + headerBuf.size(), linkId).ptr;
+        *ptr++ = ',';
+    }
+    ptr = std::to_chars(ptr, headerBuf.data() + headerBuf.size(), bytesRead).ptr;
+    *ptr++ = ':';
+    const size_t headerLen = static_cast<size_t>(ptr - headerBuf.data());
+
+    bool enqueued = false;
+    {
+        std::lock_guard<std::mutex> lock(rxProducerMutex);
+        const uint32_t head = rxHead.load(std::memory_order_relaxed);
+        const uint32_t tail = rxTail.load(std::memory_order_acquire);
+        if (static_cast<size_t>(head - tail) + headerLen + bytesRead <= kRxBufferSize) {
+            for (size_t i = 0; i < headerLen; ++i) {
+                rxBuffer[(head + i) & kRxBufferMask] = static_cast<Byte>(headerBuf[i]);
+            }
+            for (size_t i = 0; i < bytesRead; ++i) {
+                rxBuffer[(head + headerLen + i) & kRxBufferMask] = static_cast<Byte>(data[i]);
+            }
+            rxHead.store(head + static_cast<uint32_t>(headerLen + bytesRead), std::memory_order_seq_cst);
+            statusReg.fetch_or(0x80, std::memory_order_seq_cst);
+            enqueued = true;
+        }
     }
 
-    std::lock_guard<std::mutex> lock(rxMutex);
-    for (char chr : header) {
-        rxQueue.push(static_cast<Byte>(chr));
-        if (rxByteCallback) {
-            rxByteCallback(static_cast<Byte>(chr));
+    if (enqueued) {
+        std::function<void(Byte)> callbackCopy;
+        {
+            std::lock_guard<std::mutex> cbLock(rxCallbackMutex);
+            callbackCopy = rxByteCallback;
+        }
+        if (callbackCopy) {
+            for (size_t i = 0; i < headerLen; ++i) {
+                callbackCopy(static_cast<Byte>(headerBuf[i]));
+            }
+            for (size_t i = 0; i < bytesRead; ++i) {
+                callbackCopy(static_cast<Byte>(data[i]));
+            }
         }
     }
-    for (size_t i = 0; i < bytesRead; ++i) {
-        rxQueue.push(static_cast<Byte>(data[i]));
-        if (rxByteCallback) {
-            rxByteCallback(static_cast<Byte>(data[i]));
-        }
-    }
-    statusReg.fetch_or(0x80);
 }
 
 void ESP8266::EnqueueLinkClosedResponse(int linkId) {
@@ -149,25 +205,28 @@ void ESP8266::EnqueueLinkClosedResponse(int linkId) {
     }
 }
 
-bool ESP8266::IsRxBufferFull() const {
-    std::lock_guard<std::mutex> lock(rxMutex);
-    return rxQueue.size() >= 2048;
-}
-
-bool ESP8266::IsMuxEnabled() const {
-    return atHandler.IsMuxEnabled();
-}
-
 bool ESP8266::TryPopRxByte(Byte& outByte) {
-    std::lock_guard<std::mutex> lock(rxMutex);
-    if (rxQueue.empty()) {
-        statusReg.fetch_and(0x7F);
+    const uint32_t tail = rxTail.load(std::memory_order_relaxed);
+    const uint32_t head = rxHead.load(std::memory_order_acquire);
+    if (tail == head) {
+        if ((statusReg.load(std::memory_order_relaxed) & 0x80) != 0) {
+            statusReg.fetch_and(0x7F, std::memory_order_seq_cst);
+            if (rxHead.load(std::memory_order_seq_cst) != tail) {
+                statusReg.fetch_or(0x80, std::memory_order_release);
+            }
+        }
         return false;
     }
-    outByte = rxQueue.front();
-    rxQueue.pop();
-    if (rxQueue.empty()) {
-        statusReg.fetch_and(0x7F);
+
+    outByte = rxBuffer[tail & kRxBufferMask];
+    const uint32_t nextTail = tail + 1;
+    rxTail.store(nextTail, std::memory_order_release);
+    if (nextTail == head) {
+        // Re-check rxHead after clearing bit 7 to avoid losing a concurrent producer push.
+        statusReg.fetch_and(0x7F, std::memory_order_seq_cst);
+        if (rxHead.load(std::memory_order_seq_cst) != nextTail) {
+            statusReg.fetch_or(0x80, std::memory_order_release);
+        }
     }
     return true;
 }

@@ -18,7 +18,7 @@ static inline bool ParseIntegerLiteral(std::string_view str, int base, int64_t& 
 
 class Lexer {
 public:
-    explicit Lexer(std::string source);
+    explicit Lexer(std::string_view source);
 
     static inline bool ParseIntegerLiteral(std::string_view str, int base, int64_t& outVal) {
         return Lang::ParseIntegerLiteral(str, base, outVal);
@@ -45,10 +45,10 @@ private:
     static bool isAlphaNumeric(char c);
 
     [[nodiscard]] Token makeToken(TokenType type) const;
-    [[nodiscard]] Token makeToken(TokenType type, const std::string& text) const;
-    [[nodiscard]] Token errorToken(const std::string& message) const;
+    [[nodiscard]] Token makeToken(TokenType type, std::string_view text) const;
+    [[nodiscard]] Token errorToken(std::string_view message) const;
 
-    std::string source;
+    std::string_view source;
     size_t start = 0;
     size_t current = 0;
     int line = 1;
@@ -57,7 +57,7 @@ private:
 
     std::vector<Token> tokens;
 
-    static TokenType getKeywordType(const std::string& text);
+    static TokenType getKeywordType(std::string_view text);
 };
 
 } // namespace System::Hardware::Scripting::Lang

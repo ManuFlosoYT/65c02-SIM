@@ -5,6 +5,7 @@
 #include <vector>
 #include <stdexcept>
 #include <span>
+#include <string_view>
 
 namespace System::Hardware::Scripting::Lang {
 
@@ -48,12 +49,12 @@ private:
 
     bool match(std::initializer_list<TokenType> types);
     [[nodiscard]] bool check(TokenType type) const;
-    Token advance();
+    const Token& advance();
     [[nodiscard]] bool isAtEnd() const;
-    [[nodiscard]] Token peek() const;
-    [[nodiscard]] Token previous() const;
-    Token consume(TokenType type, const std::string& message);
-    static ParseError error(const Token& token, const std::string& message);
+    [[nodiscard]] const Token& peek() const;
+    [[nodiscard]] const Token& previous() const;
+    const Token& consume(TokenType type, std::string_view message);
+    static ParseError error(const Token& token, std::string_view message);
     void synchronize();
 
     std::span<const Token> tokens;

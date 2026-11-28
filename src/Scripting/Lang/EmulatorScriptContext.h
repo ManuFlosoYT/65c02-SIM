@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace Hardware {
 class CPU;
@@ -25,8 +26,8 @@ public:
     const ::Hardware::CPU* GetCPU() const { return m_cpu; }
     const ::Hardware::Bus* GetBus() const { return m_bus; }
 
-    std::optional<int64_t> ResolveVariable(const std::string& name) const;
-    static bool IsMemoryIdentifier(const std::string& name);
+    std::optional<int64_t> ResolveVariable(std::string_view name) const;
+    static bool IsMemoryIdentifier(std::string_view name);
     int64_t ReadMemory(uint16_t address) const;
 
 private:

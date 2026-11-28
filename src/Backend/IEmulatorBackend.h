@@ -123,8 +123,8 @@ public:
     [[nodiscard]] virtual bool IsAutoReloadEnabled() const = 0;
 
     [[nodiscard]] virtual Core::SavestateLoadResult GetLastLoadResult() const = 0;
-    [[nodiscard]] virtual std::string GetLastLoadVersion() const = 0;
-    [[nodiscard]] virtual std::string GetCurrentBinPath() const = 0;
+    [[nodiscard]] virtual const std::string& GetLastLoadVersion() const = 0;
+    [[nodiscard]] virtual const std::string& GetCurrentBinPath() const = 0;
 
     virtual void SetCartridge(const Core::Cartridge& cart) = 0;
     [[nodiscard]] virtual const Core::Cartridge& GetCartridge() const = 0;

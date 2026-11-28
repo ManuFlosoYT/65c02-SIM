@@ -27,6 +27,27 @@
             }
         },
         {
+            "name": "linux-relwithdebinfo",
+            "displayName": "Linux RelWithDebInfo",
+            "description": "Optimized build with debug info for Linux profiling using Ninja",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/relwithdebinfo",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+            }
+        },
+        {
+            "name": "linux-release-native",
+            "displayName": "Linux Release (Native Arch)",
+            "description": "Release build optimized for host CPU architecture using Ninja",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/release-native",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "ENABLE_NATIVE_ARCH": "ON"
+            }
+        },
+        {
             "name": "windows-release",
             "displayName": "Windows Release (MinGW)",
             "description": "Cross-compile Release build for Windows using MinGW",
@@ -57,6 +78,14 @@
         {
             "name": "linux-debug",
             "configurePreset": "linux-debug"
+        },
+        {
+            "name": "linux-relwithdebinfo",
+            "configurePreset": "linux-relwithdebinfo"
+        },
+        {
+            "name": "linux-release-native",
+            "configurePreset": "linux-release-native"
         },
         {
             "name": "windows-release",

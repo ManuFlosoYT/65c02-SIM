@@ -1,8 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
-#include <cstdint>
 #include "Frontend/Control/AppState.h"
 #include "Frontend/GLPboFrameGrabber.h"
 
@@ -41,7 +42,7 @@ public:
                     bool recordProcessed);
 
     void ProcessVideoFrame(const VideoFrameData& vData);
-    void ProcessAudioData(const std::vector<float>& aData);
+    void ProcessAudioData(std::span<const int16_t> aData);
     void Finalize();
 
 private:
@@ -82,4 +83,6 @@ private:
     bool shouldRecordProcessed = true;
     bool headerWritten = false;
     Control::AudioFormat audioFormat = Control::AudioFormat::FLAC;
+    std::vector<float> audioFloatScratch;
+    std::vector<int16_t> audioS16Scratch;
 };

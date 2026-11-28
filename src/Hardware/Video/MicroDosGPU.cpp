@@ -1,6 +1,7 @@
 #include "Hardware/Video/MicroDosGPU.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace Hardware {
 
@@ -8,37 +9,43 @@ void MicroDosGPU::Reset() {
     GPU::Reset();
     extraRam.fill(0);
     mouse.Reset();
+    lastAppliedMousePacked = 0U;
     burstStep = 0U;
     fpgaAddr = 0U;
     fpgaData = 0U;
     fpgaRw = true;
-    hostTargetX.store(0U, std::memory_order_relaxed);
-    hostTargetY.store(0U, std::memory_order_relaxed);
-    hostTargetButtons.store(0U, std::memory_order_relaxed);
-    hostMousePending.store(false, std::memory_order_relaxed);
+    hostMousePacked.store(0U, std::memory_order_relaxed);
 }
 
 void MicroDosGPU::UpdateHostMouse(Byte targetX, Byte targetY, Byte buttons) noexcept {
-    Byte clampedX = std::min(targetX, PS2MouseController::MAX_X);
-    Byte clampedY = std::min(targetY, PS2MouseController::MAX_Y);
-    hostTargetX.store(clampedX, std::memory_order_relaxed);
-    hostTargetY.store(clampedY, std::memory_order_relaxed);
-    hostTargetButtons.store(static_cast<Byte>(buttons & 0x07U), std::memory_order_relaxed);
-    hostMousePending.store(true, std::memory_order_release);
+    const uint32_t clampedX = std::min(targetX, PS2MouseController::MAX_X);
+    const uint32_t clampedY = std::min(targetY, PS2MouseController::MAX_Y);
+    const uint32_t btns = static_cast<uint32_t>(buttons & 0x07U);
+    const uint32_t low24 = (btns << 16U) | (clampedY << 8U) | clampedX;
+    const uint32_t cur = hostMousePacked.load(std::memory_order_relaxed);
+    if ((cur & 0x00FFFFFFU) == low24 && (cur >> 24U) != 0U) {
+        return;
+    }
+    const uint32_t rawNextSeq = ((cur >> 24U) + 1U) & 0xFFU;
+    const uint32_t nextSeq = (rawNextSeq == 0U) ? 1U : rawNextSeq;
+    hostMousePacked.store((nextSeq << 24U) | low24, std::memory_order_relaxed);
 }
 
-void MicroDosGPU::Clock() {
-    GPU::Clock();
+void MicroDosGPU::ClockMouseSlowPath() noexcept {
     mouse.Clock();
 
-    if (mouse.IsStreamMode() && hostMousePending.exchange(false, std::memory_order_acquire)) {
-        Byte tx = hostTargetX.load(std::memory_order_relaxed);
-        Byte ty = hostTargetY.load(std::memory_order_relaxed);
-        Byte tb = hostTargetButtons.load(std::memory_order_relaxed);
-        auto dx = static_cast<int16_t>(static_cast<int16_t>(tx) - static_cast<int16_t>(mouse.GetPosX()));
-        auto dyPs2 = static_cast<int16_t>(static_cast<int16_t>(mouse.GetPosY()) - static_cast<int16_t>(ty));
-        if (dx != 0 || dyPs2 != 0 || tb != mouse.GetButtons()) {
-            mouse.InjectPacket(dx, dyPs2, tb);
+    if (mouse.IsStreamMode()) {
+        const uint32_t packed = hostMousePacked.load(std::memory_order_relaxed);
+        if (packed != lastAppliedMousePacked) [[unlikely]] {
+            lastAppliedMousePacked = packed;
+            const auto tx = static_cast<Byte>(packed & 0xFFU);
+            const auto ty = static_cast<Byte>((packed >> 8U) & 0xFFU);
+            const auto tb = static_cast<Byte>((packed >> 16U) & 0x07U);
+            const auto dx = static_cast<int16_t>(static_cast<int16_t>(tx) - static_cast<int16_t>(mouse.GetPosX()));
+            const auto dyPs2 = static_cast<int16_t>(static_cast<int16_t>(mouse.GetPosY()) - static_cast<int16_t>(ty));
+            if (dx != 0 || dyPs2 != 0 || tb != mouse.GetButtons()) {
+                mouse.InjectPacket(dx, dyPs2, tb);
+            }
         }
     }
 
@@ -52,19 +59,19 @@ void MicroDosGPU::Clock() {
             fpgaAddr = MOUSE_BTNS_OFFSET;
             fpgaData = mouse.GetButtons();
             fpgaRw = false;
-            extraRam.at(MOUSE_BTNS_OFFSET) = fpgaData;
+            extraRam[MOUSE_BTNS_OFFSET] = fpgaData;
             burstStep = 1U;
         } else if (burstStep == 1U) {
             fpgaAddr = MOUSE_X_OFFSET;
             fpgaData = mouse.GetPosX();
             fpgaRw = false;
-            extraRam.at(MOUSE_X_OFFSET) = fpgaData;
+            extraRam[MOUSE_X_OFFSET] = fpgaData;
             burstStep = 2U;
         } else {
             fpgaAddr = MOUSE_Y_OFFSET;
             fpgaData = mouse.GetPosY();
             fpgaRw = false;
-            extraRam.at(MOUSE_Y_OFFSET) = fpgaData;
+            extraRam[MOUSE_Y_OFFSET] = fpgaData;
             burstStep = 0U;
             mouse.ClearDirty();
         }
@@ -73,15 +80,12 @@ void MicroDosGPU::Clock() {
     }
 }
 
-void MicroDosGPU::LoadVRAM(std::span<const uint8_t> data) {
+void MicroDosGPU::LoadVRAM(std::span<const uint8_t> data) noexcept {
     GPU::LoadVRAM(data);
-    size_t limit = std::min(data.size(), MEMORY_SIZE);
-    for (size_t i = 0; i < limit; ++i) {
-        Byte pixelXAddr = static_cast<Byte>(i & 0x7F);
-        Byte pixelYAddr = static_cast<Byte>((i >> 7) & 0x7F);
-        if (pixelXAddr >= VRAM_WIDTH || pixelYAddr >= VRAM_HEIGHT) {
-            extraRam[i] = data[i];
-        }
+    const size_t limit = std::min(data.size(), MEMORY_SIZE);
+    for (size_t rowStart = VRAM_WIDTH; rowStart < limit; rowStart += 128U) {
+        const size_t copyCount = std::min<size_t>(128U - VRAM_WIDTH, limit - rowStart);
+        std::memcpy(extraRam.data() + rowStart, data.data() + rowStart, copyCount);
     }
 }
 
@@ -143,7 +147,8 @@ bool MicroDosGPU::LoadState(std::istream& inputStream) {
     ISerializable::Deserialize(inputStream, fpgaAddr);
     ISerializable::Deserialize(inputStream, fpgaData);
     ISerializable::Deserialize(inputStream, fpgaRw);
-    hostMousePending.store(false, std::memory_order_relaxed);
+    hostMousePacked.store(0U, std::memory_order_relaxed);
+    lastAppliedMousePacked = 0U;
     return inputStream.good();
 }
 

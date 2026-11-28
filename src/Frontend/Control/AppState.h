@@ -59,27 +59,28 @@ struct CRTSettings {
 };
 
 struct AppState {
-    std::unique_ptr<Backend::IEmulatorBackend> backend;
     enum class BackendStatus { Uninitialized, Initializing, Ready, Error };
-    BackendStatus backendStatus = BackendStatus::Uninitialized;
+
+    std::unique_ptr<Backend::IEmulatorBackend> backend;
     Backend::BackendErrorState lastBackendError;
-    int cachedSidSampleRate = 48000;
 
     ROMState rom;
     ScriptState script;
     EmulationState emulation;
-    DebuggerState debugger;
     UpdateState update;
     CRTSettings crt;
     RenderState render;
     PopupState popups;
     SDKState sdk;
     IDEState ide;
-    NetworkSnifferState sniffer;
     ScannerState scanner;
-    bool requestExit = false;
-
     GUI::CRTFilter crtFilter;
+
+    NetworkSnifferState sniffer;
+    BackendStatus backendStatus = BackendStatus::Uninitialized;
+    int cachedSidSampleRate = 48000;
+    DebuggerState debugger;
+    bool requestExit = false;
 
     [[nodiscard]] bool HasBackend() const noexcept {
         return backend != nullptr && backendStatus == BackendStatus::Ready;

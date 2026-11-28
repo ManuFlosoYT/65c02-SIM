@@ -4,7 +4,6 @@ add_library(imgui_lib STATIC
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    ${imgui_SOURCE_DIR}/imgui_demo.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
 )
@@ -33,12 +32,8 @@ if(WIN32)
         -static 
         -static-libgcc 
         -static-libstdc++ 
-        -Wl,--gc-sections 
         -Wl,--stack,8388608
     )
-    if(CMAKE_BUILD_TYPE STREQUAL "Release")
-        target_link_options(SIM_65C02 PRIVATE -s)
-    endif()
     
     target_link_libraries(SIM_65C02 PRIVATE 
         65c02_core 
@@ -69,10 +64,6 @@ else()
             -static-libstdc++
         )
     endif()
-    target_link_options(SIM_65C02 PRIVATE -Wl,--gc-sections)
-    if(CMAKE_BUILD_TYPE STREQUAL "Release")
-        target_link_options(SIM_65C02 PRIVATE -s)
-    endif()
     
     target_link_libraries(SIM_65C02 PRIVATE 
         65c02_core 
@@ -96,18 +87,32 @@ if(EMSCRIPTEN)
     target_link_options(SIM_65C02 PRIVATE 
         "-sUSE_SDL=3"
         "-sALLOW_MEMORY_GROWTH=1"
+        "-sGROWABLE_ARRAYBUFFERS=2"
         "-sINITIAL_MEMORY=134217728"
         "-sMAXIMUM_MEMORY=4294967296"
         "-sSTACK_SIZE=8388608"
         "-sMAX_WEBGL_VERSION=2"
-        "-pthread"
         "-sPTHREAD_POOL_SIZE=8"
+        "-sDISABLE_EXCEPTION_CATCHING=1"
         "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData']"
         "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','ccall','cwrap']"
         "--shell-file" "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/shell.html"
     )
     set_target_properties(SIM_65C02 PROPERTIES SUFFIX ".html")
 endif()
+
+target_precompile_headers(SIM_65C02 PRIVATE
+    <imgui.h>
+    <cstdint>
+    <vector>
+    <string>
+    <string_view>
+    <memory>
+    <algorithm>
+    <functional>
+    <utility>
+    <array>
+)
 
 target_include_directories(SIM_65C02 PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

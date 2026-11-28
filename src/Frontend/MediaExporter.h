@@ -5,6 +5,7 @@
 #include <thread>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 #include <memory>
 #include <chrono>
@@ -37,19 +38,26 @@ public:
                      bool recordProcessed);
 
     void PushFrames(uint32_t texRaw, uint32_t texProcessed, bool emulationPaused);
-    void PushAudio(const float* samples, int count);
+    void PushAudio(std::span<const int16_t> samples);
 
     void Finalize();
 
 private:
+    struct AudioChunk {
+        std::array<int16_t, 512> data{};
+        uint16_t count = 0;
+    };
+
     void WorkerLoop();
 
     GLPboFrameGrabber grabber;
     std::unique_ptr<FFmpegEncoder> encoder;
     std::thread workerThread;
 
-    Hardware::SPSCQueue<VideoFrameData, 60> videoQueue;
-    Hardware::SPSCQueue<std::vector<float>, 240> audioQueue;
+    Hardware::SPSCQueue<VideoFrameData, 64> videoQueue;
+    Hardware::SPSCQueue<VideoFrameData, 64> videoFreeQueue;
+    Hardware::SPSCQueue<AudioChunk, 256> audioQueue;
+    VideoFrameData stagingVideoFrame;
 
     std::atomic<int> wakeUpCount{0};
     std::atomic<bool> isRunning{false};

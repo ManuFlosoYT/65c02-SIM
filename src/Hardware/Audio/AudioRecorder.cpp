@@ -2,6 +2,7 @@
 #include "Hardware/Audio/AudioRecorder.h"
 #include "Hardware/Core/Logger.h"
 
+#include <algorithm>
 #include <iostream>
 #include <span>
 
@@ -97,40 +98,51 @@ void AudioRecorder::Stop() {
         outFile.close();
     }
 
-    std::vector<int16_t> chunk;
+    AudioChunk chunk;
     while (audioQueue.pop(chunk)) {
     }
 }
 
-void AudioRecorder::PushAudio(const int16_t* data, size_t numSamples) {
-    if (!running || data == nullptr || numSamples == 0) {
+void AudioRecorder::PushAudio(std::span<const int16_t> samples) {
+    if (!running.load(std::memory_order_acquire) || samples.empty()) {
         return;
     }
 
-    std::span<const int16_t> dataSpan(data, numSamples);
-    std::vector<int16_t> chunk(dataSpan.begin(), dataSpan.end());
-    if (audioQueue.push(std::move(chunk))) {
-        wakeUpCount.fetch_add(1, std::memory_order_release);
+    bool pushedAny = false;
+    size_t offset = 0;
+    while (offset < samples.size()) {
+        AudioChunk chunk;
+        const size_t n = std::min(samples.size() - offset, AudioChunk::CAPACITY);
+        std::copy_n(samples.data() + offset, n, chunk.data.data());
+        chunk.count = static_cast<uint16_t>(n);
+        if (!audioQueue.push(chunk)) {
+            break;
+        }
+        pushedAny = true;
+        offset += n;
+    }
+    if (pushedAny) {
+        wakeUpCount.fetch_add(1, std::memory_order_seq_cst);
         wakeUpCount.notify_one();
     }
 }
 
 void AudioRecorder::WorkerThread() {
-    while (running || !audioQueue.empty()) {
-        std::vector<int16_t> chunk;
+    AudioChunk chunk;
+    for (;;) {
+        const uint32_t val = wakeUpCount.load(std::memory_order_seq_cst);
         if (audioQueue.pop(chunk)) {
-            if (!chunk.empty() && outFile.is_open()) {
-                const auto bytes = static_cast<std::streamsize>(chunk.size() * sizeof(int16_t));
-                outFile.write(reinterpret_cast<const char*>(chunk.data()), bytes);
+            if (chunk.count > 0 && outFile.is_open()) {
+                const auto bytes = static_cast<std::streamsize>(chunk.count * sizeof(int16_t));
+                outFile.write(reinterpret_cast<const char*>(chunk.data.data()), bytes);
                 totalDataBytes += static_cast<uint32_t>(bytes);
             }
-        } else {
-            if (!running) {
-                break;
-            }
-            auto val = wakeUpCount.load(std::memory_order_acquire);
-            wakeUpCount.wait(val, std::memory_order_acquire);
+            continue;
         }
+        if (!running.load(std::memory_order_acquire)) {
+            break;
+        }
+        wakeUpCount.wait(val, std::memory_order_acquire);
     }
 }
 

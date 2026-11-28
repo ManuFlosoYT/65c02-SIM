@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <iostream>
@@ -27,8 +28,20 @@ struct Cell {
     uint8_t attributes = 0;
 };
 
-[[nodiscard]] const std::vector<std::string>& GetLines();
-[[nodiscard]] const std::string& GetCurrentLine();
+struct RenderSnapshot {
+    std::array<Cell, TERMINAL_ROWS * TERMINAL_COLS> screen{};
+    std::vector<std::string> scrollbackLines;
+    uint64_t version = 0;
+    int cursorX = 0;
+    int cursorY = 0;
+    uint32_t defaultFg = DEFAULT_FG;
+    uint32_t defaultBg = DEFAULT_BG;
+    bool isAltScreen = false;
+    bool cursorVisible = true;
+};
+
+[[nodiscard]] std::vector<std::string> GetLines();
+[[nodiscard]] std::string GetCurrentLine();
 
 [[nodiscard]] const Cell& GetCell(int col, int row);
 [[nodiscard]] int GetCursorX();
@@ -40,6 +53,7 @@ struct Cell {
 [[nodiscard]] uint32_t GetDefaultFg();
 [[nodiscard]] uint32_t GetDefaultBg();
 [[nodiscard]] std::mutex& GetMutex();
+void CaptureRenderSnapshot(RenderSnapshot& outSnapshot);
 
 void Clear();
 void OutputCallback(char character);

@@ -313,7 +313,6 @@ void DrawProfilerWindow(AppState& state) {
         return;
     }
     state.backend->GetSubroutineProfiler().SetSymbolTable(&state.rom.symbols);
-    auto snapshot = state.backend->GetSubroutineProfiler().GetSnapshot();
 
     DrawSymbolLoader(state);
     ImGui::Spacing();
@@ -329,14 +328,17 @@ void DrawProfilerWindow(AppState& state) {
 
     if (ImGui::BeginTabBar("ProfilerTabs", ImGuiTabBarFlags_None)) {
         if (ImGui::BeginTabItem("Flame Graph")) {
+            auto snapshot = state.backend->GetSubroutineProfiler().GetSnapshot();
             FlameGraphView::Draw(state, snapshot);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Subroutines")) {
+            auto snapshot = state.backend->GetSubroutineProfiler().GetSnapshot();
             DrawSubroutinesTab(state, snapshot);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Page Cross Alerts")) {
+            auto snapshot = state.backend->GetSubroutineProfiler().GetSnapshot();
             DrawPageCrossAlertsTab(state, snapshot);
             ImGui::EndTabItem();
         }

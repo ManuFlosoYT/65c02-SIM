@@ -3,10 +3,11 @@
 The processor core in **65c02-SIM** models the **Western Design Center (WDC) 65C02** microprocessor, the enhanced CMOS superset of the classic MOS Technology 6502. Written in modern **C++23**, the core prioritizes high instruction throughput, cycle accuracy, and robust debugging support.
 
 **Primary Files:**
-- Header: [`src/Hardware/CPU/CPU.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/CPU.h)
-- Registers: [`src/Hardware/CPU/CPURegisters.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/CPURegisters.h)
-- Dispatcher: [`src/Hardware/CPU/Dispatch.h`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/Dispatch.h)
-- Implementation: [`src/Hardware/CPU/CPU.cpp`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/CPU.cpp)
+- Header: [`src/Hardware/CPU/CPU.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPU.h)
+- Registers: [`src/Hardware/CPU/CPURegisters.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPURegisters.h)
+- Dispatcher: [`src/Hardware/CPU/Dispatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Dispatch.h)
+- Disassembler: [`src/Hardware/CPU/Disassembler.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Disassembler.h)
+- Implementation: [`src/Hardware/CPU/CPU.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPU.cpp)
 
 ---
 
@@ -29,31 +30,34 @@ Compared to the NMOS 6502, the WDC 65C02 core implements all official silicon im
 
 ## Register Architecture (`CPURegisters`)
 
-The CPU register state is defined in [`Hardware::CPURegisters`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/CPURegisters.h). The struct is designed for optimal cache layout and compiler optimization:
+The CPU register state is defined in [`Hardware::CPURegisters`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPURegisters.h). Status flags are stored as **unpacked `Byte` fields** rather than `: 1` bitfields, breaking read-modify-write (RMW) dependency chains on host CPUs and enabling direct single-byte loads/stores:
 
 ```cpp
 struct CPURegisters {
     Word PC{};             // 16-bit Program Counter
     Word SP{};             // 16-bit Stack Pointer (0x0100 - 0x01FF)
-    Word instructionPC{0}; // Opcode address of the currently executing instruction
 
     Byte A{};              // 8-bit Accumulator
     Byte X{};              // 8-bit X Index Register
     Byte Y{};              // 8-bit Y Index Register
 
-    // Status Register Flags (Bitfields)
-    Byte C : 1 {0};        // Carry Flag
-    Byte Z : 1 {0};        // Zero Flag
-    Byte I : 1 {0};        // Interrupt Disable
-    Byte D : 1 {0};        // Decimal Mode
-    Byte B : 1 {0};        // Break Flag
-    Byte V : 1 {0};        // Overflow Flag
-    Byte N : 1 {0};        // Negative Flag
+    // Unpacked Status Register Flags (1 byte each to break bitfield RMW chains)
+    Byte C{0};             // Carry Flag
+    Byte Z{0};             // Zero Flag
+    Byte I{0};             // Interrupt Disable
+    Byte D{0};             // Decimal Mode
+    Byte B{0};             // Break Flag
+    Byte V{0};             // Overflow Flag
+    Byte N{0};             // Negative Flag
 };
 
+static_assert(sizeof(CPURegisters) == 14);
 static_assert(std::is_standard_layout_v<CPURegisters>);
 static_assert(std::is_trivially_copyable_v<CPURegisters>);
 ```
+
+- **Non-Virtual `CPU` Layout (`CPUSerializable`)**: `Hardware::CPU` inherits directly from `CPURegisters` without inheriting from `ISerializable`, eliminating the vtable pointer (`vptr`) from the `alignas(64) CPU cpu` instance in `Core::Emulator`. Savestate serialization is instead bridged through the lightweight `Emulator::CPUSerializable` adapter.
+- **Lock-Free NMI Signaling (`std::atomic<bool> pendingNMI`)**: `CPU::pendingNMI` is stored as `std::atomic<bool>` (`TriggerNMI()`, `ClearPendingNMI()`, `HasPendingNMI()` with `std::memory_order_relaxed`) for lock-free cross-thread NMI signaling, while `instructionPC` lives on `CPU` itself.
 
 ### Processor Status Register (`P` / `NV-BDIZC`)
 
@@ -72,16 +76,15 @@ The 8-bit status byte is reconstructed on demand via `GetStatus()` and unpacked 
 
 ```cpp
 [[nodiscard]] constexpr Byte GetStatus() const noexcept {
-    Byte status = 0;
-    status |= C;
-    status |= Z << 1;
-    status |= I << 2;
-    status |= D << 3;
-    status |= B << 4;
-    status |= 1 << 5;      // Bit 5 is hardwired to 1
-    status |= V << 6;
-    status |= N << 7;
-    return status;
+    return static_cast<Byte>(
+        (C & 1U) |
+        ((Z & 1U) << 1) |
+        ((I & 1U) << 2) |
+        ((D & 1U) << 3) |
+        ((B & 1U) << 4) |
+        (1U << 5) |        // Bit 5 is hardwired to 1
+        ((V & 1U) << 6) |
+        ((N & 1U) << 7));
 }
 ```
 
@@ -93,57 +96,43 @@ The CPU execution pipeline is designed to eliminate dispatch latency while maint
 
 ```mermaid
 flowchart TD
-    Start([CPU::StepCycleAccurate]) --> CheckWaiting{"waiting == true?"}
-    CheckWaiting -->|"Yes (WAI Active)"| ReturnIdle[Return 0]
-    CheckWaiting -->|"No"| CheckRemaining{"remainingCycles > 0?"}
+    Start([CPU::StepCycleAccurate]) --> CheckRemaining{"remainingCycles > 0?"}
     CheckRemaining -->|"Yes"| DecCycle[remainingCycles--] --> ReturnWait[Return 0]
-    CheckRemaining -->|"No"| Fetch[FetchOpcode at PC]
-    Fetch --> HotCheck{"Is Hot Opcode?"}
-    HotCheck -->|"Yes (Switch Fast Path)"| InlineExec["Execute Hot Instruction<br/>Add remainingCycles"]
-    HotCheck -->|"No (Dispatch Table)"| TableExec["Lookup dispatchTable[opcode]<br/>Call Opcode Function Pointer"]
-    InlineExec --> StepDone[Return Exit Code]
-    TableExec --> StepDone
+    CheckRemaining -->|"No"| EnsureInit[EnsureInit]
+    EnsureInit --> CheckWaiting{"waiting == true?"}
+    CheckWaiting -->|"Yes (WAI Active)"| ReturnIdle[Return 0]
+    CheckWaiting -->|"No"| CallDispatch["[[gnu::noinline]] Dispatch<Debug>"]
+    CallDispatch --> Fetch[FetchOpcode via current_page_base]
+    Fetch --> FullSwitch["Full 256-Opcode switch(opcode)<br/>with std::unreachable()"]
+    FullSwitch --> StepDone[Return Exit Code]
 ```
 
-### Two-Tier Dispatch Mechanism
+### Single-Tier Full 256-Opcode Switch Dispatch
 
-Opcode dispatch in [`Hardware::CPUDispatch::Dispatch`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/Dispatch.h) uses a **two-tier architecture**:
-
-#### Tier 1: The Compile-Time Hot Switch Path
-Approximately 90% of typical 6502 machine code consists of common operations (`LDA`, `STA`, `ADC`, `SBC`, `AND`, `ORA`, `CMP`, `INX`, `DEX`, `BEQ`, `BNE`, `JMP`, `JSR`, `RTS`). These opcodes are grouped into the macro `HOT_OPCODE_LIST` and handled in an inline `switch`:
+Opcode dispatch in [`Hardware::CPUDispatch::Dispatch`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Dispatch.h) uses a **single-tier exhaustive `switch`** covering all 256 possible `uint8_t` opcodes (`0x00`–`0xFF`), eliminating the previous 8 KB `constexpr` `dispatchTable` and all indirect function-pointer calls:
 
 ```cpp
-switch (opcode) {
+template <bool Debug>
+[[gnu::noinline]] inline int Dispatch(CPU& cpu, Bus& bus) {
+    Byte opcode = cpu.FetchOpcode<Debug>(bus);
+    switch (opcode) {
 #define HOT_CASE(opcodeValue, executor, cycles) \
     case opcodeValue: \
         executor<Debug>(cpu, bus); \
         cpu.remainingCycles += cycles - 1; \
         return 0;
-    HOT_OPCODE_LIST(HOT_CASE)
+        HOT_OPCODE_LIST(HOT_CASE)
 #undef HOT_CASE
-    default:
-        break;
+        case INS_STP: /* ... */ return 1;
+        // RMB0-7, SMB0-7, BBR0-7, BBS0-7, and 65C02 multi-byte/multi-cycle NOPs
+        default:
+            std::unreachable();
+    }
 }
 ```
 
-Modern compilers (Clang, GCC) lower this switch into an efficient jump table with direct branch predictions, bypassing function pointer indirection entirely.
-
-#### Tier 2: The `constexpr` Fallback Table
-Less frequent instructions, bit manipulation, and CMOS extensions are evaluated through a compile-time static array of opcode metadata:
-
-```cpp
-template <bool Debug>
-struct OpcodeEntry {
-    InstructionExecutor<Debug> executor;
-    uint8_t baseCycles;
-    int8_t exitCode;
-};
-
-template <bool Debug>
-constexpr std::array<OpcodeEntry<Debug>, 256> dispatchTable = BuildDispatchTable<Debug>();
-```
-
-Undefined opcodes produce an `exitCode = -1`, printing an unknown opcode diagnostic and safely halting runaway execution.
+- **Full Coverage & `std::unreachable()`**: Because every 8-bit opcode (`0x00`–`0xFF`) is explicitly handled (including CMOS `RMB`/`SMB`/`BBR`/`BBS`, `STP`, and undefined-opcode 65C02 `NOP` variants), `default: std::unreachable();` informs the compiler that no bounds check or fallback path is needed, lowering the `switch` to a direct 256-entry jump table with inlined instruction bodies.
+- **`[[gnu::noinline]]` Outlining**: Marking `Dispatch<Debug>` as `[[gnu::noinline]]` prevents the compiler from duplicating the large 256-case jump table across `StepCycleAccurate`, `StepFast`, and `ProcessBatchImpl`, keeping instruction-cache pressure minimal.
 
 ### Template Parameterization (`<bool Debug>`)
 
@@ -155,31 +144,32 @@ The entire dispatch pipeline and every instruction function are templated on `<b
 
 ## Instruction Fetching & Page Pointer Acceleration
 
-Memory reads for instruction fetch operate through [`current_page_ptr`](file:///home/manu/Documents/GitHub/65c02-SIM/src/Hardware/CPU/CPU.h):
+Memory reads for instruction fetch cache a read-only 256-byte page base pointer [`current_page_base`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPU.h) (paired with `bool pagePtrValid`):
 
 ```cpp
 template <bool Debug>
 inline Hardware::Byte Hardware::CPU::FetchOpcode(Bus& bus) {
-    instructionPC = PC;
     if constexpr (Debug) {
+        instructionPC = PC;
         bus.LogCDL(PC, CDL_OPCODE);
     }
     Byte dato = 0;
-    if (current_page_ptr != nullptr) [[likely]] {
-        dato = *current_page_ptr;
-        current_page_ptr++;
+    if (current_page_base != nullptr) [[likely]] {
+        dato = current_page_base[static_cast<Byte>(PC)];
     } else {
         dato = bus.Read<Debug>(PC);
     }
     PC++;
-    if ((PC & 0xFF) == 0) {
+    if ((PC & 0xFF) == 0) [[unlikely]] {
         UpdatePagePtr(bus);
     }
     return dato;
 }
 ```
 
-When code executes inside continuous RAM or ROM (the common case), the CPU reads sequential bytes by incrementing `current_page_ptr` directly against host memory. The bus is only queried to re-resolve the page pointer when `PC` crosses a 256-byte page boundary (`(PC & 0xFF) == 0`).
+- **Read-Only Page Base Indexing**: `FetchOpcode<Debug>` and `FetchByte<Debug>` index `current_page_base[static_cast<Byte>(PC)]` without mutating a cursor pointer, while `FetchWord<Debug>` reads both 16-bit operand bytes in one check whenever `static_cast<Byte>(PC) < 0xFE`.
+- **Cold Page Refresh**: When `PC` crosses a 256-byte page boundary (`(PC & 0xFF) == 0`), `[[gnu::noinline, gnu::cold]] UpdatePagePtr(bus)` resolves `bus.GetPageReadPtr(PC >> 8)` and marks `pagePtrValid = true`.
+- **Zero-Page & Word Read Fast Paths**: When `!Debug`, `ReadWord` and `ReadWordZP` also read both bytes directly from `bus.GetPageReadPtr(...)` whenever the 16-bit read does not straddle a page boundary.
 
 ---
 
@@ -192,13 +182,18 @@ The core supports two distinct execution models:
 Used during interactive debugging, video raster synchronization, and SID music playback:
 - Each instruction initializes `remainingCycles` with the instruction's base cycle cost minus 1.
 - `StepCycleAccurate()` decrements `remainingCycles` on each simulator clock tick.
-- **Page-Crossing Penalty**: Accessing an effective address across a 256-byte boundary adds an additional penalty cycle:
+- **Page-Crossing Penalty (`AddPageCrossPenalty<Debug>`)**: Accessing an effective address across a 256-byte boundary adds an additional penalty cycle. In `!Debug` mode, it is completely branchless; in `Debug` mode, it notifies the profiler:
   ```cpp
+  template <bool Debug>
   inline void CPU::AddPageCrossPenalty(Word baseAddr, Word effectiveAddr) {
-      if (cycleAccurate && ((baseAddr & 0xFF00) != (effectiveAddr & 0xFF00))) {
-          remainingCycles++;
-          if (profiler != nullptr && profiler->IsEnabled()) [[unlikely]] {
-              profiler->OnPageCross(instructionPC, baseAddr, effectiveAddr);
+      if constexpr (!Debug) {
+          remainingCycles += static_cast<int>(cycleAccurate) & static_cast<int>((baseAddr ^ effectiveAddr) > 0xFFU);
+      } else {
+          if (cycleAccurate && ((baseAddr ^ effectiveAddr) > 0xFFU)) [[unlikely]] {
+              remainingCycles++;
+              if (profiler != nullptr && profiler->IsEnabled()) [[unlikely]] {
+                  profiler->OnPageCross(instructionPC, baseAddr, effectiveAddr);
+              }
           }
       }
   }
@@ -256,7 +251,7 @@ The 65C02 features four primary interrupt events:
 Triggered on power-up or emulator reset:
 1. `CPURegisters::Reset()` initializes `PC = 0xFFFC`, `SP = 0x01FF`, and all flags to `0`.
 2. `isInit = false`, `waiting = false`, `pendingNMI = false`, `remainingCycles = 0`.
-3. On the first step, `EnsureInit()` fetches the 16-bit address stored at `$FFFC`–`$FFFD` into `PC` and initializes `current_page_ptr`.
+3. On the first step, `EnsureInit()` fetches the 16-bit address stored at `$FFFC`–`$FFFD` into `PC` and initializes `current_page_base`.
 
 ### 2. Maskable Interrupt (`IRQ`)
 
@@ -303,7 +298,7 @@ Stack State after IRQ / NMI:         Stack State after BRK:
 
 1. Pops the Status byte from the stack and restores all flags via `SetStatus()`.
 2. Pops the low and high bytes of `PC`.
-3. Updates `current_page_ptr` to the restored location.
+3. Updates `current_page_base` to the restored location.
 4. Consumes **6 clock cycles**.
 
 ### 6. Low-Power Modes: `WAI` and `STP`
@@ -322,3 +317,12 @@ The 65C02 stack is hardwired to **Page 1** (`$0100`–`$01FF`):
 - **Push Operation**: Writes byte to `0x0100 | (SP & 0xFF)`, then decrements `SP`.
 - **Pop Operation**: Increments `SP`, then reads byte from `0x0100 | (SP & 0xFF)`.
 - **Circular Wraparound**: If more than 256 bytes are pushed without popping, `SP` wraps around within Page 1 (`$0100` to `$01FF`), preventing stack operations from corrupting zero-page or user RAM.
+- **`pageWriteMap[1]` / `pageReadMap[1]` Fast Path**: When `!Debug`, `PushByte`, `PopByte`, `PushWord`, and `PopWord` bypass full `Bus::Write`/`Bus::Read` dispatch by indexing directly into `bus.GetPageWritePtr(1)` (`pageWriteMap[1]`) and `bus.GetPageReadPtr(1)` (`pageReadMap[1]`), falling back to `bus.Write<Debug>` / `bus.Read<Debug>` when debugging hooks are active or raw page access is unavailable.
+
+---
+
+## Disassembler (`Hardware::Disassembler`)
+
+[`Hardware::Disassembler`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Disassembler.h) splits instruction decoding from string formatting for high-throughput debugger views:
+- **Compact Decoding (`DecodeInstruction`)**: Reads directly via `bus.ReadDirect` and CDL metadata into an 8-byte `DecodedInstruction` (`static_assert(sizeof(DecodedInstruction) == 8)`), supporting CDL-driven `.byte` data detection and all 65C02 addressing modes.
+- **Zero-`stringstream` Hex Formatting (`Disassemble`)**: Formats addresses, raw instruction bytes, and operands into stack-allocated `std::array<char, ...>` buffers using direct nibble lookup helpers (`FormatHex2`, `FormatHex4`), eliminating `std::stringstream` heap allocations and locale overhead.

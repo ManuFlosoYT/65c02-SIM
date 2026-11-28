@@ -13,7 +13,7 @@
 
 namespace Hardware {
 
-struct ATConnection {
+struct alignas(64) ATConnection {
     std::unique_ptr<asio::ip::tcp::socket> tcpSocket;
 #ifndef TARGET_WASM
     std::unique_ptr<asio::ssl::stream<asio::ip::tcp::socket>> sslStream;
@@ -23,13 +23,15 @@ struct ATConnection {
     int udpMode{0};
 
     std::thread rxThread;
-    std::recursive_mutex rxThreadMutex;
-    std::atomic<bool> active{false};
+    mutable std::recursive_mutex rxThreadMutex;
+    // Serializes concurrent socket/OpenSSL reads & writes and udpRemoteEndpoint updates.
+    mutable std::mutex ioMutex;
 
+    int remotePort{0};
+    std::atomic<bool> active{false};
     bool isHttps{false};
     std::string protocol;
     std::string remoteHost;
-    int remotePort{0};
 
     ATConnection() = default;
     ~ATConnection();

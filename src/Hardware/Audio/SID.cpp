@@ -1,22 +1,21 @@
 #include "Hardware/Audio/SID.h"
 #include "Hardware/Core/ISerializable.h"
 
-#include <SDL3/SDL.h>
-
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <istream>
 #include <mutex>
-#include <iostream>
 #include <numbers>
+#include <ostream>
 #include <vector>
 
 namespace Hardware {
 
 SID::SID() {
-    voices[0].prevOsc = &voices[2];
-    voices[1].prevOsc = &voices[0];
-    voices[2].prevOsc = &voices[1];
+    for (std::size_t i = 0; i < MAX_SID_VOICES; ++i) {
+        voices[i].adsrBugMonitor = &adsrBugMonitors[i];
+    }
     Reset();
 }
 
@@ -36,11 +35,16 @@ void SID::SetCpuClockRate(double rate) {
         return;
     }
 
-    std::lock_guard<std::mutex> lock(sidMutex);
-    cpuClockRateInt = static_cast<uint64_t>(rate);
-    if (cpuClockRateInt == 0) {
-        cpuClockRateInt = 1000000;
+    uint64_t newRate = static_cast<uint64_t>(rate);
+    if (newRate == 0) {
+        newRate = 1000000;
     }
+    if (newRate == cpuClockRateInt.load(std::memory_order_relaxed)) {
+        return;
+    }
+    cpuClockRateInt.store(newRate, std::memory_order_relaxed);
+    trackerFramePeriod.store(newRate / 60ULL, std::memory_order_relaxed);
+    twoFramesClocks.store((2ULL * newRate) / 60ULL, std::memory_order_relaxed);
 }
 
 void SID::SetClockRate(double newClockRate) {
@@ -48,7 +52,7 @@ void SID::SetClockRate(double newClockRate) {
 }
 
 void SID::SyncDormantEnvelopes() {
-    if (!isDormant) {
+    if (!isDormant.load(std::memory_order_relaxed)) {
         return;
     }
     const uint64_t elapsed = clockCounter - dormantClockAnchor;
@@ -70,26 +74,31 @@ void SID::UpdateDormantState() {
         (v[1].frequency == 0 && (v[1].control & 0x01) == 0 && v[1].env.holdZero && v[1].env.level == 0) &&
         (v[2].frequency == 0 && (v[2].control & 0x01) == 0 && v[2].env.holdZero && v[2].env.level == 0);
     const bool recording = audioSink.IsRecording();
-    const bool canBeDormant = voicesSilent && !profilingEnabled && !recording && !audioSink.HasAudioCallback() &&
-                              (model != SIDModel::MOS6581 || (volumeRegister & 0x0F) == 0) &&
+    const SIDModel activeModel = model.load(std::memory_order_relaxed);
+    const bool canBeDormant = voicesSilent && !profilingEnabled.load(std::memory_order_relaxed) && !recording &&
+                              !audioSink.HasAudioCallback() &&
+                              (activeModel != SIDModel::MOS6581 || (volumeRegister & 0x0F) == 0) &&
                               filter.IsSilent();
-    if (canBeDormant && !isDormant) {
+    const bool wasDormant = isDormant.load(std::memory_order_relaxed);
+    if (canBeDormant && !wasDormant) {
         dormantClockAnchor = clockCounter;
-    } else if (!canBeDormant && isDormant) {
+    } else if (!canBeDormant && wasDormant) {
         SyncDormantEnvelopes();
     }
-    isDormant = canBeDormant;
+    isDormant.store(canBeDormant, std::memory_order_relaxed);
 }
 
 void SID::Reset() {
     std::lock_guard<std::mutex> lock(sidMutex);
     registers.fill(0);
-    for (auto& voice : voices) {
+    for (std::size_t i = 0; i < MAX_SID_VOICES; ++i) {
+        auto& voice = voices[i];
         voice.accumulator = 0;
         voice.frequency = 0;
         voice.pulseWidth = 0;
         voice.control = 0;
         voice.noiseShift = 0x7FFFF8;
+        voice.cachedNoiseOutput = Oscillator::ExtractNoiseOutput(0x7FFFF8);
         voice.env.state = ADSREnvelope::RELEASE;
         voice.env.level = 0;
         voice.env.rateCounter = 0;
@@ -97,19 +106,31 @@ void SID::Reset() {
         voice.env.exponentialCounter = 0;
         voice.env.exponentialCounterPeriod = 1;
         voice.env.holdZero = true;
+        voice.env.gate = false;
         voice.env.attackRate = 0;
         voice.env.decayRate = 0;
         voice.env.sustainLevel = 0;
         voice.env.releaseRate = 0;
+        voice.env.targetAttackRate = 0;
+        voice.env.targetDecayRate = 0;
+        voice.env.targetSustainLevel = 0;
+        voice.env.targetReleaseRate = 0;
         voice.oscOutput = 0;
-        voice.adsrBugMonitor.Reset();
+        adsrBugMonitors[i].Reset();
     }
     volumeRegister = 0;
+    filterFiltMask = 0;
+    filterMode = 0;
     filter.Reset();
+    filter.UpdateVolumeAndMode(0, model.load(std::memory_order_relaxed));
     clockCounter = 0;
     dormantClockAnchor = 0;
     sidCycleAccumulator = 0;
-    isDormant = false;
+    nextTrackerFrameClock = trackerFramePeriod.load(std::memory_order_relaxed);
+    pendingResamplerClear.store(false, std::memory_order_relaxed);
+    pendingDormantCheck.store(false, std::memory_order_relaxed);
+    pendingModelSync.store(false, std::memory_order_relaxed);
+    isDormant.store(false, std::memory_order_relaxed);
     resampler.Clear();
     trackerLogger.Reset();
     audioSink.Reset();
@@ -117,30 +138,32 @@ void SID::Reset() {
 }
 
 void SID::SetModel(SIDModel newModel) {
-    std::lock_guard<std::mutex> lock(sidMutex);
-    this->model = newModel;
-    filter.filterCoefficientsDirty = true;
-    UpdateDormantState();
+    if (model.load(std::memory_order_relaxed) == newModel) {
+        return;
+    }
+    model.store(newModel, std::memory_order_relaxed);
+    pendingModelSync.store(true, std::memory_order_release);
+    isDormant.store(false, std::memory_order_release);
 }
 
 SIDModel SID::GetModel() const {
-    return model;
+    return model.load(std::memory_order_relaxed);
 }
 
 void SID::EnableSound(bool enable) {
     std::lock_guard<std::mutex> lock(sidMutex);
-    
-    if (!soundEnabled && enable) {
-        resampler.Clear();
-        filter.dcBlockerState = 0.0;
-        filter.dcBlockerPrevIn = 0.0;
+
+    const bool wasEnabled = soundEnabled.load(std::memory_order_relaxed);
+    if (!wasEnabled && enable) {
+        pendingResamplerClear.store(true, std::memory_order_release);
         filter.filterCoefficientsDirty = true;
         audioSink.ClearAudioStream();
     }
-    
-    soundEnabled = enable;
-    if (soundEnabled && !emulationPaused) {
-        audioSink.OnResumePlayback(soundEnabled);
+
+    soundEnabled.store(enable, std::memory_order_relaxed);
+    const bool paused = emulationPaused.load(std::memory_order_relaxed);
+    if (enable && !paused) {
+        audioSink.OnResumePlayback(enable);
     }
 
     UpdateAudioState();
@@ -149,27 +172,28 @@ void SID::EnableSound(bool enable) {
 void SID::SetEmulationPaused(bool paused) {
     std::lock_guard<std::mutex> lock(sidMutex);
 
-    if (emulationPaused == paused) {
+    const bool wasPaused = emulationPaused.load(std::memory_order_relaxed);
+    if (wasPaused == paused) {
         return;
     }
-    
-    if (emulationPaused && !paused) {
+
+    if (wasPaused && !paused) {
         // Prevent audio pop on unpause
-        resampler.Clear();
-        filter.dcBlockerState = 0.0;
-        filter.dcBlockerPrevIn = 0.0;
+        pendingResamplerClear.store(true, std::memory_order_release);
         audioSink.ClearAudioStream();
     }
-    
-    emulationPaused = paused;
-    if (!emulationPaused && soundEnabled) {
-        audioSink.OnResumePlayback(soundEnabled);
+
+    emulationPaused.store(paused, std::memory_order_relaxed);
+    const bool snd = soundEnabled.load(std::memory_order_relaxed);
+    if (!paused && snd) {
+        audioSink.OnResumePlayback(snd);
     }
     UpdateAudioState();
 }
 
 void SID::UpdateAudioState() {
-    audioSink.UpdateAudioState(soundEnabled, emulationPaused);
+    audioSink.UpdateAudioState(soundEnabled.load(std::memory_order_relaxed),
+                               emulationPaused.load(std::memory_order_relaxed));
 }
 
 Byte SID::Read(Word addr) {
@@ -177,16 +201,30 @@ Byte SID::Read(Word addr) {
     if (reg == 0x19 || reg == 0x1A) return 0xFF;
     if (reg == 0x1B) return voice3OscOutput;
     if (reg == 0x1C) return voice3EnvOutput;
-    return registers.at(reg);
+    return registers[reg];
+}
+
+void SID::EnqueueUIWrite(Word addr, Byte data) noexcept {
+    if (uiWriteQueue.push(UIWriteCommand{addr, data})) {
+        isDormant.store(false, std::memory_order_release);
+    }
+}
+
+void SID::ProcessPendingUIWrites() noexcept {
+    UIWriteCommand cmd;
+    while (uiWriteQueue.pop(cmd)) {
+        Write(cmd.addr, cmd.data);
+    }
 }
 
 void SID::Write(Word addr, Byte data) {
     SyncDormantEnvelopes();
     uint8_t reg = addr & 0x1F;
     uint8_t* const regs = registers.data();
+    const uint8_t prevVal = regs[reg];
     regs[reg] = data;
 
-    trackerLogger.LogWrite(reg, data, emulationPaused);
+    trackerLogger.LogWrite(reg, data, emulationPaused.load(std::memory_order_relaxed));
 
     if (reg < 0x15) {
         const std::size_t voiceIdx = reg / 7U;
@@ -206,7 +244,7 @@ void SID::Write(Word addr, Byte data) {
         osc.env.targetReleaseRate = sustainRelease & 0xF;
         if (reg == regOffset + 5 || reg == regOffset + 6) {
             if (regs[regOffset + 5] == 0 && regs[regOffset + 6] == 0 && (osc.control & 0x01) == 0) {
-                osc.adsrBugMonitor.MarkHardRestart();
+                adsrBugMonitors[voiceIdx].MarkHardRestart();
             }
         }
         UpdateDormantState();
@@ -216,10 +254,12 @@ void SID::Write(Word addr, Byte data) {
     if (reg == 0x18) {
         volumeRegister = data & 0x0F;
         filterMode = data & 0xF0;
-        filter.filterCoefficientsDirty = true;
+        filter.UpdateVolumeAndMode(data, model.load(std::memory_order_relaxed));
     } else if (reg == 0x17) {
         filterFiltMask = data & 0x0F;
-        filter.filterCoefficientsDirty = true;
+        if ((prevVal & 0xF0U) != (data & 0xF0U)) {
+            filter.filterCoefficientsDirty = true;
+        }
     } else if (reg == 0x15 || reg == 0x16) {
         filter.filterCoefficientsDirty = true;
     }
@@ -227,18 +267,22 @@ void SID::Write(Word addr, Byte data) {
 }
 
 void SID::UpdateFilterCoefficients() {
-    uint16_t fc = (registers.at(0x15) & 0x7) | (registers.at(0x16) << 3);
-    uint8_t resFilt = registers.at(0x17);
-    uint8_t res = (resFilt >> 4) & 0x0F;
-    filter.UpdateFilterCoefficients(fc, res, model);
+    const uint16_t fc = (registers[0x15] & 0x07U) | (static_cast<uint16_t>(registers[0x16]) << 3U);
+    const uint8_t resFilt = registers[0x17];
+    const uint8_t res = (resFilt >> 4U) & 0x0FU;
+    filter.UpdateFilterCoefficients(fc, res, model.load(std::memory_order_relaxed));
 }
 
 void SID::FlushAvailableOutput() {
-    audioSink.FlushAvailableOutput(resampler, emulationPaused, soundEnabled);
+    if (!uiWriteQueue.empty()) [[unlikely]] {
+        ProcessPendingUIWrites();
+    }
+    audioSink.FlushAvailableOutput(resampler, emulationPaused.load(std::memory_order_relaxed),
+                                   soundEnabled.load(std::memory_order_relaxed));
 }
 
-template <bool Profiled>
-void SID::ClockInternal() {
+template <bool Profiled, SIDModel Model>
+void SID::ClockModel() {
     clockCounter++;
 
     std::chrono::steady_clock::time_point oscStart;
@@ -246,9 +290,9 @@ void SID::ClockInternal() {
         oscStart = std::chrono::steady_clock::now();
     }
     Oscillator* const v = voices.data();
-    v[0].Next(model);
-    v[1].Next(model);
-    v[2].Next(model);
+    v[0].Next<Model>(v[2]);
+    v[1].Next<Model>(v[0]);
+    v[2].Next<Model>(v[1]);
     if constexpr (Profiled) {
         profilingStats.oscillatorNanoseconds += static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -263,14 +307,17 @@ void SID::ClockInternal() {
     for (std::size_t i = 0; i < 3; ++i) {
         const bool newGate = (v[i].control & 0x01) != 0;
         const bool oldGate = v[i].env.gate;
-        if (oldGate && !newGate) {
-            const bool hardRestart = (v[i].env.targetAttackRate == 0 && v[i].env.targetDecayRate == 0 &&
-                                      v[i].env.targetSustainLevel == 0 && v[i].env.targetReleaseRate == 0);
-            v[i].adsrBugMonitor.OnGateOff(clockCounter, hardRestart);
-        } else if (!oldGate && newGate) {
-            const uint64_t twoFrames = (cpuClockRateInt > 0) ? ((2ULL * cpuClockRateInt) / 60ULL) : 33333ULL;
-            const bool isAttackZero = (v[i].env.rateCounter > RATE_COUNTER_PERIODS.at(v[i].env.targetAttackRate));
-            v[i].adsrBugMonitor.OnGateOn(clockCounter, twoFrames, isAttackZero);
+        if (oldGate != newGate) [[unlikely]] {
+            if (oldGate) {
+                const bool hardRestart = (v[i].env.targetAttackRate == 0 && v[i].env.targetDecayRate == 0 &&
+                                          v[i].env.targetSustainLevel == 0 && v[i].env.targetReleaseRate == 0);
+                adsrBugMonitors[i].OnGateOff(clockCounter, hardRestart);
+            } else {
+                const uint64_t twoFrames = twoFramesClocks.load(std::memory_order_relaxed);
+                const bool isAttackZero =
+                    (v[i].env.rateCounter > RATE_COUNTER_PERIODS[v[i].env.targetAttackRate & 0x0F]);
+                adsrBugMonitors[i].OnGateOn(clockCounter, twoFrames, isAttackZero);
+            }
         }
         v[i].env.Update(newGate);
     }
@@ -282,14 +329,15 @@ void SID::ClockInternal() {
         ++profilingStats.clockCount;
     }
 
-    voice3OscOutput = (v[2].oscOutput >> 4) & 0xFF;
+    voice3OscOutput = static_cast<uint8_t>((v[2].oscOutput >> 4) & 0xFF);
     voice3EnvOutput = v[2].env.level;
 
     const uint16_t envOr = v[0].env.level | v[1].env.level | v[2].env.level;
 
-    if (!soundEnabled) {
+    if (!soundEnabled.load(std::memory_order_relaxed)) {
         if (envOr == 0) {
             filter.Reset();
+            filter.UpdateVolumeAndMode(registers[0x18], Model);
             UpdateDormantState();
         }
         return;
@@ -305,7 +353,7 @@ void SID::ClockInternal() {
     }
 
     const uint8_t currentVolume = volumeRegister & 0x0F;
-    if (envOr == 0 && (model != SIDModel::MOS6581 || currentVolume == 0) &&
+    if (envOr == 0 && (Model != SIDModel::MOS6581 || currentVolume == 0) &&
         filter.IsSilent()) [[likely]] {
         if constexpr (Profiled) {
             profilingStats.filterNanoseconds += static_cast<std::uint64_t>(
@@ -313,7 +361,6 @@ void SID::ClockInternal() {
                     std::chrono::steady_clock::now() - filterStart)
                     .count());
             const auto resamplerStart = std::chrono::steady_clock::now();
-            std::lock_guard<std::mutex> lock(sidMutex);
             resampler.PushSample(0.0);
             profilingStats.resamplerNanoseconds += static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -328,7 +375,6 @@ void SID::ClockInternal() {
                     std::chrono::steady_clock::now() - outputStart)
                     .count());
         } else {
-            std::lock_guard<std::mutex> lock(sidMutex);
             resampler.PushSample(0.0);
             if (resampler.HasOutput()) [[unlikely]] {
                 FlushAvailableOutput();
@@ -337,34 +383,41 @@ void SID::ClockInternal() {
         return;
     }
 
-    double filteredInput = 0.0;
-    double directOutput = 0.0;
-    static constexpr double INV_2048 = 1.0 / 2048.0;
-    static constexpr double INV_255 = 1.0 / 255.0;
+    int32_t filteredInt = 0;
+    int32_t directInt = 0;
+    const uint8_t voiceMask = effectiveVoiceMask.load(std::memory_order_relaxed);
+    const uint8_t filtMask = filterFiltMask;
 
-    const uint8_t soloMask = voiceSoloMask.load(std::memory_order_relaxed);
-    const uint8_t muteMask = voiceMuteMask.load(std::memory_order_relaxed);
-
-    for (size_t idx = 0; idx < MAX_SID_VOICES; ++idx) {
-        const bool active = (soloMask != 0 ? ((soloMask & (1U << idx)) != 0) : true) &&
-                            ((muteMask & (1U << idx)) == 0);
-        if (!active) {
-            continue;
+    if ((voiceMask & 0x01U) != 0U && v[0].env.level != 0U) {
+        const int32_t sample = (static_cast<int32_t>(v[0].oscOutput) - 2048) * static_cast<int32_t>(v[0].env.level);
+        if ((filtMask & 0x01U) != 0U) {
+            filteredInt += sample;
+        } else {
+            directInt += sample;
         }
-        const uint8_t level = v[idx].env.level;
-        if (level == 0) {
-            continue;
+    }
+    if ((voiceMask & 0x02U) != 0U && v[1].env.level != 0U) {
+        const int32_t sample = (static_cast<int32_t>(v[1].oscOutput) - 2048) * static_cast<int32_t>(v[1].env.level);
+        if ((filtMask & 0x02U) != 0U) {
+            filteredInt += sample;
+        } else {
+            directInt += sample;
         }
-        double voiceSample = ((static_cast<double>(v[idx].oscOutput) * INV_2048) - 1.0) *
-                             (static_cast<double>(level) * INV_255);
-        if ((filterFiltMask & (1U << idx)) != 0) {
-            filteredInput += voiceSample;
-        } else if (idx != 2 || (filterMode & 0x80) == 0) {
-            directOutput += voiceSample;
+    }
+    if ((voiceMask & 0x04U) != 0U && v[2].env.level != 0U) {
+        const int32_t sample = (static_cast<int32_t>(v[2].oscOutput) - 2048) * static_cast<int32_t>(v[2].env.level);
+        if ((filtMask & 0x04U) != 0U) {
+            filteredInt += sample;
+        } else if ((filterMode & 0x80U) == 0U) {
+            directInt += sample;
         }
     }
 
-    double filteredMix = filter.Process(filteredInput, directOutput, filterMode, currentVolume, model, envOr == 0);
+    static constexpr float INV_VOICE_SCALE = 1.0F / (2048.0F * 255.0F);
+    const float filteredInput = static_cast<float>(filteredInt) * INV_VOICE_SCALE;
+    const float directOutput = static_cast<float>(directInt) * INV_VOICE_SCALE;
+
+    const double filteredMix = filter.Process<Model>(filteredInput, directOutput, envOr == 0);
     if (std::abs(filteredMix) < 1e-15 && envOr == 0) {
         UpdateDormantState();
     }
@@ -376,7 +429,6 @@ void SID::ClockInternal() {
                 .count());
 
         const auto resamplerStart = std::chrono::steady_clock::now();
-        std::lock_guard<std::mutex> lock(sidMutex);
         resampler.PushSample(filteredMix);
         profilingStats.resamplerNanoseconds += static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -392,11 +444,19 @@ void SID::ClockInternal() {
                 std::chrono::steady_clock::now() - outputStart)
                 .count());
     } else {
-        std::lock_guard<std::mutex> lock(sidMutex);
         resampler.PushSample(filteredMix);
         if (resampler.HasOutput()) [[unlikely]] {
             FlushAvailableOutput();
         }
+    }
+}
+
+template <bool Profiled>
+void SID::ClockInternal() {
+    if (model.load(std::memory_order_relaxed) == SIDModel::MOS6581) {
+        ClockModel<Profiled, SIDModel::MOS6581>();
+    } else {
+        ClockModel<Profiled, SIDModel::MOS8580>();
     }
 }
 
@@ -405,9 +465,35 @@ void SID::ClockProfiled() {
 }
 
 void SID::ClockSlow() {
-    trackerLogger.StepFrame(clockCounter, (cpuClockRateInt > 0) ? (cpuClockRateInt / 60) : 16666);
+    if (!uiWriteQueue.empty()) [[unlikely]] {
+        ProcessPendingUIWrites();
+    }
+    if (pendingResamplerClear.load(std::memory_order_acquire)) [[unlikely]] {
+        pendingResamplerClear.store(false, std::memory_order_release);
+        resampler.Clear();
+        filter.dcBlockerState = 0.0;
+        filter.dcBlockerPrevIn = 0.0;
+        audioSink.ClearSampleBuffer();
+    }
+    if (pendingModelSync.load(std::memory_order_acquire)) [[unlikely]] {
+        pendingModelSync.store(false, std::memory_order_release);
+        const SIDModel activeModel = model.load(std::memory_order_relaxed);
+        filter.UpdateVolumeAndMode(registers[0x18], activeModel);
+        filter.filterCoefficientsDirty = true;
+        UpdateDormantState();
+    }
+    if (pendingDormantCheck.load(std::memory_order_acquire)) [[unlikely]] {
+        pendingDormantCheck.store(false, std::memory_order_release);
+        UpdateDormantState();
+    }
 
-    if (profilingEnabled) [[unlikely]] {
+    if (clockCounter >= nextTrackerFrameClock) [[unlikely]] {
+        const uint64_t period = trackerFramePeriod.load(std::memory_order_relaxed);
+        nextTrackerFrameClock = clockCounter + (period > 0ULL ? period : 16666ULL);
+        trackerLogger.CommitFrame();
+    }
+
+    if (profilingEnabled.load(std::memory_order_relaxed)) [[unlikely]] {
         ClockProfiled();
         return;
     }
@@ -422,14 +508,18 @@ bool SID::SaveState(std::ostream& out) const {
         voice.SaveState(out);
     }
     ISerializable::Serialize(out, volumeRegister);
-    ISerializable::Serialize(out, soundEnabled);
-    ISerializable::Serialize(out, emulationPaused);
-    ISerializable::Serialize(out, filter.filterLow);
-    ISerializable::Serialize(out, filter.filterBand);
+    const bool snd = soundEnabled.load(std::memory_order_relaxed);
+    const bool paused = emulationPaused.load(std::memory_order_relaxed);
+    ISerializable::Serialize(out, snd);
+    ISerializable::Serialize(out, paused);
+    const double tmpLow = static_cast<double>(filter.filterLow);
+    const double tmpBand = static_cast<double>(filter.filterBand);
+    ISerializable::Serialize(out, tmpLow);
+    ISerializable::Serialize(out, tmpBand);
     ISerializable::Serialize(out, filter.dcBlockerState);
     ISerializable::Serialize(out, filter.dcBlockerPrevIn);
-    
-    uint8_t mod = static_cast<uint8_t>(model);
+
+    const uint8_t mod = static_cast<uint8_t>(model.load(std::memory_order_relaxed));
     ISerializable::Serialize(out, mod);
     return out.good();
 }
@@ -441,60 +531,69 @@ bool SID::LoadState(std::istream& inStream) {
         voice.LoadState(inStream);
     }
     ISerializable::Deserialize(inStream, volumeRegister);
-    ISerializable::Deserialize(inStream, soundEnabled);
-    ISerializable::Deserialize(inStream, emulationPaused);
-    ISerializable::Deserialize(inStream, filter.filterLow);
-    ISerializable::Deserialize(inStream, filter.filterBand);
+    bool snd = false;
+    bool paused = true;
+    ISerializable::Deserialize(inStream, snd);
+    ISerializable::Deserialize(inStream, paused);
+    soundEnabled.store(snd, std::memory_order_relaxed);
+    emulationPaused.store(paused, std::memory_order_relaxed);
+    double tmpLow = 0.0;
+    double tmpBand = 0.0;
+    ISerializable::Deserialize(inStream, tmpLow);
+    ISerializable::Deserialize(inStream, tmpBand);
+    filter.filterLow = static_cast<float>(tmpLow);
+    filter.filterBand = static_cast<float>(tmpBand);
     ISerializable::Deserialize(inStream, filter.dcBlockerState);
     ISerializable::Deserialize(inStream, filter.dcBlockerPrevIn);
     filter.filterCoefficientsDirty = true;
-    
+
     uint8_t mod = 0;
     if (!inStream.eof()) {
         ISerializable::Deserialize(inStream, mod);
-        model = static_cast<SIDModel>(mod);
+        model.store(static_cast<SIDModel>(mod), std::memory_order_relaxed);
     }
     filterFiltMask = registers[0x17] & 0x0F;
     filterMode = registers[0x18] & 0xF0;
+    filter.UpdateVolumeAndMode(registers[0x18], model.load(std::memory_order_relaxed));
     UpdateFilterCoefficients();
-    isDormant = false;
+    isDormant.store(false, std::memory_order_relaxed);
     UpdateDormantState();
     UpdateAudioState();
     return inStream.good();
 }
 
 void SID::StartRecording(const std::string& filename) {
-    std::lock_guard<std::mutex> lock(sidMutex);
-    audioSink.StartRecording(filename, emulationPaused, soundEnabled);
-    UpdateDormantState();
+    audioSink.StartRecording(filename, emulationPaused.load(std::memory_order_relaxed),
+                             soundEnabled.load(std::memory_order_relaxed));
+    isDormant.store(false, std::memory_order_release);
 }
 
 void SID::StopRecording() {
-    std::lock_guard<std::mutex> lock(sidMutex);
     audioSink.StopRecording();
-    UpdateDormantState();
+    pendingDormantCheck.store(true, std::memory_order_release);
 }
 
 bool SID::IsRecording() const {
-    std::lock_guard<std::mutex> lock(sidMutex);
     return audioSink.IsRecording();
 }
 
 void SID::SetAudioCallback(std::function<void(const int16_t*, int)> callback) {
-    std::lock_guard<std::mutex> lock(sidMutex);
     audioSink.SetAudioCallback(std::move(callback));
-    UpdateDormantState();
+    isDormant.store(false, std::memory_order_release);
 }
 
 void SID::ClearAudioCallback() {
-    std::lock_guard<std::mutex> lock(sidMutex);
     audioSink.ClearAudioCallback();
-    UpdateDormantState();
+    pendingDormantCheck.store(true, std::memory_order_release);
 }
 
 void SID::SetProfilingEnabled(bool enabled) {
-    profilingEnabled = enabled;
-    UpdateDormantState();
+    profilingEnabled.store(enabled, std::memory_order_relaxed);
+    if (enabled) {
+        isDormant.store(false, std::memory_order_release);
+    } else {
+        pendingDormantCheck.store(true, std::memory_order_release);
+    }
 }
 
 void SID::ClearProfilingStats() {
@@ -515,6 +614,10 @@ void SID::GetTrackerLog(std::vector<SIDTrackerFrame>& outLog) const {
 
 void SID::ClearTrackerLog() {
     trackerLogger.Clear();
+}
+
+void SID::SetTrackerLoggingEnabled(bool enabled) noexcept {
+    trackerLogger.SetEnabled(enabled);
 }
 
 }  // namespace Hardware

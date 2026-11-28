@@ -1,7 +1,9 @@
 #include "Hardware/Storage/FAT16Utils.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <unordered_map>
 #include <vector>
 
 #include "Hardware/Storage/VirtualFAT16Synchronizer.h"
@@ -12,7 +14,7 @@ bool CreateFAT16Image(const std::string& path) {
     std::vector<uint8_t> disk;
     VirtualFAT16Synchronizer::InitializeDiskLayout(disk);
 
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    std::ofstream file(VirtualFAT16Synchronizer::PathFromUtf8(path), std::ios::binary | std::ios::trunc);
     if (!file) {
         return false;
     }
@@ -22,21 +24,19 @@ bool CreateFAT16Image(const std::string& path) {
 
 bool CreateFAT16FromFolder(const std::string& folderPath, const std::string& outputPath) {
     const std::filesystem::path hostFolder = VirtualFAT16Synchronizer::PathFromUtf8(folderPath);
-    if (!std::filesystem::exists(hostFolder) || !std::filesystem::is_directory(hostFolder)) {
-        return false;
-    }
     std::error_code ec;
-    std::filesystem::path canPath = std::filesystem::canonical(hostFolder, ec);
-    if (ec || VirtualFAT16Synchronizer::IsProtectedHostPath(canPath)) {
+    const std::filesystem::path canPath = std::filesystem::canonical(hostFolder, ec);
+    if (ec || !std::filesystem::is_directory(canPath, ec) || ec ||
+        VirtualFAT16Synchronizer::IsProtectedHostPath(canPath)) {
         return false;
     }
 
     std::vector<uint8_t> disk;
     std::unordered_map<std::string, std::filesystem::path> sfnToHostMap;
-    if (!VirtualFAT16Synchronizer::Build(disk, hostFolder, sfnToHostMap)) {
+    if (!VirtualFAT16Synchronizer::Build(disk, canPath, sfnToHostMap)) {
         return false;
     }
-    std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
+    std::ofstream out(VirtualFAT16Synchronizer::PathFromUtf8(outputPath), std::ios::binary | std::ios::trunc);
     if (!out) {
         return false;
     }

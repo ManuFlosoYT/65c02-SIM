@@ -17,28 +17,7 @@ struct ACIAFrameConfig {
     }
 
     static constexpr int CalculateFrameBits(Byte ctrl, Byte cmd) noexcept {
-        int bits = 1;
-
-        Byte wl = (ctrl >> 5) & 0x03;
-        switch (wl) {
-            case 0: bits += 8; break;
-            case 1: bits += 7; break;
-            case 2: bits += 6; break;
-            case 3: bits += 5; break;
-            default: break;
-        }
-
-        if ((cmd & 0x20) != 0) {
-            bits += 1;
-        }
-
-        if ((ctrl & 0x80) != 0) {
-            bits += 2;
-        } else {
-            bits += 1;
-        }
-
-        return bits;
+        return 10 - ((ctrl >> 5) & 0x03) + ((cmd >> 5) & 0x01) + ((ctrl >> 7) & 0x01);
     }
 };
 
