@@ -7,17 +7,11 @@
 #include <thread>
 
 #include <asio.hpp>
-#ifndef TARGET_WASM
-#include <asio/ssl.hpp>
-#endif
 
 namespace Hardware {
 
 struct alignas(64) ATConnection {
     std::unique_ptr<asio::ip::tcp::socket> tcpSocket;
-#ifndef TARGET_WASM
-    std::unique_ptr<asio::ssl::stream<asio::ip::tcp::socket>> sslStream;
-#endif
     std::unique_ptr<asio::ip::udp::socket> udpSocket;
     asio::ip::udp::endpoint udpRemoteEndpoint;
     int udpMode{0};

@@ -1,6 +1,6 @@
 #ifndef TARGET_WASM
 #include "Frontend/GLPboFrameGrabber.h"
-#include <glad/gl.h>
+#include "Frontend/GL/GLLoader.h"
 #include <cstring>
 #include <algorithm>
 

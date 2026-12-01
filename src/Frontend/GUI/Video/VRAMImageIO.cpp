@@ -1,6 +1,6 @@
 #include "Frontend/GUI/Video/VRAMImageIO.h"
 
-#include <glad/gl.h>
+#include "Frontend/GL/GLLoader.h"
 #include <SDL3/SDL.h>
 
 #include <array>

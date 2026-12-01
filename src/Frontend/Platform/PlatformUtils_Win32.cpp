@@ -1,4 +1,5 @@
 #include "Frontend/Platform/PlatformUtils.h"
+#include "ffmpeg_win_manifest.h"
 
 #include <SDL3/SDL.h>
 #include <windows.h>
@@ -152,14 +153,7 @@ void EnsurePlatformDependencies() {
     std::error_code ec;
     std::filesystem::create_directories(binDir, ec);
 
-    constexpr std::array<std::pair<const wchar_t*, const wchar_t*>, 4> kDependencies = {{
-        {L"AVUTIL_DLL", L"avutil-61.dll"},
-        {L"SWSCALE_DLL", L"swscale-10.dll"},
-        {L"AVCODEC_DLL", L"avcodec-63.dll"},
-        {L"AVFORMAT_DLL", L"avformat-63.dll"}
-    }};
-
-    for (const auto& [resName, fileName] : kDependencies) {
+    for (const auto& [resName, fileName] : Frontend::Platform::Detail::kEmbeddedFFmpegDlls) {
         HRSRC hRes = FindResourceW(nullptr, resName, MAKEINTRESOURCEW(10));
         if (!hRes) {
             continue;

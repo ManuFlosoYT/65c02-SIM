@@ -6,7 +6,7 @@
 #include "Frontend/web/WebFileUtils.h"
 #endif
 #include <SDL3/SDL.h>
-#include <glad/gl.h>
+#include "Frontend/GL/GLLoader.h"
 #include <imgui.h>
 
 #include <algorithm>

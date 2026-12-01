@@ -12,3 +12,5 @@ SDK.zip
 
 cmake_test_discovery_e0a22a9269.json
 /cmake/__pycache__
+missing_dependencies.txt
+/src/build/__pycache__

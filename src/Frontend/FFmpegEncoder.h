@@ -31,6 +31,8 @@ public:
     FFmpegEncoder(FFmpegEncoder&&) = delete;
     FFmpegEncoder& operator=(FFmpegEncoder&&) = delete;
 
+    static bool IsAvailable() noexcept;
+
     bool Initialize(const std::string& filename,
                     int rawW, int rawH,
                     int processedW, int processedH,

@@ -10,9 +10,6 @@
 #include <thread>
 
 #include <asio.hpp>
-#ifndef TARGET_WASM
-#include <asio/ssl.hpp>
-#endif
 
 #include "Hardware/Comm/ESP8266/ATConnection.h"
 
@@ -60,9 +57,6 @@ public:
 
 private:
     void RxLoopTCP(int linkId);
-#ifndef TARGET_WASM
-    void RxLoopSSL(int linkId);
-#endif
     void RxLoopUDP(int linkId);
     void AcceptLoop();
 
@@ -70,9 +64,6 @@ private:
     ATHttpClient* httpClient{nullptr};
 
     asio::io_context ioContext;
-#ifndef TARGET_WASM
-    asio::ssl::context sslContext;
-#endif
     std::array<ATConnection, kMaxConnections> connections;
 
     std::unique_ptr<asio::ip::tcp::acceptor> serverAcceptor;

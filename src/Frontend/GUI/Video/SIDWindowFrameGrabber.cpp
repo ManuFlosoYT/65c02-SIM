@@ -1,5 +1,5 @@
 #include "Frontend/GUI/Video/SIDWindowFrameGrabber.h"
-#include <glad/gl.h>
+#include "Frontend/GL/GLLoader.h"
 #include <imgui.h>
 
 namespace GUI {

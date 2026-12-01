@@ -9,17 +9,7 @@
 
 namespace Hardware {
 
-ATSocketManager::ATSocketManager(ESP8266& espRef)
-    : esp(espRef)
-#ifndef TARGET_WASM
-      ,
-      sslContext(asio::ssl::context::sslv23)
-#endif
-{
-#ifndef TARGET_WASM
-    sslContext.set_default_verify_paths();
-#endif
-}
+ATSocketManager::ATSocketManager(ESP8266& espRef) : esp(espRef) {}
 
 ATSocketManager::~ATSocketManager() {
     Reset();
@@ -236,10 +226,6 @@ void ATSocketManager::SendDataOnLink(int linkId, std::string_view data) {
         std::lock_guard<std::mutex> ioLock(conn.ioMutex);
         if (conn.tcpSocket && conn.tcpSocket->is_open()) {
             asio::write(*conn.tcpSocket, asio::buffer(data), sendErrCode);
-#ifndef TARGET_WASM
-        } else if (conn.sslStream) {
-            asio::write(*conn.sslStream, asio::buffer(data), sendErrCode);
-#endif
         } else if (conn.udpSocket && conn.udpSocket->is_open()) {
             conn.udpSocket->send_to(asio::buffer(data), conn.udpRemoteEndpoint, 0, sendErrCode);
         }
@@ -293,46 +279,6 @@ void ATSocketManager::RxLoopTCP(int linkId) {
         }
     }
 }
-
-#ifndef TARGET_WASM
-void ATSocketManager::RxLoopSSL(int linkId) {
-    auto& conn = connections.at(linkId);
-    std::array<Byte, 1024> buffer{};
-
-    while (conn.active.load(std::memory_order_acquire)) {
-        while (conn.active.load(std::memory_order_acquire)) {
-            if (esp.IsRxBufferFull()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            } else {
-                break;
-            }
-        }
-        if (!conn.active.load(std::memory_order_acquire)) break;
-
-        asio::error_code rxErrCode;
-        size_t numBytes = 0;
-        {
-            std::lock_guard<std::mutex> ioLock(conn.ioMutex);
-            if (!conn.active.load(std::memory_order_acquire) || !conn.sslStream) {
-                break;
-            }
-            numBytes = conn.sslStream->read_some(asio::buffer(buffer), rxErrCode);
-        }
-
-        if (numBytes > 0) {
-            esp.EnqueueIPD(linkId, reinterpret_cast<const char*>(buffer.data()), numBytes);
-        } else {
-            if (rxErrCode == asio::error::would_block || rxErrCode == asio::error::try_again) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
-            }
-            conn.active.store(false, std::memory_order_release);
-            esp.EnqueueLinkClosedResponse(linkId);
-            break;
-        }
-    }
-}
-#endif
 
 void ATSocketManager::RxLoopUDP(int linkId) {
     auto& conn = connections.at(linkId);

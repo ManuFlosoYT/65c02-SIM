@@ -1,6 +1,6 @@
 #pragma once
 
-#include <glad/gl.h>
+#include "Frontend/GL/GLLoader.h"
 #include <array>
 #include <utility>
 

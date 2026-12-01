@@ -50,73 +50,48 @@ target_embed_resource(crt_shaders
 )
 
 # App Icon Generation
-find_program(RSVG_CONVERT_EXECUTABLE NAMES rsvg-convert)
-find_program(MAGICK_EXECUTABLE NAMES magick convert)
-if((WIN32 OR NOT RSVG_CONVERT_EXECUTABLE) AND NOT MAGICK_EXECUTABLE)
-    message(FATAL_ERROR "ImageMagick (magick or convert) is required when rsvg-convert is unavailable or on Windows")
-endif()
-
 set(ICON_SVG "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Assets/65c02-sim.svg")
-set(ICON_PNG "${CMAKE_CURRENT_BINARY_DIR}/generated/65c02-sim.png")
+set(ICON_PNG "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Assets/65c02-sim.png")
 set(ICON_ICO "${CMAKE_CURRENT_BINARY_DIR}/generated/65c02-sim.ico")
 set(ICON_PIXELS_H "${CMAKE_CURRENT_BINARY_DIR}/generated/IconPixels.h")
 set(ICON_RESOURCE_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/resource.rc")
 
-if(RSVG_CONVERT_EXECUTABLE)
-    add_custom_command(
-        OUTPUT "${ICON_PNG}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
-        COMMAND ${RSVG_CONVERT_EXECUTABLE} --width=256 --height=256 --keep-aspect-ratio "${ICON_SVG}" --output "${ICON_PNG}"
-        DEPENDS "${ICON_SVG}"
-        COMMENT "Generating PNG icon from SVG (using rsvg-convert)"
-        VERBATIM
-    )
-else()
-    add_custom_command(
-        OUTPUT "${ICON_PNG}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
-        COMMAND ${MAGICK_EXECUTABLE} -background none "${ICON_SVG}" -resize 256x256 "${ICON_PNG}"
-        DEPENDS "${ICON_SVG}"
-        COMMENT "Generating PNG icon from SVG (using ImageMagick)"
-        VERBATIM
-    )
-endif()
-
-if(WIN32 OR MAGICK_EXECUTABLE)
-    add_custom_command(
-        OUTPUT "${ICON_ICO}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
-        COMMAND ${MAGICK_EXECUTABLE} "${ICON_PNG}" -define icon:auto-resize=256,128,64,48,32,16 "${ICON_ICO}"
-        DEPENDS "${ICON_PNG}"
-        COMMENT "Generating Windows ICO from PNG"
-        VERBATIM
-    )
-endif()
-
-set(ICON_EMBED_ARGS --mode icon --input "${ICON_PNG}")
-if(MAGICK_EXECUTABLE)
-    list(APPEND ICON_EMBED_ARGS --magick "${MAGICK_EXECUTABLE}")
-endif()
-
 target_embed_resource(""
     OUTPUT "${ICON_PIXELS_H}"
-    ARGS ${ICON_EMBED_ARGS}
+    ARGS --mode icon --input "${ICON_PNG}"
     DEPENDS "${ICON_PNG}"
     COMMENT "Generating SDL3 icon pixel header"
 )
 
 if(WIN32)
+    target_embed_resource(""
+        OUTPUT "${ICON_ICO}"
+        ARGS --mode ico --input "${ICON_PNG}"
+        DEPENDS "${ICON_PNG}"
+        COMMENT "Generating Windows ICO from PNG"
+    )
+
     set(RC_FFMPEG_COMMANDS "")
     set(RC_FFMPEG_DEPENDS "")
     if(FFMPEG_avutil_DLL AND FFMPEG_swscale_DLL AND FFMPEG_avcodec_DLL AND FFMPEG_avformat_DLL)
         set(RC_FFMPEG_COMMANDS
             COMMAND ${CMAKE_COMMAND} -E echo "AVUTIL_DLL RCDATA \"${FFMPEG_avutil_DLL}\"" >> "${ICON_RESOURCE_RC}"
+        )
+        set(RC_FFMPEG_DEPENDS
+            "${FFMPEG_avutil_DLL}"
+        )
+        if(FFMPEG_swresample_DLL)
+            list(APPEND RC_FFMPEG_COMMANDS
+                COMMAND ${CMAKE_COMMAND} -E echo "SWRESAMPLE_DLL RCDATA \"${FFMPEG_swresample_DLL}\"" >> "${ICON_RESOURCE_RC}"
+            )
+            list(APPEND RC_FFMPEG_DEPENDS "${FFMPEG_swresample_DLL}")
+        endif()
+        list(APPEND RC_FFMPEG_COMMANDS
             COMMAND ${CMAKE_COMMAND} -E echo "SWSCALE_DLL RCDATA \"${FFMPEG_swscale_DLL}\"" >> "${ICON_RESOURCE_RC}"
             COMMAND ${CMAKE_COMMAND} -E echo "AVCODEC_DLL RCDATA \"${FFMPEG_avcodec_DLL}\"" >> "${ICON_RESOURCE_RC}"
             COMMAND ${CMAKE_COMMAND} -E echo "AVFORMAT_DLL RCDATA \"${FFMPEG_avformat_DLL}\"" >> "${ICON_RESOURCE_RC}"
         )
-        set(RC_FFMPEG_DEPENDS
-            "${FFMPEG_avutil_DLL}"
+        list(APPEND RC_FFMPEG_DEPENDS
             "${FFMPEG_swscale_DLL}"
             "${FFMPEG_avcodec_DLL}"
             "${FFMPEG_avformat_DLL}"
@@ -134,6 +109,21 @@ if(WIN32)
     add_custom_target(app_icons DEPENDS "${ICON_PIXELS_H}" "${ICON_RESOURCE_RC}")
 else()
     add_custom_target(app_icons DEPENDS "${ICON_PIXELS_H}" "${ICON_PNG}")
+endif()
+
+if(NOT EMSCRIPTEN AND ENABLE_FFMPEG AND FFMPEG_USE_DYNAMIC_LOADER AND FFMPEG_EMBEDDED_LINUX_LIBS)
+    set(_FFMPEG_EMBED_DEPS "")
+    foreach(_lib_spec IN LISTS FFMPEG_EMBEDDED_LINUX_LIBS)
+        string(REGEX REPLACE "^[^=]+=" "" _lib_path "${_lib_spec}")
+        list(APPEND _FFMPEG_EMBED_DEPS "${_lib_path}")
+    endforeach()
+    set(EMBEDDED_FFMPEG_LINUX_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_ffmpeg_linux.cpp")
+    target_embed_resource(embedded_ffmpeg_bundle
+        OUTPUT "${EMBEDDED_FFMPEG_LINUX_CPP}"
+        ARGS --mode ffmpeg_bundle --libs ${FFMPEG_EMBEDDED_LINUX_LIBS}
+        DEPENDS ${_FFMPEG_EMBED_DEPS}
+        COMMENT "Embedding compressed FFmpeg shared libraries"
+    )
 endif()
 
 # SDK Embedding
