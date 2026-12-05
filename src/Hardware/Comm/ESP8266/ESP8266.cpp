@@ -151,14 +151,23 @@ void ESP8266::EnqueueIPD(int linkId, const char* data, size_t bytesRead) {
 
     std::array<char, 64> headerBuf{};
     char* ptr = headerBuf.data();
+    char* const end = headerBuf.data() + headerBuf.size();
     constexpr std::string_view kPrefix = "+IPD,";
     std::memcpy(ptr, kPrefix.data(), kPrefix.size());
     ptr += kPrefix.size();
     if (IsMuxEnabled()) {
-        ptr = std::to_chars(ptr, headerBuf.data() + headerBuf.size(), linkId).ptr;
+        auto [p, ec] = std::to_chars(ptr, end - 1, linkId);
+        if (ec != std::errc{}) {
+            return;
+        }
+        ptr = p;
         *ptr++ = ',';
     }
-    ptr = std::to_chars(ptr, headerBuf.data() + headerBuf.size(), bytesRead).ptr;
+    auto [p, ec] = std::to_chars(ptr, end - 1, bytesRead);
+    if (ec != std::errc{}) {
+        return;
+    }
+    ptr = p;
     *ptr++ = ':';
     const size_t headerLen = static_cast<size_t>(ptr - headerBuf.data());
 
