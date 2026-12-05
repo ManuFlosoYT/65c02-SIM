@@ -47,7 +47,7 @@ if(BUILD_UNIT_TESTS AND TEST_SOURCES AND NOT EMSCRIPTEN)
 
     if(WIN32)
         target_link_options(unit_tests PRIVATE -static -static-libgcc -static-libstdc++ -Wl,--stack,8388608)
-    else()
+    elseif(HAVE_STATIC_LIBSTDCXX)
         target_link_options(unit_tests PRIVATE -static-libgcc -static-libstdc++)
     endif()
 

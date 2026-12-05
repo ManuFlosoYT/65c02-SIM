@@ -1,4 +1,5 @@
 #include "Frontend/GUI/ControlWindow.h"
+#include "Frontend/FFmpegEncoder.h"
 #include "Frontend/GUI/RegistersWindow.h"
 #include "Frontend/GUI/CustomFileDialog.h"
 #include <algorithm>
@@ -459,6 +460,12 @@ static void DrawStartRecordingButton(AppState& state) {
 
 static void DrawRecordingConfigPopup(AppState& state) {
     if (ImGui::BeginPopup("RecordingConfig", ImGuiWindowFlags_NoMove)) {
+        const bool hasFFmpeg = FFmpegEncoder::IsAvailable();
+        if (!hasFFmpeg) {
+            state.emulation.recordingSettings.type = RecordingType::Audio;
+            state.emulation.recordingSettings.audioFormat = AudioFormat::WAV;
+        }
+
         ImGui::TextUnformatted("Recording Mode");
 
         int type = static_cast<int>(state.emulation.recordingSettings.type);
@@ -466,13 +473,21 @@ static void DrawRecordingConfigPopup(AppState& state) {
             state.emulation.recordingSettings.type = RecordingType::Audio;
         }
         ImGui::SameLine();
+        ImGui::BeginDisabled(!hasFFmpeg);
         if (ImGui::RadioButton("Video", type == 1)) {
             state.emulation.recordingSettings.type = RecordingType::Video;
+        }
+        if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Requires FFmpeg support");
         }
         ImGui::SameLine();
         if (ImGui::RadioButton("SID Window", type == 2)) {
             state.emulation.recordingSettings.type = RecordingType::SIDWindow;
         }
+        if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Requires FFmpeg support");
+        }
+        ImGui::EndDisabled();
 
         ImGui::Separator();
         ImGui::TextUnformatted("Audio Format");
@@ -481,13 +496,21 @@ static void DrawRecordingConfigPopup(AppState& state) {
                 state.emulation.recordingSettings.audioFormat = AudioFormat::WAV;
             }
             ImGui::SameLine();
+            ImGui::BeginDisabled(!hasFFmpeg);
             if (ImGui::RadioButton("FLAC", state.emulation.recordingSettings.audioFormat == AudioFormat::FLAC)) {
                 state.emulation.recordingSettings.audioFormat = AudioFormat::FLAC;
+            }
+            if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Requires FFmpeg support");
             }
             ImGui::SameLine();
             if (ImGui::RadioButton("OPUS", state.emulation.recordingSettings.audioFormat == AudioFormat::OPUS)) {
                 state.emulation.recordingSettings.audioFormat = AudioFormat::OPUS;
             }
+            if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Requires FFmpeg support");
+            }
+            ImGui::EndDisabled();
         } else {
             if (state.emulation.recordingSettings.audioFormat == AudioFormat::WAV) {
                 state.emulation.recordingSettings.audioFormat = AudioFormat::FLAC;

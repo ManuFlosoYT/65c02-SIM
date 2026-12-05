@@ -27,14 +27,6 @@ void ATConnection::StopRxThread() {
                 closeErr = udpSocket->close(closeErr);
                 (void)closeErr;
             }
-#ifndef TARGET_WASM
-            if (sslStream) {
-                asio::error_code closeErr;
-                sslStream->lowest_layer().shutdown(asio::ip::tcp::socket::shutdown_both, closeErr);
-                closeErr = sslStream->lowest_layer().close(closeErr);
-                (void)closeErr;
-            }
-#endif
         } catch (const std::exception& ex) {
             (void)ex;
         }
@@ -48,9 +40,6 @@ void ATConnection::StopRxThread() {
     if (!active.load(std::memory_order_acquire)) {
         tcpSocket.reset();
         udpSocket.reset();
-#ifndef TARGET_WASM
-        sslStream.reset();
-#endif
     }
 }
 

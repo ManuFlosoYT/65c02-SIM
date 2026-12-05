@@ -1,17 +1,20 @@
 # Building 65c02-SIM from Source
 
-This guide provides a comprehensive walkthrough for building the **65c02-SIM** emulator on **Fedora Linux**, including cross-compilation for **Windows** and **WebAssembly**.
+This guide provides a comprehensive walkthrough for building the **65c02-SIM** emulator on **Linux** (Fedora, Ubuntu/Debian, Arch Linux, openSUSE), including cross-compilation for **Windows** and **WebAssembly**.
 
 ---
 
 ## Table of Contents
 
 - [Overview & Architecture](#overview--architecture)
-- [Prerequisites & Package Setup (Fedora)](#prerequisites--package-setup-fedora)
-  - [Fedora (dnf)](#fedora-dnf)
+- [Prerequisites & Package Setup](#prerequisites--package-setup)
+  - [Linux (Fedora / Ubuntu / Arch / openSUSE)](#linux-fedora--ubuntu--arch--opensuse)
+  - [Windows Cross-Compilation Prerequisites](#windows-cross-compilation-prerequisites)
   - [WebAssembly Prerequisites](#webassembly-prerequisites)
+  - [Optional SDK & Flatpak Tools](#optional-sdk--flatpak-tools)
 - [Repository Structure](#repository-structure)
-- [Unified Build Script (`build.sh`)](#unified-build-script-buildsh)
+- [Unified Build Script (`build.sh` & `src/build/`)](#unified-build-script-buildsh--srcbuild)
+  - [Modular Script Architecture (`src/build/`)](#modular-script-architecture-srcbuild)
   - [Command-Line Options](#command-line-options)
   - [Linux Build](#linux-build)
   - [Windows Cross-Compilation](#windows-cross-compilation)
@@ -26,6 +29,7 @@ This guide provides a comprehensive walkthrough for building the **65c02-SIM** e
   - [Link-Time Optimization (LTO) & Compiler Flags](#link-time-optimization-lto--compiler-flags)
   - [Opt-In Architecture & PGO Options](#opt-in-architecture--pgo-options)
 - [Dependency Resolution (`Dependencies.cmake`)](#dependency-resolution-dependenciescmake)
+  - [CMake Dependency & Feature Options](#cmake-dependency--feature-options)
 - [Embedded Resources Pipeline](#embedded-resources-pipeline)
 - [CI/CD Automation](#cicd-automation)
 
@@ -45,32 +49,42 @@ The 65c02-SIM build system is modularized using modern **CMake 3.24+** and **C++
 
 ---
 
-## Prerequisites & Package Setup (Fedora)
+## Prerequisites & Package Setup
 
-### Fedora (dnf)
+65c02-SIM keeps host requirements minimal by using a native OpenGL loader (`GLLoader`, replacing GLAD/Jinja2), a pure-Python PNG/ICO icon pipeline (removing ImageMagick, `rsvg-convert`, and Pillow from the C++ build), static **MbedTLS 3.6.5** (`USE_SYSTEM_OPENSSL=OFF`), and self-contained **BtbN FFmpeg** runtime embedding (`USE_SYSTEM_FFMPEG=OFF`).
 
-Fedora is the primary development environment. Install the necessary development tools, system libraries, cross-compilers, and asset generation utilities:
+### Linux (Fedora / Ubuntu / Arch / openSUSE)
 
-```bash
-sudo dnf update -y
-sudo dnf install -y \
-    gcc-c++ libstdc++-static ninja-build cmake ccache mold \
-    mesa-libGL-devel mesa-libGLU-devel mesa-libGLES-devel mesa-libEGL-devel \
-    libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel \
-    libXext-devel libXfixes-devel libXScrnSaver-devel libXtst-devel \
-    wayland-devel wayland-protocols-devel libxkbcommon-devel libdecor-devel \
-    alsa-lib-devel pulseaudio-libs-devel pipewire-devel pipewire-jack-audio-connection-kit-devel \
-    openssl-devel ffmpeg-devel zlib-ng-compat-static \
-    ImageMagick librsvg2-tools dosfstools mtools jq wine \
-    flatpak flatpak-builder desktop-file-utils libappstream-glib appstream \
-    ucrt64-gcc ucrt64-gcc-c++ ucrt64-crt ucrt64-headers ucrt64-binutils \
-    ucrt64-openssl ucrt64-openssl-static ucrt64-zlib ucrt64-zlib-static
+Install the minimal toolchain and SDL3 development package for your distribution:
 
-flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.flatpak.Builder
-```
+- **Fedora (`dnf`):**
+  ```bash
+  sudo dnf install -y gcc-c++ libstdc++-static cmake ninja-build mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  ```
+- **Ubuntu / Debian (`apt`):**
+  ```bash
+  sudo apt update
+  sudo apt install -y g++ cmake ninja-build mold ccache git tar xz-utils python3 pkg-config libsdl3-dev
+  ```
+- **Arch Linux (`pacman`):**
+  ```bash
+  sudo pacman -S --needed gcc cmake ninja mold ccache git tar xz python pkgconf sdl3
+  ```
+- **openSUSE (`zypper`):**
+  ```bash
+  sudo zypper install -y gcc-c++ libstdc++-devel-static cmake ninja mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  ```
 
-> **Important (Fedora):** `libstdc++-static` is mandatory because Release builds statically link libstdc++ with `--whole-archive -lstdc++ --no-whole-archive` via `cmake/CompilerOptions.cmake`.
+> **Note:** On Fedora and openSUSE, `libstdc++-static` / `libstdc++-devel-static` enables static `libstdc++` linking in Release builds via `cmake/CompilerOptions.cmake` when present (`HAVE_STATIC_LIBSTDCXX`). If `libsdl3-dev` / `SDL3-devel` is unavailable or `USE_SYSTEM_SDL3=OFF` is used, CMake fetches and builds SDL3 from source via `FetchContent` (which requires X11/Wayland/audio development headers).
+
+### Windows Cross-Compilation Prerequisites
+
+Cross-compiling 65c02-SIM for 64-bit Windows requires a MinGW-w64 cross-compiler and `unzip` (plus optional `wine` to execute `unit_tests.exe`):
+
+- **Fedora (`dnf`):** `ucrt64-gcc ucrt64-gcc-c++ ucrt64-crt ucrt64-headers ucrt64-binutils unzip`
+- **Ubuntu / Debian (`apt`):** `gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 unzip`
+- **Arch Linux (`pacman`):** `mingw-w64-gcc unzip`
+- **openSUSE (`zypper`):** `mingw64-cross-gcc mingw64-cross-gcc-c++ unzip`
 
 ### WebAssembly Prerequisites
 
@@ -79,7 +93,12 @@ flatpak install -y flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//
 - **Git**
 - **Node.js** (Optional, provides `npx serve` for local testing)
 
-The build script `./build.sh --target web` will automatically clone and activate a local isolated Emscripten SDK (`emsdk_local/`) if `emcmake` is not present in your system `PATH`.
+The build script `./build.sh --target web` (`src/build/target_web.sh`) will automatically clone and activate a local isolated Emscripten SDK (`emsdk_local/`) if `emcmake` is not present in your system `PATH`.
+
+### Optional SDK & Flatpak Tools
+
+- **SDK Bundle (`-DBUILD_SDK_BUNDLE=ON`):** `cc65`, `dosfstools`, `mtools`, `zip`, and Python modules `pillow` + `mido`.
+- **Flatpak (`--target flatpak`):** `flatpak`, `flatpak-builder`, `desktop-file-utils`, `appstream`, plus the Flathub `26.08` runtime and SDK (`org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, `org.flatpak.Builder`).
 
 ---
 
@@ -96,6 +115,7 @@ The build script `./build.sh --target web` will automatically clone and activate
 │   ├── microdos/              (MicroDOS guest operating system & apps)
 │   └── msbasic/               (Microsoft BASIC 6502 port)
 ├── src/                       (Simulator C++23 source, frontend & unit tests)
+│   └── build/                 (Modular build helpers invoked by build.sh)
 ├── tools/                     (Linker generators, MIDI-to-SID & image converters)
 └── wiki/                      (Technical documentation synced to GitHub Wiki)
 ```
@@ -107,11 +127,22 @@ git clone https://github.com/ManuFlosoYT/65c02-SIM.git
 cd 65c02-SIM
 ```
 
+Direct CMake compilation works out of the box (`cmake -B build && cmake --build build`), or you can use `./build.sh` for automated dependency checking, toolchain setup, and packaging.
+
 ---
 
-## Unified Build Script (`build.sh`)
+## Unified Build Script (`build.sh` & `src/build/`)
 
-The repository includes a unified build script, `./build.sh`, which automates cache management, compiler launchers, target platform selection, tests, and artifact packaging.
+The repository includes a unified entry point, `./build.sh`, which delegates to modular scripts under `src/build/` to automate dependency checks, cache management, compiler launchers, target platform selection, tests, and artifact packaging.
+
+### Modular Script Architecture (`src/build/`)
+
+- **`src/build/common.sh`**: Shared CLI argument parsing, build directory resolution, `ccache` / `Ninja` / `mold` auto-detection, and common logging helpers.
+- **`src/build/deps_check.sh`**: Interactive cross-distro dependency checker supporting `dnf`, `apt`, `pacman`, and `zypper`. When required tools or libraries are missing, it offers automatic installation (re-invoking with root privileges or printing copy-pasteable install commands with an interactive retry loop) and writes a `missing_dependencies.txt` fallback file if automated installation cannot proceed.
+- **`src/build/target_linux.sh`**: Configures and compiles native Linux Release/Debug builds and executes `ctest`.
+- **`src/build/target_win.sh`**: Configures and compiles 64-bit Windows cross-builds via `cmake/mingw-toolchain.cmake` and runs `unit_tests.exe` under `wine` when present.
+- **`src/build/target_web.sh`**: Bootstraps `emsdk_local/` if needed, runs `emcmake`, copies `coi-serviceworker.js`, and builds `output/web/roms/roms.json` using Python 3's standard-library `json` module.
+- **`src/build/target_flatpak.sh` & `src/build/flatpak_sync.py`**: Synchronizes release metadata (`tag`, `commit`, and AppStream `<releases>`) via the GitHub API (falling back to local `git` when offline), runs desktop/metainfo/Flatpak linting, and builds the `.flatpak` bundle.
 
 ### Command-Line Options
 
@@ -161,11 +192,11 @@ To compile for Linux:
 ./output/SIM_65C02
 ```
 
-During Linux builds, the script:
+During Linux builds, `src/build/target_linux.sh`:
 1. Detects `ccache` and configures it with a 15 GB cache ceiling (`CCACHE_SLOPPINESS="pch_defines,time_macros"`).
 2. Detects `Ninja` as the high-speed build generator.
 3. Enforces the `mold` linker for sub-second linking.
-4. Compiles `65c02_core`, `imgui_lib`, and `SIM_65C02`.
+4. Compiles `65c02_core`, `imgui_lib`, and `SIM_65C02`. When `USE_SYSTEM_FFMPEG=OFF` (default), CMake fetches prebuilt BtbN Linux FFmpeg shared libraries and embeds them into the executable (`FFmpegRuntime_Dynamic`) alongside static MbedTLS 3.6.5 (`USE_SYSTEM_OPENSSL=OFF`), producing a single self-contained `output/SIM_65C02` binary.
 5. Executes the complete Google Test suite via `ctest --test-dir <build_dir> -j $(nproc) --output-on-failure`.
 6. Copies the finished binary to `output/SIM_65C02`.
 
@@ -173,7 +204,7 @@ During Linux builds, the script:
 
 ### Windows Cross-Compilation
 
-To cross-compile a 64-bit Windows binary from Linux using MinGW-w64 UCRT:
+To cross-compile a 64-bit Windows binary from Linux using MinGW-w64:
 
 ```bash
 # Standard Release Windows build
@@ -183,11 +214,11 @@ To cross-compile a 64-bit Windows binary from Linux using MinGW-w64 UCRT:
 ./build.sh --target win --debug --clean
 ```
 
-The Windows cross-compilation pipeline:
-- Applies `cmake/mingw-toolchain.cmake`, utilizing `x86_64-w64-mingw32ucrt-gcc` and `x86_64-w64-mingw32ucrt-g++`.
+The Windows cross-compilation pipeline (`src/build/target_win.sh`):
+- Applies cross-distro `cmake/mingw-toolchain.cmake`, which automatically selects Fedora's UCRT64 compilers (`x86_64-w64-mingw32ucrt-gcc` / `g++`) or standard Debian/Ubuntu/Arch MinGW-w64 compilers (`x86_64-w64-mingw32-gcc` / `g++`).
 - Statically links GCC runtime libraries (`-static -static-libgcc -static-libstdc++`) and sets an 8 MB thread stack (`-Wl,--stack,8388608`).
-- Links against required Windows API libraries: `ws2_32`, `crypt32`, `pathcch`, `bcrypt`, and `opengl32`.
-- Automatically fetches prebuilt FFmpeg Windows builds (BtbN) and links them via delay-import libraries (`libdelayimp`). The runtime DLLs (`avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `swscale-*.dll`) are embedded directly into the PE executable as `RCDATA` resources and extracted on demand at startup to `%LOCALAPPDATA%\65c02-SIM\bin\`. This produces a completely standalone single `output/SIM_65C02.exe` without requiring external DLLs.
+- Links against required Windows API libraries: `ws2_32`, `crypt32`, `pathcch`, `bcrypt`, and `opengl32` (with static MbedTLS 3.6.5 by default for TLS).
+- Automatically fetches prebuilt FFmpeg Windows builds (BtbN) and links them via delay-import libraries (`libdelayimp`). The runtime DLLs (`avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `swscale-*.dll`) are embedded directly into the PE executable as `RCDATA` resources (`FFmpegRuntime_Dynamic`) and extracted on demand at startup to `%LOCALAPPDATA%\65c02-SIM\bin\`. This produces a completely standalone single `output/SIM_65C02.exe` without requiring external DLLs.
 - Runs unit tests under `wine` if installed on the host system.
 
 ---
@@ -204,12 +235,12 @@ To compile the simulator into WebAssembly:
 ./build.sh --target web --run
 ```
 
-The WebAssembly compilation process:
+The WebAssembly compilation process (`src/build/target_web.sh`):
 - Checks for an activated Emscripten environment. If missing, automatically downloads, installs, and activates `emsdk_local/`.
 - Configures Emscripten with POSIX threads (`-pthread`), Web Workers (`-sPTHREAD_POOL_SIZE=8`), WebGL 2.0 (`-sMAX_WEBGL_VERSION=2`), and dynamic memory allocation up to 4 GB (`-sMAXIMUM_MEMORY=4294967296`).
 - Embeds HTML5 shell template `src/Frontend/web/shell.html`.
 - Copies Cross-Origin Isolation service worker `coi-serviceworker.js` to `output/web/`.
-- Catalogs existing cartridges, MIDI files, and VRAM files into `output/web/roms/roms.json` using `jq`.
+- Catalogs existing cartridges, MIDI files, and VRAM files into `output/web/roms/roms.json` using Python 3's standard-library `json` module.
 - When `--run` is supplied, starts `npx serve` (or `python3 -m http.server`) on port `8080` and opens `http://localhost:8080`.
 
 For complete details on browser features and Cross-Origin Isolation, refer to [WebAssembly Build](WebAssembly-Build).
@@ -239,7 +270,7 @@ Output binary is placed in `output/SIM_65C02`.
 65c02-SIM includes a self-contained Flatpak recipe and Flathub AppStream metadata under `flatpak/`:
 
 - `flatpak/dev.manufloso.sim_65c02.yml`: Flatpak builder manifest targeting `org.freedesktop.Platform` / `org.freedesktop.Sdk` `26.08`.
-- `flatpak/python3-modules.yml`: Sub-manifest defining the offline Python 3 module dependencies (`Jinja2`, `packaging`, `mido`, `pillow`).
+- `flatpak/python3-modules.yml`: Sub-manifest defining the offline Python 3 module dependencies (`mido`, `pillow` — used when building `SDK.zip` via `-DBUILD_SDK_BUNDLE=ON`).
 - `flatpak/dev.manufloso.sim_65c02.desktop`: Desktop launcher entry (`dev.manufloso.sim_65c02`).
 - `flatpak/dev.manufloso.sim_65c02.metainfo.xml`: AppStream metadata and screenshots referencing `assets/screenshots/`.
 
@@ -258,7 +289,7 @@ flatpak install -y --user --reinstall output/dev.manufloso.sim_65c02.flatpak
 flatpak run dev.manufloso.sim_65c02
 ```
 
-By default, `./build.sh --target flatpak` automatically synchronizes release metadata via the GitHub API (falling back to local `git` if offline)—updating the `<releases>` version and date in `flatpak/dev.manufloso.sim_65c02.metainfo.xml`, as well as the `master` tag and commit in `flatpak/dev.manufloso.sim_65c02.yml`—before running `flatpak-builder --force-clean --repo=build/flatpak-repo build/flatpak-build flatpak/dev.manufloso.sim_65c02.yml` and bundling `output/dev.manufloso.sim_65c02.flatpak`. Pass `--run` to install and launch the bundle automatically after building.
+By default, `./build.sh --target flatpak` (`src/build/target_flatpak.sh` + `src/build/flatpak_sync.py`) automatically synchronizes release metadata via the GitHub API (falling back to local `git` if offline)—updating the `<releases>` version and date in `flatpak/dev.manufloso.sim_65c02.metainfo.xml`, as well as the `master` tag and commit in `flatpak/dev.manufloso.sim_65c02.yml`—before running `flatpak-builder --force-clean --repo=build/flatpak-repo build/flatpak-build flatpak/dev.manufloso.sim_65c02.yml` and bundling `output/dev.manufloso.sim_65c02.flatpak`. Pass `--run` to install and launch the bundle automatically after building.
 
 When building inside CI or before a tag is pushed to GitHub, pass `--local-sources` (`./build.sh --target flatpak --local-sources`) to build from the checked-out workspace instead of the remote Git tag source.
 
@@ -272,12 +303,12 @@ Every `./build.sh --target flatpak` run also performs automatic validation:
 To make the built-in IDE, cartridge generator, and media recording tools work without host packages, the Flatpak manifest bundles the following dependencies into `/app`:
 
 - **LLVM-MOS (`llvm-mos` & `llvm-mos-sdk` `v23.4.0`):** Compiled from source via `buildsystem: cmake-ninja` across `x86_64` and `aarch64` (stripping `clang-tools-extra` from `MOS.cmake`), installed under `/app/toolchain/` and exposed to CMake via `-DLLVM_MOS_DIR=/app/toolchain/bin` (`MOS_CLANG_DEFAULT_PATH`) and at runtime via `MOS_CLANG=/app/toolchain/bin/mos-common-clang`.
-- **SDL3 & FFmpeg:** Provided directly by the `org.freedesktop.Platform` `26.08` runtime rather than built in the manifest (`-DUSE_SYSTEM_SDL3=ON` for SDL3; `libavcodec`, `libavformat`, `libswscale`, and `libavutil` for video and GIF export).
+- **SDL3, OpenSSL & FFmpeg:** Provided directly by the `org.freedesktop.Platform` `26.08` runtime rather than built or fetched in the manifest (`-DUSE_SYSTEM_SDL3=ON`, `-DUSE_SYSTEM_OPENSSL=ON`, and `-DUSE_SYSTEM_FFMPEG=ON` for `libavcodec`, `libavformat`, `libswscale`, and `libavutil`).
 - **dosfstools (`v4.2`):** Configured with `--sbindir=/app/bin --enable-compat-symlinks` so `mkfs.fat` is available on `PATH`, with `x-checker-data` tracking upstream releases.
 - **mtools (`4.0.50`):** Configured with `--disable-floppyd --without-x` for FAT16 SD image manipulation (`mmd`, `mcopy`), with `x-checker-data` tracking upstream releases.
-- **Python 3 Modules:** Defined in `flatpak/python3-modules.yml` (`Jinja2==3.1.6`, `packaging==24.2`, `mido==1.3.3`, and `pillow==11.1.0`, while `MarkupSafe` is already provided by `26.08`), installed under `/app` and exposed via `PYTHONPATH=/app/lib/python3.14/site-packages`.
+- **Python 3 Modules:** Defined in `flatpak/python3-modules.yml` (`mido==1.3.3` and `pillow==11.1.0` for `SDK.zip` generation tools), installed under `/app` and exposed via `PYTHONPATH=/app/lib/python3.14/site-packages`. (`Jinja2` and `packaging` were removed along with GLAD.)
 
-Because `flatpak-builder` executes module builds offline, `sim_65c02` builds via `buildsystem: cmake-ninja` with `-DBUILD_UNIT_TESTS=OFF`, `-DUSE_SYSTEM_SDL3=ON`, `-DBUILD_SDK_BUNDLE=ON`, and `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. Passing `-DBUILD_SDK_BUNDLE=ON` builds `SDK.zip` directly from the in-tree `sdk/`, `tools/`, and `assets/` directories during the CMake build. Its third-party `FetchContent` dependencies are declared as manifest sources under `_flatpak_deps/` and discovered automatically by `cmake/Dependencies.cmake` (`FETCHCONTENT_SOURCE_DIR_<DEP>`).
+Because `flatpak-builder` executes module builds offline, `sim_65c02` builds via `buildsystem: cmake-ninja` with `-DBUILD_UNIT_TESTS=OFF`, `-DBUILD_SDK_BUNDLE=ON`, `-DUSE_SYSTEM_SDL3=ON`, `-DUSE_SYSTEM_OPENSSL=ON`, `-DUSE_SYSTEM_FFMPEG=ON`, and `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. Passing `-DBUILD_SDK_BUNDLE=ON` builds `SDK.zip` directly from the in-tree `sdk/`, `tools/`, and `assets/` directories during the CMake build. Its third-party `FetchContent` dependencies are declared as manifest sources under `_flatpak_deps/` and discovered automatically by `cmake/Dependencies.cmake` (`FETCHCONTENT_SOURCE_DIR_<DEP>`).
 
 ### Flathub Auto-Updates & Metainfo Stamping
 
@@ -400,23 +431,33 @@ In `Release` and `RelWithDebInfo` configurations, `cmake/CompilerOptions.cmake` 
 
 ## Dependency Resolution (`Dependencies.cmake`)
 
-External libraries are fetched and built automatically during the first CMake run via `FetchContent`. Network updates are locked (`FETCHCONTENT_UPDATES_DISCONNECTED ON`) to ensure deterministic rebuilds:
+External libraries are fetched and built automatically during the first CMake run via `FetchContent`. Network updates are locked (`FETCHCONTENT_UPDATES_DISCONNECTED ON`) to ensure deterministic rebuilds. OpenGL 3.3 Core / GLES functions are resolved via the native in-tree `GLLoader` without requiring GLAD or Jinja2.
+
+### CMake Dependency & Feature Options
+
+| Option | Default | Effect |
+|---|---|---|
+| `USE_SYSTEM_SDL3` | `OFF` | Uses system SDL3 (`find_package(SDL3 REQUIRED CONFIG)`) instead of fetching/building SDL3 via `FetchContent`. |
+| `USE_SYSTEM_OPENSSL` | `OFF` | Links system OpenSSL instead of fetching/building static **MbedTLS 3.6.5** for `cpp-httplib` TLS. |
+| `ENABLE_FFMPEG` | `ON` | Enables video/audio and GIF recording support via FFmpeg. |
+| `USE_SYSTEM_FFMPEG` | `OFF` | Links system FFmpeg via `pkg-config` (e.g., Flatpak) instead of embedding prebuilt BtbN FFmpeg libraries (`FFmpegRuntime_Dynamic`). |
+| `BUILD_SDK_BUNDLE` | `OFF` | Builds `SDK.zip` from `sdk/`, `tools/`, and `assets/` during the CMake build. |
+| `BUILD_UNIT_TESTS` | `ON` | Builds the Google Test suite (`unit_tests`). |
 
 | Dependency | Version / Branch | Purpose | Integration Method |
 |---|---|---|---|
-| **SDL3** | `release-3.4.20` | Audio callbacks, window creation, keyboard/mouse events | FetchContent + `patch_sdl3.cmake` |
-| **Dear ImGui** | `v1.93.0` | Dockable GUI panels, memory editor, debugger windows | FetchContent static library (`imgui_lib`) |
-| **ImGuiFileDialog** | `v0.6.8` | Cross-platform file picker modal dialogs | FetchContent + `patch_imguifiledialog.cmake` |
-| **ImGuiColorTextEdit**| `ca2f9f1462e3b60e56351bc466acda448c5ea50d` | In-app assembly and script code editor | FetchContent + `patch_imguicolortextedit.cmake` |
-| **nlohmann/json** | `v3.12.0` | Cartridge manifests, profiler export, configuration JSON | FetchContent (header-only archive) |
-| **Glad** | `v2.0.8` | OpenGL 3.3 Core and GLES loader generator | FetchContent + `GladExtensions.cmake` |
-| **Miniz** | `3.1.2` | ZIP cartridge decompression and save-state compression | FetchContent + `patch_miniz.cmake` |
-| **ASIO** | `asio-1-39-0` | Standalone asynchronous I/O for ESP8266 Wi-Fi emulation | FetchContent (`ASIO_STANDALONE`) |
-| **cpp-httplib** | `v0.66.0` | HTTP/HTTPS client for online update checks and web assets | FetchContent + OpenSSL support |
-| **Google Test** | `v1.18.0` | Unit testing framework (`GTest::gtest_main`) | FetchContent |
-| **LLVM-MOS SDK** | `v23.4.0` | Embedded C compiler toolchain (`mos-clang`) for 6502 | FetchContent / System compiler detection |
-| **FFmpeg** | `8.1.3` | Video/audio recording and GIF export | System pkg-config (Linux) / `n8.1.3` (Flatpak) / BtbN Zip (Windows) |
-| **OpenSSL** | System / 3.x | TLS encryption for HTTP client | System package |
+| **SDL3** | `release-3.4.20` | Audio callbacks, window creation, keyboard/mouse events | `FetchContent` + `patch_sdl3.cmake` (or system when `USE_SYSTEM_SDL3=ON`) |
+| **Dear ImGui** | `v1.93.0` | Dockable GUI panels, memory editor, debugger windows | `FetchContent` static library (`imgui_lib`) |
+| **ImGuiFileDialog** | `v0.6.8` | Cross-platform file picker modal dialogs | `FetchContent` + `patch_imguifiledialog.cmake` |
+| **ImGuiColorTextEdit**| `ca2f9f1462e3b60e56351bc466acda448c5ea50d` | In-app assembly and script code editor | `FetchContent` + `patch_imguicolortextedit.cmake` |
+| **nlohmann/json** | `v3.12.0` | Cartridge manifests, profiler export, configuration JSON | `FetchContent` (header-only archive) |
+| **Miniz** | `3.1.2` | ZIP cartridge decompression and save-state compression | `FetchContent` + `patch_miniz.cmake` |
+| **ASIO** | `asio-1-39-0` | Standalone asynchronous I/O for ESP8266 Wi-Fi emulation | `FetchContent` (`ASIO_STANDALONE`) |
+| **cpp-httplib** | `v0.66.0` | HTTP/HTTPS client for online update checks and web assets | `FetchContent` + MbedTLS / OpenSSL TLS support |
+| **MbedTLS / OpenSSL** | `mbedtls-3.6.5` / System | TLS encryption for HTTP client | Static `FetchContent` MbedTLS (`USE_SYSTEM_OPENSSL=OFF`) or System OpenSSL (`USE_SYSTEM_OPENSSL=ON`) |
+| **Google Test** | `v1.18.0` | Unit testing framework (`GTest::gtest_main`) | `FetchContent` |
+| **LLVM-MOS SDK** | `v23.4.0` | Embedded C compiler toolchain (`mos-clang`) for 6502 | `FetchContent` / System compiler detection |
+| **FFmpeg** | `8.1.3` / BtbN latest | Video/audio recording and GIF export | Embedded BtbN runtime via `FFmpegRuntime_Dynamic` (`USE_SYSTEM_FFMPEG=OFF`, Linux & Windows) or system `pkg-config` (`USE_SYSTEM_FFMPEG=ON`, Flatpak) |
 
 ---
 
@@ -425,7 +466,7 @@ External libraries are fetched and built automatically during the first CMake ru
 The build system utilizes a custom Python utility (`cmake/embed_resource.py`), invoked via `cmake/EmbeddedResources.cmake`, to package static assets directly into the C++ binary:
 
 1. **CRT Shaders (`CRTShaders.h`):** Vertex and fragment GLSL shaders (`crt.vert`, `crt.frag`) are converted into string constants.
-2. **Icons (`IconPixels.h` & `resource.rc`):** Application SVG vector artwork (`65c02-sim.svg`) is rasterized at build time to 256x256 PNG and multi-resolution ICO via `rsvg-convert` or ImageMagick, generating raw pixel arrays for SDL3 window icons and native Windows resource files.
+2. **Icons (`IconPixels.h` & `resource.rc`):** Application artwork is generated by a pure-Python PNG/ICO pipeline inside `cmake/embed_resource.py` (without external ImageMagick, `rsvg-convert`, or Pillow dependencies during the C++ build), producing raw pixel arrays for SDL3 window icons and native Windows resource files.
 3. **LLVM-MOS Compiler VFS (`embedded_llvm_mos.h`):** On desktop builds, standard library headers, runtime libraries (`sdk/src/Libs`, `sdk/microdos/Libs`), linker scripts (`sdk/linker/link.ld`), and BIOS definitions (`sdk/linker/bios.s`) are embedded into a Virtual File System header, allowing the built-in IDE to compile 6502 C code out-of-the-box without requiring an external toolchain.
 4. **Cascadia Mono Font (`CascadiaMono.cpp`):** Base85-encoded monospace font data compiled into source memory.
 5. **SID Wavetables (`SIDWaveTables.cpp`):** High-precision precalculated wavetables for the MOS 6581/8580 SID sound generator.
@@ -441,9 +482,9 @@ Continuous Integration and Release Packaging are managed via **GitHub Actions** 
 - **Pipeline Workflow:**
   1. **Minimal Core (`build-core-nsf`):** Compiles the headless core executable for NSF sound execution.
   2. **SDK Packaging (`sdk`):** Generates toolchain libraries, includes MicroDOS, MSBasic, and packages `SDK.zip`.
-  3. **Linux Build (`build-linux`):** Compiles using mold and runs unit tests via `ctest`.
-  4. **Windows Cross-Build & Test (`build-windows`, `test-windows`):** Compiles MinGW UCRT64 executable and validates the test suite under Wine.
-  5. **WebAssembly Deployment (`build-web`):** Compiles the Wasm SPA and deploys the build folder to the `gh-pages` branch.
+  3. **Linux Build (`build-linux`):** Runs in a minimal `fedora:latest` container without RPM Fusion (`gcc-c++ libstdc++-static ninja-build mold cmake ccache git tar xz python3 pkgconf-pkg-config SDL3-devel`), embeds BtbN FFmpeg and static MbedTLS automatically, runs unit tests via `ctest`, and outputs a self-contained `output/SIM_65C02`.
+  4. **Windows Cross-Build & Test (`build-windows`, `test-windows`):** Runs in a minimal `fedora:latest` container without RPM Fusion (`ucrt64-gcc ucrt64-gcc-c++ ucrt64-crt ucrt64-headers ucrt64-binutils ninja-build cmake ccache git tar xz unzip python3`), builds the standalone `SIM_65C02.exe`, and validates `unit_tests.exe` under Wine.
+  5. **WebAssembly Deployment (`build-web`):** Installs `cc65 python3-pip zip dosfstools mtools ccache ninja-build` (plus `pillow` and `mido` for SDK tools; no `imagemagick`, `librsvg2-bin`, or `jq`), compiles the Wasm SPA, generates `roms.json` with Python 3 stdlib `json`, and deploys `output/web` to `gh-pages`.
   6. **Flatpak Bundles (`build-flatpak`):** Builds a multi-arch matrix (`x86_64` on `ubuntu-latest` and `aarch64` on `ubuntu-24.04-arm`) inside a privileged `fedora:latest` container with `org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, and `org.flatpak.Builder`. Runs `./build.sh --target flatpak --local-sources` (including `desktop-file-validate`, `appstreamcli validate`, and `flatpak-builder-lint`) and packages `dev.manufloso.sim_65c02-x86_64.flatpak` and `dev.manufloso.sim_65c02-aarch64.flatpak`.
   7. **GitHub Release (`release`):** Attaches `SIM_65C02` (Linux), `SIM_65C02.exe` (Windows), `dev.manufloso.sim_65c02-x86_64.flatpak` (Flatpak x86_64), `dev.manufloso.sim_65c02-aarch64.flatpak` (Flatpak aarch64), and `SDK.zip` to the GitHub release.
   8. **Wiki Synchronization (`update-wiki`):** Automatically syncs documentation from `wiki/` on the `master` branch to the live GitHub Wiki repository.

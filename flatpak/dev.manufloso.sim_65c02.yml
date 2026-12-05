@@ -165,6 +165,8 @@ modules:
       - -DBUILD_UNIT_TESTS=OFF
       - -DBUILD_SDK_BUNDLE=ON
       - -DUSE_SYSTEM_SDL3=ON
+      - -DUSE_SYSTEM_OPENSSL=ON
+      - -DUSE_SYSTEM_FFMPEG=ON
       - -DLLVM_MOS_DIR=/app/toolchain/bin
       - -DFETCHCONTENT_FULLY_DISCONNECTED=ON
     sources:
@@ -199,12 +201,6 @@ modules:
         tag: v3.12.0
         commit: 55f93686c01528224f448c19128836e7df245f72
         dest: _flatpak_deps/json
-        disable-lfs: true
-      - type: git
-        url: https://github.com/Dav1dde/glad.git
-        tag: v2.0.8
-        commit: 73db193f853e2ee079bf3ca8a64aa2eaf6459043
-        dest: _flatpak_deps/glad
         disable-lfs: true
       - type: git
         url: https://github.com/richgel999/miniz.git

@@ -6,6 +6,7 @@ import re
 import struct
 import subprocess
 import sys
+import zlib
 
 
 def embed_binary(input_file: str, var_name: str, output_header: str) -> None:
@@ -119,30 +120,104 @@ def embed_shaders(vert_file: str, frag_file: str, output_header: str) -> None:
         f.write(content)
 
 
-def embed_icon(magick_exec: str | None, input_png: str, output_header: str) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(output_header)), exist_ok=True)
-    if magick_exec:
-        temp_bin = f"{output_header}.bin"
-        try:
-            res = subprocess.run(
-                [magick_exec, input_png, "-depth", "8", f"RGBA:{temp_bin}"],
-                check=False,
-            )
-            if res.returncode != 0:
-                sys.exit("Failed to convert PNG to raw pixels using ImageMagick.")
+def _parse_png_chunks(data: bytes) -> tuple[int, int, int, int, int, int, int, bytes]:
+    if len(data) < 8 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        sys.exit("Invalid PNG signature.")
 
-            with open(temp_bin, "rb") as f:
-                data = f.read()
-        finally:
-            if os.path.exists(temp_bin):
-                os.remove(temp_bin)
-    else:
-        try:
-            from PIL import Image
-        except ImportError:
-            sys.exit("ImageMagick executable not provided and Pillow is not installed.")
-        with Image.open(input_png) as img:
-            data = img.convert("RGBA").tobytes()
+    pos = 8
+    ihdr = None
+    idat_chunks: list[bytes] = []
+    while pos + 8 <= len(data):
+        length, chunk_type = struct.unpack_from(">I4s", data, pos)
+        pos += 8
+        if pos + length + 4 > len(data):
+            sys.exit("Truncated PNG chunk.")
+        chunk_data = data[pos : pos + length]
+        pos += length + 4
+        if chunk_type == b"IHDR":
+            if length != 13:
+                sys.exit("Invalid PNG IHDR length.")
+            ihdr = struct.unpack(">IIBBBBB", chunk_data)
+        elif chunk_type == b"IDAT":
+            idat_chunks.append(chunk_data)
+        elif chunk_type == b"IEND":
+            break
+
+    if ihdr is None:
+        sys.exit("Missing PNG IHDR chunk.")
+    return (*ihdr, b"".join(idat_chunks))
+
+
+def _decode_png_rgba(png_bytes: bytes) -> tuple[int, int, bytes]:
+    width, height, bit_depth, color_type, compression, filter_method, interlace, idat_bytes = _parse_png_chunks(png_bytes)
+    if width <= 0 or height <= 0:
+        sys.exit(f"Invalid PNG dimensions: {width}x{height}")
+    if bit_depth != 8 or color_type not in (2, 6) or compression != 0 or filter_method != 0 or interlace != 0:
+        sys.exit(
+            f"Unsupported PNG format: {width}x{height} bit_depth={bit_depth} "
+            f"color_type={color_type} compression={compression} filter={filter_method} interlace={interlace}"
+        )
+
+    bpp = 3 if color_type == 2 else 4
+    stride = width * bpp
+    raw = zlib.decompress(idat_bytes)
+    expected_raw_len = height * (1 + stride)
+    if len(raw) != expected_raw_len:
+        sys.exit(f"Unexpected decompressed PNG size: {len(raw)} != {expected_raw_len}")
+
+    rgba = bytearray()
+    prev: bytearray | None = None
+    for y in range(height):
+        row_start = y * (1 + stride)
+        filt = raw[row_start]
+        scanline = raw[row_start + 1 : row_start + 1 + stride]
+        recon = bytearray(stride)
+        for i in range(stride):
+            x = scanline[i]
+            a = recon[i - bpp] if i >= bpp else 0
+            b = prev[i] if prev is not None else 0
+            c = prev[i - bpp] if (prev is not None and i >= bpp) else 0
+            if filt == 0:
+                val = x
+            elif filt == 1:
+                val = (x + a) & 0xFF
+            elif filt == 2:
+                val = (x + b) & 0xFF
+            elif filt == 3:
+                val = (x + ((a + b) >> 1)) & 0xFF
+            elif filt == 4:
+                p = a + b - c
+                pa = abs(p - a)
+                pb = abs(p - b)
+                pc = abs(p - c)
+                if pa <= pb and pa <= pc:
+                    pr = a
+                elif pb <= pc:
+                    pr = b
+                else:
+                    pr = c
+                val = (x + pr) & 0xFF
+            else:
+                sys.exit(f"Unsupported PNG scanline filter type: {filt}")
+            recon[i] = val
+
+        prev = recon
+        if color_type == 2:
+            for j in range(0, stride, 3):
+                rgba.extend((recon[j], recon[j + 1], recon[j + 2], 255))
+        else:
+            rgba.extend(recon)
+
+    assert len(rgba) == width * height * 4
+    return width, height, bytes(rgba)
+
+
+def embed_icon(input_png: str, output_header: str) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(output_header)), exist_ok=True)
+    with open(input_png, "rb") as f:
+        png_bytes = f.read()
+
+    _, _, data = _decode_png_rgba(png_bytes)
 
     hex_array = ", ".join(f"0x{b:02x}" for b in data)
     content = (
@@ -158,6 +233,82 @@ def embed_icon(magick_exec: str | None, input_png: str, output_header: str) -> N
         f.write(content)
 
     print(f"Generated {output_header} ({len(data)} bytes)")
+
+
+def embed_ico(input_png: str, output_ico: str) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(output_ico)), exist_ok=True)
+    with open(input_png, "rb") as f:
+        png_bytes = f.read()
+
+    width, height, *_ = _parse_png_chunks(png_bytes)
+    if not (1 <= width <= 256 and 1 <= height <= 256):
+        sys.exit(f"PNG dimensions out of ICO range (1..256): {width}x{height}")
+
+    icondir = struct.pack("<HHH", 0, 1, 1)
+    icondirentry = struct.pack(
+        "<BBBBHHII",
+        0 if width == 256 else width,
+        0 if height == 256 else height,
+        0,
+        0,
+        1,
+        32,
+        len(png_bytes),
+        22,
+    )
+    with open(output_ico, "wb") as f:
+        f.write(icondir + icondirentry + png_bytes)
+
+    print(f"Generated {output_ico} ({width}x{height}, {len(png_bytes)} PNG bytes)")
+
+
+def embed_ffmpeg_bundle(lib_specs: list[str], output_cpp: str) -> None:
+    if not lib_specs:
+        sys.exit("Error: --libs requires at least one soname=filepath argument.")
+
+    out = [
+        '#include "Frontend/FFmpegEmbeddedTypes.h"\n',
+        "#include <array>\n",
+        "#include <cstdint>\n",
+        "#include <span>\n\n",
+    ]
+    entries: list[tuple[int, str, int]] = []
+    chunk_size = 16
+
+    for idx, spec in enumerate(lib_specs):
+        if "=" not in spec:
+            sys.exit(f"Invalid --libs entry '{spec}', expected soname=filepath.")
+        soname, filepath = spec.split("=", 1)
+        if not soname or not filepath:
+            sys.exit(f"Invalid --libs entry '{spec}', empty soname or filepath.")
+
+        with open(filepath, "rb") as f:
+            raw_data = f.read()
+        compressed = zlib.compress(raw_data, level=6)
+        entries.append((idx, soname, len(raw_data)))
+
+        out.append(f"static const std::array<uint8_t, {len(compressed)}> kLibData_{idx} = {{\n")
+        for i in range(0, len(compressed), chunk_size):
+            chunk = compressed[i : i + chunk_size]
+            hex_str = ", ".join(f"0x{b:02x}" for b in chunk)
+            out.append(f"    {hex_str},\n")
+        out.append("};\n\n")
+
+    out.append(f"static const std::array<Frontend::EmbeddedFFmpeg::LibEntry, {len(entries)}> kEmbeddedLibs = {{{{\n")
+    for idx, soname, raw_size in entries:
+        out.append(f'    {{ "{soname}", kLibData_{idx}.data(), kLibData_{idx}.size(), {raw_size} }},\n')
+    out.append("}};\n\n")
+    out.append("namespace Frontend::EmbeddedFFmpeg {\n")
+    out.append("std::span<const LibEntry> GetLibraries() noexcept {\n")
+    out.append("    return kEmbeddedLibs;\n")
+    out.append("}\n")
+    out.append("}  // namespace Frontend::EmbeddedFFmpeg\n")
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_cpp)), exist_ok=True)
+    with open(output_cpp, "w", encoding="utf-8") as f:
+        f.writelines(out)
+
+    print(f"Generated {output_cpp} with {len(entries)} embedded FFmpeg libraries.")
 
 
 def embed_cascadia(input_file: str, output_file: str) -> None:
@@ -274,9 +425,9 @@ def embed_metainfo(input_file: str, output_file: str, version_arg: str = "") -> 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Embed build resources into C++ headers.")
-    parser.add_argument("--mode", required=True, choices=["binary", "vfs", "shaders", "icon", "cascadia", "sid_wavetables", "metainfo"])
+    parser.add_argument("--mode", required=True, choices=["binary", "vfs", "shaders", "icon", "ico", "cascadia", "sid_wavetables", "metainfo", "ffmpeg_bundle"])
     parser.add_argument("--output", required=True, help="Output header path")
-    parser.add_argument("--input", help="Input file path (binary / icon modes)")
+    parser.add_argument("--input", help="Input file path (binary / icon / ico modes)")
     parser.add_argument("--var", help="C++ variable name (binary mode)")
     parser.add_argument("--llvm-mos-root", default="", help="LLVM-MOS root directory (vfs mode)")
     parser.add_argument("--linker-dir", help="Linker directory (vfs mode)")
@@ -284,7 +435,7 @@ def main() -> None:
     parser.add_argument("--microdos-libs-dir", default=None, help="MicroDOS Libs directory (vfs mode)")
     parser.add_argument("--vert", help="Vertex shader path (shaders mode)")
     parser.add_argument("--frag", help="Fragment shader path (shaders mode)")
-    parser.add_argument("--magick", help="ImageMagick executable (icon mode)")
+    parser.add_argument("--libs", nargs="+", help="soname=filepath entries (ffmpeg_bundle mode)")
     parser.add_argument("--version", default="", help="Git version string (metainfo mode)")
 
     args = parser.parse_args()
@@ -296,13 +447,17 @@ def main() -> None:
     elif args.mode == "shaders":
         embed_shaders(args.vert, args.frag, args.output)
     elif args.mode == "icon":
-        embed_icon(args.magick, args.input, args.output)
+        embed_icon(args.input, args.output)
+    elif args.mode == "ico":
+        embed_ico(args.input, args.output)
     elif args.mode == "cascadia":
         embed_cascadia(args.input, args.output)
     elif args.mode == "sid_wavetables":
         embed_sid_wavetables(args.input, args.output)
     elif args.mode == "metainfo":
         embed_metainfo(args.input, args.output, args.version)
+    elif args.mode == "ffmpeg_bundle":
+        embed_ffmpeg_bundle(args.libs or [], args.output)
 
 
 if __name__ == "__main__":

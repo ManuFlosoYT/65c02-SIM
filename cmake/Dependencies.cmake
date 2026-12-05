@@ -2,7 +2,10 @@ include(FetchContent)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "Disable network updates for FetchContent dependencies" FORCE)
 
 option(BUILD_UNIT_TESTS "Build unit tests" ON)
-option(USE_SYSTEM_SDL3 "Use system SDL3 instead of FetchContent" OFF)
+set(USE_SYSTEM_SDL3 "AUTO" CACHE STRING "SDL3 provider: AUTO, ON, OFF")
+set_property(CACHE USE_SYSTEM_SDL3 PROPERTY STRINGS AUTO ON OFF)
+set(USE_SYSTEM_OPENSSL "AUTO" CACHE STRING "TLS backend: AUTO (MbedTLS unless offline), ON (system OpenSSL), OFF (MbedTLS)")
+set_property(CACHE USE_SYSTEM_OPENSSL PROPERTY STRINGS AUTO ON OFF)
 option(BUILD_SDK_BUNDLE "Build SDK.zip from source via create-sdk.sh" OFF)
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/_flatpak_deps")
@@ -13,7 +16,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/_flatpak_deps")
         "IMGUIFILEDIALOG:imguifiledialog"
         "IMGUICOLORTEXTEDIT:imguicolortextedit"
         "JSON:json"
-        "GLAD:glad"
         "MINIZ:miniz"
         "ASIO:asio"
         "HTTPLIB:httplib"
@@ -60,16 +62,22 @@ set(IMGUI_COLOR_TEXT_EDIT_TAG "ca2f9f1462e3b60e56351bc466acda448c5ea50d")
 # JSON
 set(JSON_URL "https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz")
 
-# Glad
-set(GLAD_REPO "https://github.com/Dav1dde/glad.git")
-set(GLAD_TAG "v2.0.8")
+# MbedTLS
+set(MBEDTLS_URL "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.5/mbedtls-3.6.5.tar.bz2")
 
 # Miniz
 set(MINIZ_REPO "https://github.com/richgel999/miniz.git")
 set(MINIZ_TAG "3.1.2")
 
-# FFmpeg (Windows)
-set(FFMPEG_WIN_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip")
+# FFmpeg (FFmpeg-Builds / BtbN pinned end-of-month release, retained 2 years)
+set(FFMPEG_RELEASE_TAG "autobuild-2026-11-30-12-45")
+set(FFMPEG_VERSION_STR "n9.1-7-gb19b76de55")
+set(FFMPEG_WIN_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg-${FFMPEG_VERSION_STR}-win64-gpl-shared-9.1.zip")
+set(FFMPEG_WIN_SHA256 "65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4")
+set(FFMPEG_LINUX64_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg-${FFMPEG_VERSION_STR}-linux64-gpl-shared-9.1.tar.xz")
+set(FFMPEG_LINUX64_SHA256 "85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5")
+set(FFMPEG_LINUXARM64_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg-${FFMPEG_VERSION_STR}-linuxarm64-gpl-shared-9.1.tar.xz")
+set(FFMPEG_LINUXARM64_SHA256 "f7eafbd3f87f37ebf07e4185c1e69132476eb9f9640d36873f999307ad0be32a")
 
 # ASIO
 set(ASIO_URL "https://github.com/chriskohlhoff/asio/archive/refs/tags/asio-1-39-0.tar.gz")
@@ -89,7 +97,7 @@ endif()
 
 # ==============================================================================
 
-set(DEPS_VERSION_STAMP "${GTEST_URL}|${SDL3_TAG}|${IMGUI_TAG}|${IMGUI_FILE_DIALOG_TAG}|${IMGUI_COLOR_TEXT_EDIT_TAG}|${JSON_URL}|${GLAD_TAG}|${MINIZ_TAG}|${ASIO_URL}|${HTTPLIB_TAG}|${LLVM_MOS_TAG}")
+set(DEPS_VERSION_STAMP "${GTEST_URL}|${SDL3_TAG}|${IMGUI_TAG}|${IMGUI_FILE_DIALOG_TAG}|${IMGUI_COLOR_TEXT_EDIT_TAG}|${JSON_URL}|${MBEDTLS_URL}|${MINIZ_TAG}|${FFMPEG_RELEASE_TAG}|${ASIO_URL}|${HTTPLIB_TAG}|${LLVM_MOS_TAG}")
 if(NOT FETCHCONTENT_FULLY_DISCONNECTED AND NOT "${LAST_DEPS_VERSION_STAMP}" STREQUAL "${DEPS_VERSION_STAMP}")
     message(STATUS "Dependency versions changed; enabling FetchContent updates for this configure...")
     set(FETCHCONTENT_UPDATES_DISCONNECTED OFF CACHE BOOL "Disable network updates for FetchContent dependencies" FORCE)
@@ -102,6 +110,8 @@ if(BUILD_UNIT_TESTS)
         URL ${GTEST_URL}
     )
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
     if(WIN32)
         target_compile_definitions(gtest PUBLIC GTEST_API_=)
@@ -109,31 +119,77 @@ if(BUILD_UNIT_TESTS)
 endif()
 
 # SDL3
-if(USE_SYSTEM_SDL3)
+if(USE_SYSTEM_SDL3 STREQUAL "AUTO")
+    find_package(SDL3 QUIET CONFIG)
+elseif(USE_SYSTEM_SDL3)
     find_package(SDL3 REQUIRED CONFIG)
-else()
-    set(SDL_SHARED OFF CACHE BOOL "Build shared SDL3" FORCE)
-    set(SDL_STATIC ON CACHE BOOL "Build static SDL3" FORCE)
-    set(SDL_TEST_LIBRARY OFF CACHE BOOL "Build SDL3 test library" FORCE)
-    set(SDL_TESTS OFF CACHE BOOL "Build SDL3 tests" FORCE)
+endif()
+
+if(NOT SDL3_FOUND)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    set(SDL_VIDEO ON CACHE BOOL "" FORCE)
+    set(SDL_AUDIO ON CACHE BOOL "" FORCE)
+    set(SDL_OPENGL ON CACHE BOOL "" FORCE)
+    set(SDL_X11 ON CACHE BOOL "" FORCE)
+    set(SDL_WAYLAND ON CACHE BOOL "" FORCE)
+    set(SDL_PIPEWIRE ON CACHE BOOL "" FORCE)
+    set(SDL_PULSEAUDIO ON CACHE BOOL "" FORCE)
+    set(SDL_ALSA ON CACHE BOOL "" FORCE)
+    set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+    set(SDL_GPU OFF CACHE BOOL "" FORCE)
+    set(SDL_VULKAN OFF CACHE BOOL "" FORCE)
+    set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
+    set(SDL_KMSDRM OFF CACHE BOOL "" FORCE)
+    set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+    set(SDL_JOYSTICK OFF CACHE BOOL "" FORCE)
+    set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+    set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
+    set(SDL_HIDAPI_LIBUSB OFF CACHE BOOL "" FORCE)
+    set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+    set(SDL_POWER OFF CACHE BOOL "" FORCE)
+    set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
+    set(SDL_TRAY OFF CACHE BOOL "" FORCE)
+    set(SDL_DBUS OFF CACHE BOOL "" FORCE)
+    set(SDL_IBUS OFF CACHE BOOL "" FORCE)
+    set(SDL_LIBUDEV OFF CACHE BOOL "" FORCE)
+    set(SDL_FRIBIDI OFF CACHE BOOL "" FORCE)
+    set(SDL_LIBTHAI OFF CACHE BOOL "" FORCE)
+    set(SDL_LIBURING OFF CACHE BOOL "" FORCE)
+    set(SDL_JACK OFF CACHE BOOL "" FORCE)
+    set(SDL_SNDIO OFF CACHE BOOL "" FORCE)
+    set(SDL_OSS OFF CACHE BOOL "" FORCE)
+    set(SDL_DISKAUDIO OFF CACHE BOOL "" FORCE)
+    set(SDL_X11_XSCRNSAVER OFF CACHE BOOL "" FORCE)
+    set(SDL_X11_XTEST OFF CACHE BOOL "" FORCE)
+    set(SDL_X11_XDBE OFF CACHE BOOL "" FORCE)
+    set(SDL_X11_XSHAPE OFF CACHE BOOL "" FORCE)
 
     FetchContent_Declare(
         SDL3
         GIT_REPOSITORY ${SDL3_REPO}
         GIT_TAG ${SDL3_TAG}
-        PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_sdl3.cmake
     )
     set(CMAKE_WARN_DEPRECATED OFF)
     set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
-    if(DEFINED FETCHCONTENT_SOURCE_DIR_SDL3 AND EXISTS "${FETCHCONTENT_SOURCE_DIR_SDL3}")
-        execute_process(
-            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_sdl3.cmake"
-            WORKING_DIRECTORY "${FETCHCONTENT_SOURCE_DIR_SDL3}"
-        )
-    endif()
     FetchContent_MakeAvailable(SDL3)
     set(CMAKE_DISABLE_PRECOMPILE_HEADERS OFF)
     set(CMAKE_WARN_DEPRECATED ON)
+
+    if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+        if(NOT SDL_VIDEO_DRIVER_X11 AND NOT SDL_VIDEO_DRIVER_WAYLAND)
+            message(FATAL_ERROR
+                "SDL3 built without X11 or Wayland video support. "
+                "Install system SDL3 (e.g. 'SDL3-devel' on Fedora, 'libsdl3-dev' on Debian/Ubuntu, 'sdl3' on Arch) "
+                "or minimal X11/Wayland dev packages (e.g. libX11-devel libXext-devel libXrandr-devel libXfixes-devel "
+                "libXi-devel libXcursor-devel wayland-devel libxkbcommon-devel)."
+            )
+        endif()
+    endif()
 endif()
 
 # ImGui
@@ -182,17 +238,9 @@ FetchContent_Declare(
     json
     URL ${JSON_URL}
 )
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+set(JSON_Install OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(json)
-
-# Glad
-FetchContent_Declare(
-    glad
-    GIT_REPOSITORY ${GLAD_REPO}
-    GIT_TAG ${GLAD_TAG}
-    SOURCE_SUBDIR cmake
-)
-FetchContent_MakeAvailable(glad)
-include(cmake/GladExtensions.cmake)
 
 # Miniz
 FetchContent_Declare(
@@ -201,6 +249,9 @@ FetchContent_Declare(
     GIT_TAG ${MINIZ_TAG}
     PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_miniz.cmake
 )
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(INSTALL_PROJECT OFF CACHE BOOL "" FORCE)
 if(DEFINED FETCHCONTENT_SOURCE_DIR_MINIZ AND EXISTS "${FETCHCONTENT_SOURCE_DIR_MINIZ}")
     execute_process(
         COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_miniz.cmake"
@@ -209,38 +260,28 @@ if(DEFINED FETCHCONTENT_SOURCE_DIR_MINIZ AND EXISTS "${FETCHCONTENT_SOURCE_DIR_M
 endif()
 FetchContent_MakeAvailable(miniz)
 
-# OpenGL
-if(WIN32 AND NOT MSVC)
-    if(NOT TARGET OpenGL::GL)
-        add_library(OpenGL::GL INTERFACE IMPORTED)
-        target_link_libraries(OpenGL::GL INTERFACE opengl32)
-    endif()
-else()
-    find_package(OpenGL REQUIRED)
-endif()
-
-# Win32 Specifics (OpenSSL)
-if(WIN32)
-    set(OPENSSL_USE_STATIC_LIBS ON)
-    if(NOT MINGW_ROOT)
-        set(MINGW_ROOT "/usr/x86_64-w64-mingw32ucrt/sys-root/mingw")
-    endif()
-    set(OPENSSL_ROOT_DIR "${MINGW_ROOT}")
-endif()
-
+# TLS & FFmpeg (non-WASM)
 if(NOT EMSCRIPTEN)
-    if(WIN32 AND NOT MSVC)
+    if(USE_SYSTEM_OPENSSL STREQUAL "ON" OR (USE_SYSTEM_OPENSSL STREQUAL "AUTO" AND FETCHCONTENT_FULLY_DISCONNECTED))
         find_package(OpenSSL REQUIRED)
+        set(_USE_OPENSSL_TLS ON)
     else()
-        find_package(OpenSSL REQUIRED)
-        find_package(PkgConfig REQUIRED)
+        set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+        set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+        set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
+        set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
+        set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            mbedtls
+            URL ${MBEDTLS_URL}
+        )
+        set(CMAKE_WARN_DEPRECATED OFF)
+        FetchContent_MakeAvailable(mbedtls)
+        set(CMAKE_WARN_DEPRECATED ON)
+        set(_USE_OPENSSL_TLS OFF)
     endif()
-endif()
 
-
-# FFmpeg Logic
-if(NOT EMSCRIPTEN)
-    include(cmake/FindFFmpegWindows.cmake)
+    include(cmake/FFmpeg.cmake)
 endif()
 
 # ASIO
@@ -256,15 +297,25 @@ FetchContent_Declare(
     GIT_REPOSITORY ${HTTPLIB_REPO}
     GIT_TAG ${HTTPLIB_TAG}
 )
-set(HTTPLIB_REQUIRE_OPENSSL OFF CACHE BOOL "" FORCE) 
+set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_MBEDTLS_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_WOLFSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
 set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
 if(WIN32)
     set(HTTPLIB_USE_NON_BLOCKING_GETADDRINFO OFF CACHE BOOL "" FORCE)
 endif()
 FetchContent_MakeAvailable(httplib)
 if(TARGET httplib AND NOT EMSCRIPTEN)
-    target_compile_definitions(httplib INTERFACE CPPHTTPLIB_OPENSSL_SUPPORT)
-    target_link_libraries(httplib INTERFACE OpenSSL::SSL OpenSSL::Crypto)
+    if(_USE_OPENSSL_TLS)
+        target_compile_definitions(httplib INTERFACE CPPHTTPLIB_OPENSSL_SUPPORT)
+        target_link_libraries(httplib INTERFACE OpenSSL::SSL OpenSSL::Crypto)
+    else()
+        target_compile_definitions(httplib INTERFACE CPPHTTPLIB_MBEDTLS_SUPPORT)
+        target_link_libraries(httplib INTERFACE mbedtls mbedx509 mbedcrypto)
+    endif()
 endif()
 
 

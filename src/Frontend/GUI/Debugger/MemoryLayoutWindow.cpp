@@ -1,7 +1,7 @@
 #include "Frontend/GUI/Debugger/MemoryLayoutWindow.h"
 #include "Frontend/GUI/Style/Style.h"
 
-#include <glad/gl.h>
+#include "Frontend/GL/GLLoader.h"
 #include <imgui.h>
 
 #include <algorithm>
