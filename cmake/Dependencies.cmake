@@ -69,8 +69,15 @@ set(MBEDTLS_URL "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3
 set(MINIZ_REPO "https://github.com/richgel999/miniz.git")
 set(MINIZ_TAG "3.1.2")
 
-# FFmpeg (Windows)
-set(FFMPEG_WIN_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip")
+# FFmpeg (FFmpeg-Builds / BtbN pinned end-of-month release, retained 2 years)
+set(FFMPEG_RELEASE_TAG "autobuild-2026-11-30-12-45")
+set(FFMPEG_VERSION_STR "n9.1-7-gb19b76de55")
+set(FFMPEG_WIN_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg-${FFMPEG_VERSION_STR}-win64-gpl-shared-9.1.zip")
+set(FFMPEG_WIN_SHA256 "65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4")
+set(FFMPEG_LINUX64_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg-${FFMPEG_VERSION_STR}-linux64-gpl-shared-9.1.tar.xz")
+set(FFMPEG_LINUX64_SHA256 "85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5")
+set(FFMPEG_LINUXARM64_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg-${FFMPEG_VERSION_STR}-linuxarm64-gpl-shared-9.1.tar.xz")
+set(FFMPEG_LINUXARM64_SHA256 "f7eafbd3f87f37ebf07e4185c1e69132476eb9f9640d36873f999307ad0be32a")
 
 # ASIO
 set(ASIO_URL "https://github.com/chriskohlhoff/asio/archive/refs/tags/asio-1-39-0.tar.gz")
@@ -90,7 +97,7 @@ endif()
 
 # ==============================================================================
 
-set(DEPS_VERSION_STAMP "${GTEST_URL}|${SDL3_TAG}|${IMGUI_TAG}|${IMGUI_FILE_DIALOG_TAG}|${IMGUI_COLOR_TEXT_EDIT_TAG}|${JSON_URL}|${MBEDTLS_URL}|${MINIZ_TAG}|${ASIO_URL}|${HTTPLIB_TAG}|${LLVM_MOS_TAG}")
+set(DEPS_VERSION_STAMP "${GTEST_URL}|${SDL3_TAG}|${IMGUI_TAG}|${IMGUI_FILE_DIALOG_TAG}|${IMGUI_COLOR_TEXT_EDIT_TAG}|${JSON_URL}|${MBEDTLS_URL}|${MINIZ_TAG}|${FFMPEG_RELEASE_TAG}|${ASIO_URL}|${HTTPLIB_TAG}|${LLVM_MOS_TAG}")
 if(NOT FETCHCONTENT_FULLY_DISCONNECTED AND NOT "${LAST_DEPS_VERSION_STAMP}" STREQUAL "${DEPS_VERSION_STAMP}")
     message(STATUS "Dependency versions changed; enabling FetchContent updates for this configure...")
     set(FETCHCONTENT_UPDATES_DISCONNECTED OFF CACHE BOOL "Disable network updates for FetchContent dependencies" FORCE)

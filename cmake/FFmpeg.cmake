@@ -14,12 +14,16 @@ if(NOT EMSCRIPTEN)
 
         if(ENABLE_FFMPEG)
             if(NOT DEFINED FFMPEG_WIN_URL)
-                set(FFMPEG_WIN_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip")
+                set(FFMPEG_WIN_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1.zip")
+            endif()
+            if(NOT DEFINED FFMPEG_WIN_SHA256)
+                set(FFMPEG_WIN_SHA256 "65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4")
             endif()
 
             FetchContent_Declare(
                 ffmpeg_win
                 URL ${FFMPEG_WIN_URL}
+                URL_HASH SHA256=${FFMPEG_WIN_SHA256}
             )
             FetchContent_MakeAvailable(ffmpeg_win)
 
@@ -140,14 +144,29 @@ if(NOT EMSCRIPTEN)
             set(FFMPEG_LIBRARIES PkgConfig::FFMPEG)
         else()
             if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-                set(_btbn_arch "linuxarm64")
+                if(NOT DEFINED FFMPEG_LINUXARM64_URL)
+                    set(FFMPEG_LINUXARM64_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linuxarm64-gpl-shared-9.1.tar.xz")
+                endif()
+                if(NOT DEFINED FFMPEG_LINUXARM64_SHA256)
+                    set(FFMPEG_LINUXARM64_SHA256 "f7eafbd3f87f37ebf07e4185c1e69132476eb9f9640d36873f999307ad0be32a")
+                endif()
+                set(_ffmpeg_linux_url "${FFMPEG_LINUXARM64_URL}")
+                set(_ffmpeg_linux_sha256 "${FFMPEG_LINUXARM64_SHA256}")
             else()
-                set(_btbn_arch "linux64")
+                if(NOT DEFINED FFMPEG_LINUX64_URL)
+                    set(FFMPEG_LINUX64_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-shared-9.1.tar.xz")
+                endif()
+                if(NOT DEFINED FFMPEG_LINUX64_SHA256)
+                    set(FFMPEG_LINUX64_SHA256 "85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5")
+                endif()
+                set(_ffmpeg_linux_url "${FFMPEG_LINUX64_URL}")
+                set(_ffmpeg_linux_sha256 "${FFMPEG_LINUX64_SHA256}")
             endif()
 
             FetchContent_Declare(
                 ffmpeg_linux
-                URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-${_btbn_arch}-gpl-shared.tar.xz"
+                URL "${_ffmpeg_linux_url}"
+                URL_HASH SHA256=${_ffmpeg_linux_sha256}
             )
             FetchContent_MakeAvailable(ffmpeg_linux)
 
