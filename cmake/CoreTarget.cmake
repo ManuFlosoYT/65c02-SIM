@@ -48,11 +48,8 @@ target_link_libraries(65c02_core PUBLIC
     miniz 
     nlohmann_json::nlohmann_json
 )
-if(NOT EMSCRIPTEN)
-    target_link_libraries(65c02_core PUBLIC OpenSSL::SSL OpenSSL::Crypto)
-    if(WIN32)
-        target_link_libraries(65c02_core PUBLIC ws2_32 crypt32 pathcch bcrypt)
-    endif()
+if(NOT EMSCRIPTEN AND WIN32)
+    target_link_libraries(65c02_core PUBLIC ws2_32 crypt32 pathcch bcrypt)
 endif()
 
 target_precompile_headers(65c02_core PRIVATE

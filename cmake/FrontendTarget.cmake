@@ -11,14 +11,18 @@ target_include_directories(imgui_lib PUBLIC
     ${imgui_SOURCE_DIR} 
     ${imgui_SOURCE_DIR}/backends
 )
-target_link_libraries(imgui_lib PUBLIC SDL3::SDL3 OpenGL::GL glad_gl)
+target_link_libraries(imgui_lib PUBLIC SDL3::SDL3)
+if(UNIX AND NOT EMSCRIPTEN)
+    target_link_libraries(imgui_lib PUBLIC ${CMAKE_DL_LIBS})
+endif()
 
 # Main Frontend Executable
 file(GLOB_RECURSE FRONTEND_SOURCES CONFIGURE_DEPENDS
     "src/Frontend/*.cpp"
     "src/Frontend/*.h"
 )
-list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*_(Win32|Posix|Linux|Wasm|Default)\\.cpp$")
+list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*_(Win32|Posix|Linux|Wasm|Default|Dynamic|Direct|Stub)\\.cpp$")
+list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*FFmpegEncoder\\.cpp$")
 
 if(WIN32)
     add_executable(SIM_65C02 WIN32
@@ -40,12 +44,8 @@ if(WIN32)
         imgui_lib 
         mingw32 
         SDL3::SDL3 
-        OpenGL::GL 
-        glad_gl
         nlohmann_json::nlohmann_json
         httplib::httplib
-        OpenSSL::SSL 
-        OpenSSL::Crypto
         ws2_32  
         crypt32 
         pathcch
@@ -69,18 +69,10 @@ else()
         65c02_core 
         imgui_lib 
         SDL3::SDL3 
-        OpenGL::GL 
-        glad_gl
         nlohmann_json::nlohmann_json
         httplib::httplib
         ${FFMPEG_LIBRARIES}
     )
-    if(NOT EMSCRIPTEN)
-        target_link_libraries(SIM_65C02 PRIVATE 
-            OpenSSL::SSL 
-            OpenSSL::Crypto
-        )
-    endif()
 endif()
 
 if(EMSCRIPTEN)
@@ -130,28 +122,52 @@ if(WIN32)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/ProcessRunner_Win32.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Win32.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLLoader_Default.cpp"
     )
 elseif(EMSCRIPTEN)
     target_sources(SIM_65C02 PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLLoader_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder_Stub.cpp"
     )
 else()
     target_sources(SIM_65C02 PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/ProcessRunner_Posix.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Posix.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Linux.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLLoader_Default.cpp"
     )
 endif()
 add_dependencies(SIM_65C02 crt_shaders app_icons cascadia_mono)
 if(NOT EMSCRIPTEN)
     add_dependencies(SIM_65C02 embedded_compilers sdk_resource)
+    if(ENABLE_FFMPEG)
+        target_sources(SIM_65C02 PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder.cpp"
+        )
+        if(FFMPEG_USE_DYNAMIC_LOADER)
+            target_sources(SIM_65C02 PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegRuntime_Dynamic.cpp"
+                "${EMBEDDED_FFMPEG_LINUX_CPP}"
+            )
+            add_dependencies(SIM_65C02 embedded_ffmpeg_bundle)
+            target_link_libraries(SIM_65C02 PRIVATE ${CMAKE_DL_LIBS})
+        else()
+            target_sources(SIM_65C02 PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegRuntime_Direct.cpp"
+            )
+        endif()
+    else()
+        target_sources(SIM_65C02 PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder_Stub.cpp"
+        )
+    endif()
 endif()
 
 target_compile_definitions(SIM_65C02 PRIVATE 
     IMGUI_DEFINE_MATH_OPERATORS 
     USE_BOOKMARK 
-    CPPHTTPLIB_OPENSSL_SUPPORT
 )
 target_compile_definitions(SIM_65C02 PRIVATE PROJECT_VERSION="${GIT_VERSION}")
 

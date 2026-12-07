@@ -1,7 +1,7 @@
 #include <ImGuiFileDialog.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <glad/gl.h>
+#include "Frontend/GL/GLLoader.h"
 #include <imgui.h>
 #include <imgui_impl_opengl3.h>
 #include <imgui_impl_sdl3.h>
@@ -54,7 +54,7 @@ using namespace Hardware;
 static constexpr int sidSampleRate = 48000;
 
 static bool TryInitializeSDL(SDL_Window*& window, SDL_GLContext& gl_context) {
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         Core::Logger::Error("Error: {}", SDL_GetError());
         return false;
     }
@@ -96,9 +96,8 @@ static bool TryInitializeSDL(SDL_Window*& window, SDL_GLContext& gl_context) {
     SDL_GL_MakeCurrent(window, gl_context);
     SDL_GL_SetSwapInterval(1);
 
-    int version = gladLoadGL((GLADloadfunc)SDL_GL_GetProcAddress);
-    if (version == 0) {
-        Core::Logger::Error("Failed to initialize OpenGL loader (gladLoadGL)!");
+    if (!Frontend::GL::LoadFunctions()) {
+        Core::Logger::Error("Failed to initialize OpenGL loader!");
         SDL_GL_DestroyContext(gl_context);
         gl_context = nullptr;
         SDL_DestroyWindow(window);

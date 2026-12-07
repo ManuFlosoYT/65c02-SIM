@@ -69,16 +69,30 @@ Convert MIDI or NSF files to SID assembly code into the `output/midi` or `output
 
 #### Prerequisites
 
-To compile the simulator from source or use the SDK, you need the following dependencies:
+CMake fetches third-party C++ dependencies (SDL3, ImGui, MbedTLS 3.6.5, FFmpeg runtime, etc.) automatically. Minimal host packages for native Linux builds:
 
-**Fedora (`dnf`)**
+- **Fedora (`dnf`):**
+  ```bash
+  sudo dnf install gcc-c++ libstdc++-static cmake ninja-build mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  ```
+- **Ubuntu / Debian (`apt`):**
+  ```bash
+  sudo apt install g++ cmake ninja-build mold ccache git tar xz-utils python3 pkg-config libsdl3-dev
+  ```
+- **Arch Linux (`pacman`):**
+  ```bash
+  sudo pacman -S --needed gcc cmake ninja mold ccache git tar xz python pkgconf sdl3
+  ```
+- **openSUSE (`zypper`):**
+  ```bash
+  sudo zypper install gcc-c++ libstdc++-devel-static cmake ninja mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  ```
 
-```bash
-sudo dnf update
-sudo dnf install gcc-c++ gcc ninja-build cmake ccache mold mesa-libGL-devel mesa-libGLES-devel mesa-libEGL-devel vulkan-devel libdrm-devel mesa-libgbm-devel libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXext-devel libXfixes-devel libXScrnSaver-devel libXtst-devel wayland-devel wayland-protocols-devel libxkbcommon-devel libdecor-devel alsa-lib-devel pulseaudio-libs-devel pipewire-devel dbus-devel ibus-devel systemd-devel libusb1-devel openssl-devel ffmpeg-devel ImageMagick dosfstools mtools python3-pillow wget curl git tar make mingw64-gcc mingw64-openssl mingw64-openssl-static ucrt64-gcc ucrt64-gcc-c++ ucrt64-crt ucrt64-headers ucrt64-binutils ucrt64-openssl ucrt64-openssl-static flatpak flatpak-builder desktop-file-utils libappstream-glib appstream
-flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.flatpak.Builder
-```
+Optional target & SDK dependencies:
+- **Windows Cross-Compilation (`--target win`):** MinGW-w64 UCRT64/x86_64 toolchain (`ucrt64-gcc-c++` on Fedora, `gcc-mingw-w64-x86-64` on Debian/Ubuntu, `mingw-w64-gcc` on Arch) + `unzip`.
+- **WebAssembly (`--target web`):** Only `cmake`, `python3`, `git` (`ninja`/`ccache` recommended); `./build.sh --target web` auto-installs `emsdk_local/` if `emcmake` is missing.
+- **SDK & Conversion Tools (`-DBUILD_SDK_BUNDLE=ON`):** `cc65`, `dosfstools`, `mtools`, `zip`, `pillow`, and `mido`.
+- **Flatpak (`--target flatpak`):** `flatpak`, `flatpak-builder`, `desktop-file-utils`, `appstream`, and Flathub `26.08` runtime/SDK (`org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, `org.flatpak.Builder`).
 
 #### Compile and Run Locally
 
@@ -87,6 +101,7 @@ flatpak install -y flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//
 This project uses a unified monorepo on the `master` branch containing all components in a single repository tree:
 
 - **`src/`**: Core C++23 emulator, frontend, and unit tests.
+- **`src/build/`**: Modular build helpers (`common.sh`, `deps_check.sh`, `target_*.sh`, `flatpak_sync.py`) orchestrated by `./build.sh`.
 - **`sdk/`**: Libraries, BIOS, linker scripts, and build scripts for 6502 development (`sdk/msbasic/` for Microsoft BASIC and `sdk/microdos/` for MicroDOS).
 - **`tools/`**: Python scripts and utilities for linker generation and data conversion.
 - **`assets/`**: Audio, MIDI, NSF, screenshots, and VRAM files.
@@ -100,7 +115,13 @@ This project uses a unified monorepo on the `master` branch containing all compo
 git clone https://github.com/ManuFlosoYT/65c02-SIM.git && cd 65c02-SIM
 ```
 
-Compile using the unified build script. By default, it targets Linux:
+Compile directly with CMake:
+
+```bash
+cmake -B build && cmake --build build
+```
+
+Or use `./build.sh` (modularized under `src/build/`), which runs interactive dependency checks (with a `missing_dependencies.txt` fallback if packages cannot be installed interactively), configures `ninja`/`mold`/`ccache`, and runs unit tests. By default, it targets Linux:
 
 ```bash
 ./build.sh

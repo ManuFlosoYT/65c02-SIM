@@ -1,23 +1,18 @@
 #ifndef TARGET_WASM
 #include "Frontend/FFmpegEncoder.h"
+#include "Frontend/FFmpegRuntime.h"
 #include "Hardware/Core/Logger.h"
 #include <cstring>
 #include <algorithm>
-
-extern "C" {
-#include <libavformat/avformat.h>
-#include <libavcodec/avcodec.h>
-#include <libswscale/swscale.h>
-#include <libavutil/opt.h>
-#include <libavutil/imgutils.h>
-#include <libavutil/audio_fifo.h>
-#include <libavutil/samplefmt.h>
-}
 
 FFmpegEncoder::FFmpegEncoder() = default;
 
 FFmpegEncoder::~FFmpegEncoder() {
     Finalize();
+}
+
+bool FFmpegEncoder::IsAvailable() noexcept {
+    return Frontend::FFmpegRuntime::IsAvailable();
 }
 
 bool FFmpegEncoder::Initialize(const std::string& filename,
@@ -29,6 +24,11 @@ bool FFmpegEncoder::Initialize(const std::string& filename,
                                Control::AudioFormat audioFormat,
                                bool recordRaw,
                                bool recordProcessed) {
+    if (!Frontend::FFmpegRuntime::EnsureLoaded()) {
+        return false;
+    }
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
+
     this->rawWidth = rawW;
     this->rawHeight = rawH;
     this->processedWidth = processedW;
@@ -48,9 +48,9 @@ bool FFmpegEncoder::Initialize(const std::string& filename,
     } else {
         formatName = (format == Control::VideoFormat::MP4) ? "mp4" : "matroska";
     }
-    avformat_alloc_output_context2(&fmtCtx, nullptr, formatName, filename.c_str());
+    av.avformat_alloc_output_context2(&fmtCtx, nullptr, formatName, filename.c_str());
     if (fmtCtx == nullptr && type == Control::RecordingType::Audio && audioFormat == Control::AudioFormat::OPUS) {
-        avformat_alloc_output_context2(&fmtCtx, nullptr, "ogg", filename.c_str());
+        av.avformat_alloc_output_context2(&fmtCtx, nullptr, "ogg", filename.c_str());
     }
     if (fmtCtx == nullptr) {
         Core::Logger::Error("MediaExporter: Failed to allocate format context for {}", formatName != nullptr ? formatName : "unknown");
@@ -77,12 +77,12 @@ bool FFmpegEncoder::Initialize(const std::string& filename,
     }
 
     if (((fmtCtx->oformat->flags & AVFMT_NOFILE) == 0) &&
-        (avio_open(&fmtCtx->pb, filename.c_str(), AVIO_FLAG_WRITE) < 0)) {
+        (av.avio_open(&fmtCtx->pb, filename.c_str(), AVIO_FLAG_WRITE) < 0)) {
         Core::Logger::Error("MediaExporter: Could not open output file");
         return false;
     }
 
-    if (avformat_write_header(fmtCtx, nullptr) < 0) {
+    if (av.avformat_write_header(fmtCtx, nullptr) < 0) {
         Core::Logger::Error("MediaExporter: Error writing header");
         return false;
     }
@@ -91,37 +91,37 @@ bool FFmpegEncoder::Initialize(const std::string& filename,
     if (type != Control::RecordingType::Audio) {
         if (shouldRecordRaw) {
             SetupSwsContext(&swsCtxRaw, rawWidth, rawHeight, videoCodecCtxRaw);
-            frameRaw = av_frame_alloc();
+            frameRaw = av.av_frame_alloc();
             if (frameRaw != nullptr) {
                 frameRaw->format = videoCodecCtxRaw->pix_fmt;
                 frameRaw->width = videoCodecCtxRaw->width;
                 frameRaw->height = videoCodecCtxRaw->height;
-                av_frame_get_buffer(frameRaw, 32);
+                av.av_frame_get_buffer(frameRaw, 32);
             }
         }
 
         if (shouldRecordProcessed) {
             SetupSwsContext(&swsCtxProcessed, processedWidth, processedHeight, videoCodecCtxProcessed);
-            frameProcessed = av_frame_alloc();
+            frameProcessed = av.av_frame_alloc();
             if (frameProcessed != nullptr) {
                 frameProcessed->format = videoCodecCtxProcessed->pix_fmt;
                 frameProcessed->width = videoCodecCtxProcessed->width;
                 frameProcessed->height = videoCodecCtxProcessed->height;
-                av_frame_get_buffer(frameProcessed, 32);
+                av.av_frame_get_buffer(frameProcessed, 32);
             }
         }
     }
 
     if (audioCodecCtx != nullptr) {
-        audioFrame = av_frame_alloc();
+        audioFrame = av.av_frame_alloc();
         if (audioFrame != nullptr) {
             audioFrame->format = audioCodecCtx->sample_fmt;
-            av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecCtx->ch_layout);
+            av.av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecCtx->ch_layout);
             audioFrame->sample_rate = audioCodecCtx->sample_rate;
         }
     }
 
-    pkt = av_packet_alloc();
+    pkt = av.av_packet_alloc();
     if (pkt == nullptr) {
         return false;
     }
@@ -130,15 +130,17 @@ bool FFmpegEncoder::Initialize(const std::string& filename,
 }
 
 void FFmpegEncoder::SetupSwsContext(SwsContext** ctx, int srcW, int srcH, AVCodecContext* codecCtx) {
-    *ctx = sws_getContext(srcW, srcH, AV_PIX_FMT_RGBA,
-                          codecCtx->width, codecCtx->height, codecCtx->pix_fmt,
-                          SWS_POINT, nullptr, nullptr, nullptr);
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
+    *ctx = av.sws_getContext(srcW, srcH, AV_PIX_FMT_RGBA,
+                             codecCtx->width, codecCtx->height, codecCtx->pix_fmt,
+                             SWS_POINT, nullptr, nullptr, nullptr);
 }
 
 bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outCodecCtx, int texWidth, int texHeight, const std::string& trackName, bool isDefault) {
-    const AVCodec* codec = avcodec_find_encoder_by_name("libx264");
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
+    const AVCodec* codec = av.avcodec_find_encoder_by_name("libx264");
     if (codec == nullptr) {
-        codec = avcodec_find_encoder(AV_CODEC_ID_H264);
+        codec = av.avcodec_find_encoder(AV_CODEC_ID_H264);
     }
 
     if (codec == nullptr) {
@@ -146,12 +148,12 @@ bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outC
         return false;
     }
 
-    *outStream = avformat_new_stream(fmtCtx, codec);
+    *outStream = av.avformat_new_stream(fmtCtx, codec);
     if (*outStream == nullptr) {
         return false;
     }
 
-    *outCodecCtx = avcodec_alloc_context3(codec);
+    *outCodecCtx = av.avcodec_alloc_context3(codec);
     if (*outCodecCtx == nullptr) {
         return false;
     }
@@ -173,34 +175,35 @@ bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outC
         (*outCodecCtx)->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     }
 
-    av_dict_set(&(*outStream)->metadata, "title", trackName.c_str(), 0);
+    av.av_dict_set(&(*outStream)->metadata, "title", trackName.c_str(), 0);
     (*outStream)->disposition = isDefault ? AV_DISPOSITION_DEFAULT : 0;
 
     AVDictionary* param = nullptr;
-    av_dict_set(&param, "crf", "23", 0);
-    av_dict_set(&param, "preset", "ultrafast", 0);
-    av_dict_set(&param, "tune", "zerolatency", 0);
+    av.av_dict_set(&param, "crf", "23", 0);
+    av.av_dict_set(&param, "preset", "ultrafast", 0);
+    av.av_dict_set(&param, "tune", "zerolatency", 0);
 
-    if (avcodec_open2(*outCodecCtx, codec, &param) < 0) {
+    if (av.avcodec_open2(*outCodecCtx, codec, &param) < 0) {
         Core::Logger::Error("MediaExporter: avcodec_open2 failed for {}", trackName);
-        av_dict_free(&param);
-        avcodec_free_context(outCodecCtx);
+        av.av_dict_free(&param);
+        av.avcodec_free_context(outCodecCtx);
         return false;
     }
-    av_dict_free(&param);
+    av.av_dict_free(&param);
 
-    avcodec_parameters_from_context((*outStream)->codecpar, *outCodecCtx);
+    av.avcodec_parameters_from_context((*outStream)->codecpar, *outCodecCtx);
     return true;
 }
 
 bool FFmpegEncoder::SetupAudioStream(const AudioParams& params) {
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
     const AVCodec* codec = nullptr;
     if (audioFormat == Control::AudioFormat::FLAC) {
-        codec = avcodec_find_encoder(AV_CODEC_ID_FLAC);
+        codec = av.avcodec_find_encoder(AV_CODEC_ID_FLAC);
     } else {
-        codec = avcodec_find_encoder_by_name("libopus");
+        codec = av.avcodec_find_encoder_by_name("libopus");
         if (codec == nullptr) {
-            codec = avcodec_find_encoder(AV_CODEC_ID_OPUS);
+            codec = av.avcodec_find_encoder(AV_CODEC_ID_OPUS);
         }
     }
 
@@ -209,12 +212,12 @@ bool FFmpegEncoder::SetupAudioStream(const AudioParams& params) {
         return false;
     }
 
-    audioStream = avformat_new_stream(fmtCtx, codec);
+    audioStream = av.avformat_new_stream(fmtCtx, codec);
     if (audioStream == nullptr) {
         return false;
     }
 
-    audioCodecCtx = avcodec_alloc_context3(codec);
+    audioCodecCtx = av.avcodec_alloc_context3(codec);
     if (audioCodecCtx == nullptr) {
         return false;
     }
@@ -230,7 +233,7 @@ bool FFmpegEncoder::SetupAudioStream(const AudioParams& params) {
     }
 
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-    av_channel_layout_copy(&audioCodecCtx->ch_layout, &stereo);
+    av.av_channel_layout_copy(&audioCodecCtx->ch_layout, &stereo);
     audioCodecCtx->time_base = {.num = 1, .den = params.sampleRate};
     audioStream->time_base = audioCodecCtx->time_base;
 
@@ -238,46 +241,47 @@ bool FFmpegEncoder::SetupAudioStream(const AudioParams& params) {
         audioCodecCtx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     }
 
-    if (avcodec_open2(audioCodecCtx, codec, nullptr) < 0) {
+    if (av.avcodec_open2(audioCodecCtx, codec, nullptr) < 0) {
         Core::Logger::Error("MediaExporter: avcodec_open2 failed for audio encoder");
-        avcodec_free_context(&audioCodecCtx);
+        av.avcodec_free_context(&audioCodecCtx);
         return false;
     }
 
-    avcodec_parameters_from_context(audioStream->codecpar, audioCodecCtx);
+    av.avcodec_parameters_from_context(audioStream->codecpar, audioCodecCtx);
 
-    audioFifo = av_audio_fifo_alloc(audioCodecCtx->sample_fmt, audioCodecCtx->ch_layout.nb_channels, 1);
+    audioFifo = av.av_audio_fifo_alloc(audioCodecCtx->sample_fmt, audioCodecCtx->ch_layout.nb_channels, 1);
     return true;
 }
 
 void FFmpegEncoder::ProcessVideoFrame(const VideoFrameData& vData) {
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
     if (shouldRecordRaw && frameRaw != nullptr) {
-        av_frame_make_writable(frameRaw);
+        av.av_frame_make_writable(frameRaw);
         const std::array<const uint8_t*, 1> rawSrc = {vData.rawPixels.data()};
         const std::array<int, 1> rawStride = {vData.rawW * 4};
-        sws_scale(swsCtxRaw, rawSrc.data(), rawStride.data(), 0, vData.rawH, frameRaw->data, frameRaw->linesize);
+        av.sws_scale(swsCtxRaw, rawSrc.data(), rawStride.data(), 0, vData.rawH, frameRaw->data, frameRaw->linesize);
         frameRaw->pts = vData.pts;
         EncodeVideoFrame(frameRaw, videoCodecCtxRaw, videoStreamRaw);
     }
 
     if (shouldRecordProcessed && frameProcessed != nullptr) {
-        av_frame_make_writable(frameProcessed);
+        av.av_frame_make_writable(frameProcessed);
         const std::array<const uint8_t*, 1> procSrc = {vData.processedPixels.data()};
         const std::array<int, 1> procStride = {vData.processedW * 4};
 
         if (vData.processedW != processedWidth || vData.processedH != processedHeight) {
             if (swsCtxProcessed != nullptr) {
-                sws_freeContext(swsCtxProcessed);
+                av.sws_freeContext(swsCtxProcessed);
             }
-            swsCtxProcessed = sws_getContext(vData.processedW, vData.processedH, AV_PIX_FMT_RGBA, videoCodecCtxProcessed->width,
-                                             videoCodecCtxProcessed->height, videoCodecCtxProcessed->pix_fmt, SWS_POINT, nullptr,
-                                             nullptr, nullptr);
+            swsCtxProcessed = av.sws_getContext(vData.processedW, vData.processedH, AV_PIX_FMT_RGBA, videoCodecCtxProcessed->width,
+                                                videoCodecCtxProcessed->height, videoCodecCtxProcessed->pix_fmt, SWS_POINT, nullptr,
+                                                nullptr, nullptr);
             processedWidth = vData.processedW;
             processedHeight = vData.processedH;
         }
 
-        sws_scale(swsCtxProcessed, procSrc.data(), procStride.data(), 0, vData.processedH, frameProcessed->data,
-                  frameProcessed->linesize);
+        av.sws_scale(swsCtxProcessed, procSrc.data(), procStride.data(), 0, vData.processedH, frameProcessed->data,
+                     frameProcessed->linesize);
         frameProcessed->pts = vData.pts;
         EncodeVideoFrame(frameProcessed, videoCodecCtxProcessed, videoStreamProcessed);
     }
@@ -288,6 +292,7 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
         return;
     }
 
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
     const int codecChannels = audioCodecCtx->ch_layout.nb_channels;
     const int numSamplesPerChannel = static_cast<int>(aData.size());
 
@@ -301,7 +306,7 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
             }
         }
         void* fifoPtr = audioFloatScratch.data();
-        av_audio_fifo_write(audioFifo, &fifoPtr, numSamplesPerChannel);
+        av.av_audio_fifo_write(audioFifo, &fifoPtr, numSamplesPerChannel);
     } else {
         audioS16Scratch.clear();
         audioS16Scratch.reserve(aData.size() * static_cast<size_t>(codecChannels));
@@ -311,7 +316,7 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
             }
         }
         void* fifoPtr = audioS16Scratch.data();
-        av_audio_fifo_write(audioFifo, &fifoPtr, numSamplesPerChannel);
+        av.av_audio_fifo_write(audioFifo, &fifoPtr, numSamplesPerChannel);
     }
 
     int frameSize = audioCodecCtx->frame_size;
@@ -319,16 +324,16 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
         frameSize = 4608;
     }
 
-    while (av_audio_fifo_size(audioFifo) >= frameSize) {
-        av_frame_unref(audioFrame);
+    while (av.av_audio_fifo_size(audioFifo) >= frameSize) {
+        av.av_frame_unref(audioFrame);
         audioFrame->nb_samples = frameSize;
         audioFrame->format = audioCodecCtx->sample_fmt;
         audioFrame->sample_rate = audioCodecCtx->sample_rate;
-        av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecCtx->ch_layout);
-        av_frame_get_buffer(audioFrame, 0);
+        av.av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecCtx->ch_layout);
+        av.av_frame_get_buffer(audioFrame, 0);
 
         void* audioDst = audioFrame->data[0];
-        av_audio_fifo_read(audioFifo, &audioDst, frameSize);
+        av.av_audio_fifo_read(audioFifo, &audioDst, frameSize);
         audioFrame->pts = nextAudioPts;
         nextAudioPts += frameSize;
         EncodeAudioFrame(audioFrame);
@@ -336,28 +341,31 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
 }
 
 void FFmpegEncoder::EncodeVideoFrame(AVFrame* frame, AVCodecContext* codecCtx, AVStream* stream) {
-    if (pkt != nullptr && avcodec_send_frame(codecCtx, frame) >= 0) {
-        while (avcodec_receive_packet(codecCtx, pkt) >= 0) {
-            av_packet_rescale_ts(pkt, codecCtx->time_base, stream->time_base);
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
+    if (pkt != nullptr && av.avcodec_send_frame(codecCtx, frame) >= 0) {
+        while (av.avcodec_receive_packet(codecCtx, pkt) >= 0) {
+            av.av_packet_rescale_ts(pkt, codecCtx->time_base, stream->time_base);
             pkt->stream_index = stream->index;
-            av_interleaved_write_frame(fmtCtx, pkt);
-            av_packet_unref(pkt);
+            av.av_interleaved_write_frame(fmtCtx, pkt);
+            av.av_packet_unref(pkt);
         }
     }
 }
 
 void FFmpegEncoder::EncodeAudioFrame(AVFrame* frame) {
-    if (pkt != nullptr && avcodec_send_frame(audioCodecCtx, frame) >= 0) {
-        while (avcodec_receive_packet(audioCodecCtx, pkt) >= 0) {
-            av_packet_rescale_ts(pkt, audioCodecCtx->time_base, audioStream->time_base);
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
+    if (pkt != nullptr && av.avcodec_send_frame(audioCodecCtx, frame) >= 0) {
+        while (av.avcodec_receive_packet(audioCodecCtx, pkt) >= 0) {
+            av.av_packet_rescale_ts(pkt, audioCodecCtx->time_base, audioStream->time_base);
             pkt->stream_index = audioStream->index;
-            av_interleaved_write_frame(fmtCtx, pkt);
-            av_packet_unref(pkt);
+            av.av_interleaved_write_frame(fmtCtx, pkt);
+            av.av_packet_unref(pkt);
         }
     }
 }
 
 void FFmpegEncoder::Finalize() {
+    const auto& av = Frontend::FFmpegRuntime::GetApi();
     if (fmtCtx != nullptr) {
         if (videoCodecCtxRaw != nullptr) {
             EncodeVideoFrame(nullptr, videoCodecCtxRaw, videoStreamRaw);
@@ -372,57 +380,57 @@ void FFmpegEncoder::Finalize() {
                 if (frameSize == 0) {
                     frameSize = 4608;
                 }
-                while (av_audio_fifo_size(audioFifo) > 0) {
-                    int remaining = av_audio_fifo_size(audioFifo);
+                while (av.av_audio_fifo_size(audioFifo) > 0) {
+                    int remaining = av.av_audio_fifo_size(audioFifo);
                     int toRead = std::min(remaining, frameSize);
-                    AVFrame* padFrame = av_frame_alloc();
+                    AVFrame* padFrame = av.av_frame_alloc();
                     if (padFrame == nullptr) {
                         break;
                     }
                     padFrame->nb_samples = frameSize;
                     padFrame->format = audioCodecCtx->sample_fmt;
                     padFrame->sample_rate = audioCodecCtx->sample_rate;
-                    av_channel_layout_copy(&padFrame->ch_layout, &audioCodecCtx->ch_layout);
-                    if (av_frame_get_buffer(padFrame, 0) >= 0) {
-                        av_samples_set_silence(padFrame->data, 0, frameSize,
-                                               audioCodecCtx->ch_layout.nb_channels,
-                                               audioCodecCtx->sample_fmt);
+                    av.av_channel_layout_copy(&padFrame->ch_layout, &audioCodecCtx->ch_layout);
+                    if (av.av_frame_get_buffer(padFrame, 0) >= 0) {
+                        av.av_samples_set_silence(padFrame->data, 0, frameSize,
+                                                  audioCodecCtx->ch_layout.nb_channels,
+                                                  audioCodecCtx->sample_fmt);
                         void* audioDst = padFrame->data[0];
-                        av_audio_fifo_read(audioFifo, &audioDst, toRead);
+                        av.av_audio_fifo_read(audioFifo, &audioDst, toRead);
                         padFrame->pts = nextAudioPts;
                         nextAudioPts += frameSize;
                         EncodeAudioFrame(padFrame);
                     }
-                    av_frame_free(&padFrame);
+                    av.av_frame_free(&padFrame);
                 }
             }
             EncodeAudioFrame(nullptr);
         }
 
         if (headerWritten) {
-            av_write_trailer(fmtCtx);
+            av.av_write_trailer(fmtCtx);
             headerWritten = false;
         }
 
         if ((fmtCtx->oformat->flags & AVFMT_NOFILE) == 0) {
-            avio_closep(&fmtCtx->pb);
+            av.avio_closep(&fmtCtx->pb);
         }
-        avformat_free_context(fmtCtx);
+        av.avformat_free_context(fmtCtx);
         fmtCtx = nullptr;
     }
 
-    if (frameRaw != nullptr)       { av_frame_free(&frameRaw); }
-    if (frameProcessed != nullptr) { av_frame_free(&frameProcessed); }
-    if (audioFrame != nullptr)     { av_frame_free(&audioFrame); }
-    if (pkt != nullptr)            { av_packet_free(&pkt); }
+    if (frameRaw != nullptr)       { av.av_frame_free(&frameRaw); }
+    if (frameProcessed != nullptr) { av.av_frame_free(&frameProcessed); }
+    if (audioFrame != nullptr)     { av.av_frame_free(&audioFrame); }
+    if (pkt != nullptr)            { av.av_packet_free(&pkt); }
 
-    if (videoCodecCtxRaw != nullptr)       { avcodec_free_context(&videoCodecCtxRaw); }
-    if (videoCodecCtxProcessed != nullptr) { avcodec_free_context(&videoCodecCtxProcessed); }
-    if (audioCodecCtx != nullptr)          { avcodec_free_context(&audioCodecCtx); }
+    if (videoCodecCtxRaw != nullptr)       { av.avcodec_free_context(&videoCodecCtxRaw); }
+    if (videoCodecCtxProcessed != nullptr) { av.avcodec_free_context(&videoCodecCtxProcessed); }
+    if (audioCodecCtx != nullptr)          { av.avcodec_free_context(&audioCodecCtx); }
 
-    if (swsCtxRaw != nullptr)       { sws_freeContext(swsCtxRaw);       swsCtxRaw = nullptr; }
-    if (swsCtxProcessed != nullptr) { sws_freeContext(swsCtxProcessed); swsCtxProcessed = nullptr; }
+    if (swsCtxRaw != nullptr)       { av.sws_freeContext(swsCtxRaw);       swsCtxRaw = nullptr; }
+    if (swsCtxProcessed != nullptr) { av.sws_freeContext(swsCtxProcessed); swsCtxProcessed = nullptr; }
 
-    if (audioFifo != nullptr) { av_audio_fifo_free(audioFifo); audioFifo = nullptr; }
+    if (audioFifo != nullptr) { av.av_audio_fifo_free(audioFifo); audioFifo = nullptr; }
 }
 #endif
