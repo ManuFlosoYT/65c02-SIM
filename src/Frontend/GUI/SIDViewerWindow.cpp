@@ -1097,14 +1097,11 @@ static void DrawSIDViewerContent(AppState& state, double sid_time, bool should_u
     state.backend->GetSID().SetTrackerLoggingEnabled(trackerTabActive);
 }
 
-void DrawSIDViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top_section_height,
-                         ImGuiWindowFlags window_flags) {
-    float leftWidth = work_size.x * 0.47F;
-    float sidWidth = work_size.x - leftWidth;
-    ImGui::SetNextWindowPos(ImVec2(work_pos.x + leftWidth, work_pos.y), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(sidWidth, top_section_height), ImGuiCond_Always);
+void DrawSIDViewerWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
+    ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0F * state.render.uiScale, 2.0F * state.render.uiScale));
-    ImGui::Begin("SID Viewer", nullptr, window_flags | ImGuiWindowFlags_NoMove);
+    ImGui::Begin("SID Viewer", nullptr, slot.flags | ImGuiWindowFlags_NoMove);
 
     state.render.sidWindowPos[0] = ImGui::GetWindowPos().x;
     state.render.sidWindowPos[1] = ImGui::GetWindowPos().y;

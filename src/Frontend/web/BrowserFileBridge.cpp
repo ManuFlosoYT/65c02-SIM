@@ -103,7 +103,7 @@ EM_JS(void, impl_download_file, (const char* filename, const uint8_t* data, size
     a.download = Module['UTF8ToString'](filename);
     document.body.appendChild(a);
     a.click();
-    window.URL.revokeObjectURL(url);
+    setTimeout(function() { window.URL.revokeObjectURL(url); }, 1000);
     document.body.removeChild(a);
 });
 

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:;">
     <title>65C02 Simulator</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <!-- Cross-Origin-Isolation for SharedArrayBuffer (pthreads) -->
@@ -21,13 +21,17 @@
             align-items: center;
             justify-content: center;
             height: 100vh;
+            height: 100dvh;
         }
 
         #canvas {
-            border-radius: 1px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-            max-width: 100vw;
-            max-height: 100vh;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            display: block;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
             background-color: #000;
         }
 
@@ -48,10 +52,161 @@
 
         progress::-webkit-progress-bar { background-color: #333; border-radius: 4px; }
         progress::-webkit-progress-value { background-color: #4a9eff; border-radius: 4px; }
+        progress::-moz-progress-bar { background-color: #4a9eff; border-radius: 4px; }
 
         #status {
             margin-bottom: 5px;
             font-size: 14px;
+        }
+
+        dialog:modal {
+            overscroll-behavior: contain;
+        }
+
+        dialog::backdrop {
+            background: rgba(0, 0, 0, 0.7);
+            overflow: hidden;
+            overscroll-behavior: contain;
+        }
+
+        #browser-warning-dialog {
+            background-color: #242424;
+            color: #e0e0e0;
+            border: 1px solid #4a9eff;
+            border-radius: 8px;
+            max-width: 460px;
+            padding: 24px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+        }
+
+        #browser-warning-dialog h1 {
+            margin: 0 0 12px;
+            font-size: 18px;
+            color: #ffffff;
+        }
+
+        #browser-warning-dialog p {
+            margin: 0 0 20px;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        #browser-warning-dialog form {
+            display: flex;
+            justify-content: flex-end;
+            margin: 0;
+        }
+
+        #browser-warning-dialog button {
+            background-color: #4a9eff;
+            color: #111;
+            border: none;
+            border-radius: 6px;
+            padding: 8px 16px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        #browser-warning-dialog button:hover {
+            background-color: #6ab0ff;
+        }
+
+        #browser-warning-dialog button:focus-visible {
+            outline: 2px solid #ffffff;
+            outline-offset: 2px;
+        }
+
+        #mobile-kb-input {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            pointer-events: none;
+            border: 0;
+            padding: 0;
+            font-size: 16px;
+        }
+
+        #rotate-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 2000;
+            background: #1a1a1a;
+            color: #e0e0e0;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 24px;
+        }
+
+        @media (pointer: coarse) and (orientation: portrait) {
+            #rotate-overlay {
+                display: flex;
+            }
+        }
+
+        #mobile-layout-dialog {
+            background-color: #242424;
+            color: #e0e0e0;
+            border: 1px solid #4a9eff;
+            border-radius: 8px;
+            max-width: 460px;
+            padding: 24px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+        }
+
+        #mobile-layout-dialog h1 {
+            margin: 0 0 12px;
+            font-size: 18px;
+            color: #ffffff;
+        }
+
+        #mobile-layout-dialog p {
+            margin: 0 0 20px;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        #mobile-layout-dialog .dialog-actions {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            gap: 10px;
+            margin: 0;
+        }
+
+        #mobile-layout-dialog button {
+            background-color: #4a9eff;
+            color: #111;
+            border: none;
+            border-radius: 6px;
+            padding: 8px 16px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        #mobile-layout-dialog button:hover {
+            background-color: #6ab0ff;
+        }
+
+        #mobile-layout-dialog button:focus-visible {
+            outline: 2px solid #ffffff;
+            outline-offset: 2px;
+        }
+
+        #mobile-layout-dialog button.btn-secondary {
+            background-color: #333;
+            color: #e0e0e0;
+        }
+
+        #mobile-layout-dialog button.btn-secondary:hover {
+            background-color: #444;
         }
     </style>
 </head>
@@ -63,6 +218,21 @@
 
     <canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
     <div id="toast" style="display:none; position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:rgba(20,20,20,0.92); border:1px solid #4a9eff; color:#e0e0e0; padding:10px 20px; border-radius:8px; font-size:14px; box-shadow:0 4px 16px rgba(0,0,0,0.6); z-index:1000; pointer-events:none; transition:opacity 0.3s ease;"></div>
+    <dialog id="browser-warning-dialog" aria-labelledby="browser-warning-title" closedby="any">
+        <h1 id="browser-warning-title">Unsupported Browser</h1>
+        <p>Your browser could not be recognized. This simulator may not work properly here. For the best experience, please use a supported browser: <strong>Chromium (Chrome / Edge)</strong>, <strong>Firefox</strong>, or <strong>Safari</strong>.</p>
+        <form method="dialog"><button type="submit" value="continue" autofocus>Continue anyway</button></form>
+    </dialog>
+    <input id="mobile-kb-input" type="text" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Terminal keyboard input">
+    <div id="rotate-overlay" role="status" aria-live="polite"><h2>Rotate your device</h2><p>Please rotate your phone or tablet to landscape (horizontal or inverted horizontal) to use 65C02 Simulator.</p></div>
+    <dialog id="mobile-layout-dialog" aria-labelledby="mobile-layout-title" closedby="none">
+        <h1 id="mobile-layout-title">Mobile Device Detected</h1>
+        <p>This interface was designed for desktop screens. Choose how you want to use it on your phone:</p>
+        <form method="dialog" class="dialog-actions">
+            <button type="submit" value="desktop" class="btn-secondary">Desktop layout</button>
+            <button type="submit" value="tabbed" autofocus>Tabbed navigation (Recommended)</button>
+        </form>
+    </dialog>
 
     <script type='text/javascript'>
       var statusElement = document.getElementById('status');
@@ -111,6 +281,43 @@
         }
       };
       Module.setStatus('Downloading...');
+      function detectSupportedBrowser() {
+        var ua = navigator.userAgent || '';
+        if ((navigator.userAgentData && Array.isArray(navigator.userAgentData.brands) && navigator.userAgentData.brands.some(function(b) { return /Chromium|Google Chrome|Microsoft Edge|Opera|Brave/i.test(b.brand); })) || /\b(Chrome|Chromium|CriOS|Edg|EdgA|EdgiOS|OPR)\//i.test(ua)) {
+          return 'chromium';
+        }
+        if (/\b(Firefox|FxiOS)\//i.test(ua)) {
+          return 'firefox';
+        }
+        if (/\bVersion\/[\d.]+.*\bSafari\//i.test(ua)) {
+          return 'safari';
+        }
+        return null;
+      }
+      var browserDialog = document.getElementById('browser-warning-dialog');
+      if (browserDialog && !detectSupportedBrowser()) {
+        if (!('closedBy' in HTMLDialogElement.prototype)) {
+          var pointerDownOutside = false;
+          var isOutsideDialog = function(e) {
+            var rect = browserDialog.getBoundingClientRect();
+            return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+          };
+          browserDialog.addEventListener('pointerdown', function(e) {
+            pointerDownOutside = (e.target === browserDialog) && isOutsideDialog(e);
+          });
+          browserDialog.addEventListener('pointerup', function(e) {
+            if (pointerDownOutside && e.target === browserDialog && isOutsideDialog(e)) {
+              browserDialog.close('dismiss');
+            }
+            pointerDownOutside = false;
+          });
+        }
+        browserDialog.showModal();
+      }
+      if (!window.crossOriginIsolated && typeof SharedArrayBuffer === 'undefined' && !('serviceWorker' in navigator)) {
+        Module.setStatus('SharedArrayBuffer unavailable (private browsing or insecure context).');
+        statusElement.style.color = '#ff6b6b';
+      }
       window.showToast = function(msg) {
         var toast = document.getElementById('toast');
         if (!toast) return;
@@ -138,6 +345,107 @@
         loaderElement.style.display = 'flex';
         statusElement.style.color = 'red';
       };
+
+      if (window.visualViewport) {
+        var syncViewportHeight = function() {
+          var h = Math.round(window.visualViewport.height) + 'px';
+          document.body.style.height = h;
+          Module.canvas.style.height = h;
+          window.scrollTo(0, 0);
+          window.dispatchEvent(new Event('resize'));
+        };
+        window.visualViewport.addEventListener('resize', syncViewportHeight);
+        window.visualViewport.addEventListener('scroll', syncViewportHeight);
+      }
+
+      function tryLockLandscape() {
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock('landscape').catch(function() {});
+        }
+      }
+
+      function isPhoneDevice() {
+        return (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) &&
+          Math.min(window.screen.width, window.screen.height) <= 900;
+      }
+
+      window._preferredLayoutMode = null;
+      function applyPreferredLayoutMode() {
+        if (window._preferredLayoutMode !== null && Module._Wasm_SetLayoutMode) {
+          Module._Wasm_SetLayoutMode(window._preferredLayoutMode);
+        }
+      }
+      Module.postRun.push(applyPreferredLayoutMode);
+
+      var mobileLayoutDialog = document.getElementById('mobile-layout-dialog');
+      if (mobileLayoutDialog && isPhoneDevice()) {
+        mobileLayoutDialog.addEventListener('cancel', function(e) {
+          e.preventDefault();
+        });
+        mobileLayoutDialog.addEventListener('close', function() {
+          var choice = mobileLayoutDialog.returnValue;
+          mobileLayoutDialog.returnValue = '';
+          window._preferredLayoutMode = (choice === 'desktop') ? 0 : 1;
+          applyPreferredLayoutMode();
+          tryLockLandscape();
+        });
+        if (browserDialog && browserDialog.open) {
+          browserDialog.addEventListener('close', function() {
+            mobileLayoutDialog.showModal();
+          }, { once: true });
+        } else {
+          mobileLayoutDialog.showModal();
+        }
+      }
+
+      var kbInput = document.getElementById('mobile-kb-input');
+      function sendTextToWasm(str) {
+        if (str && typeof Module.ccall === 'function') {
+          Module.ccall('Wasm_InjectText', null, ['string'], [str]);
+        }
+      }
+      function sendKeyToWasm(code) {
+        if (Module._Wasm_InjectKey) {
+          Module._Wasm_InjectKey(code);
+        }
+      }
+      window.showSoftKeyboard = function() {
+        if (kbInput) kbInput.focus({ preventScroll: true });
+      };
+      window.hideSoftKeyboard = function() {
+        if (kbInput) kbInput.blur();
+      };
+      if (kbInput) {
+        var isComposing = false;
+        var keyCodeMap = { Enter: 13, Backspace: 127, Escape: 27, Tab: 9 };
+        var seqMap = { ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D' };
+        kbInput.addEventListener('compositionstart', function() {
+          isComposing = true;
+        });
+        kbInput.addEventListener('compositionend', function() {
+          isComposing = false;
+          if (kbInput.value) {
+            sendTextToWasm(kbInput.value);
+            kbInput.value = '';
+          }
+        });
+        kbInput.addEventListener('input', function() {
+          if (!isComposing && kbInput.value) {
+            sendTextToWasm(kbInput.value);
+            kbInput.value = '';
+          }
+        });
+        kbInput.addEventListener('keydown', function(e) {
+          e.stopPropagation();
+          if (e.key in keyCodeMap) {
+            e.preventDefault();
+            sendKeyToWasm(keyCodeMap[e.key]);
+          } else if (e.key in seqMap) {
+            e.preventDefault();
+            sendTextToWasm(seqMap[e.key]);
+          }
+        });
+      }
     </script>
     {{{ SCRIPT }}}
 </body>

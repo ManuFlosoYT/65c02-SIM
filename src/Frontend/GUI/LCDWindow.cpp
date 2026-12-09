@@ -7,15 +7,11 @@ using namespace Hardware;
 
 namespace GUI {
 
-void DrawLCDWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top_section_height,
-                   ImGuiWindowFlags window_flags) {
-    float mainColWidth = work_size.x * 0.47F;
-    float lcdHeight = work_size.y * 0.144F;
-    float controlAndRegHeight = top_section_height - lcdHeight;
-    ImGui::SetNextWindowPos(ImVec2(work_pos.x, work_pos.y + controlAndRegHeight), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(mainColWidth, lcdHeight), ImGuiCond_Always);
+void DrawLCDWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
+    ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0F * state.render.uiScale, 10.0F * state.render.uiScale));
-    ImGui::Begin("LCD Output", nullptr, window_flags);
+    ImGui::Begin("LCD Output", nullptr, slot.flags);
 
     if (!state.backend) {
         ImGui::End();

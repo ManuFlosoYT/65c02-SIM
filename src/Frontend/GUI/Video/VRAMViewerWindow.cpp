@@ -280,8 +280,7 @@ static void ReleaseGPUResources(AppState& state) {
     state.render.lastDisplayTex = 0;
 }
 
-void DrawVRAMViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top_section_height,
-                          ImGuiWindowFlags window_flags) {
+void DrawVRAMViewerWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
     if (!state.emulation.gpuEnabled) {
         ReleaseGPUResources(state);
         return;
@@ -289,13 +288,9 @@ void DrawVRAMViewerWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, fl
     const bool needsInitialUpload = (state.render.vramTexture == 0);
     EnsureGPUResources(state);
 
-    float leftWidth = work_size.x * 0.5F;
-    float rightWidth = work_size.x - leftWidth;
-    float bottomSectionHeight = work_size.y - top_section_height;
-
-    ImGui::SetNextWindowPos(ImVec2(work_pos.x + leftWidth, work_pos.y + top_section_height), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(rightWidth, bottomSectionHeight), ImGuiCond_Always);
-    ImGui::Begin("VRAM Viewer", nullptr, window_flags);
+    ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
+    ImGui::Begin("VRAM Viewer", nullptr, slot.flags);
 
     DrawVRAMControls(state);
     static const Backend::IEmulatorBackend* lastVramBackend = nullptr;

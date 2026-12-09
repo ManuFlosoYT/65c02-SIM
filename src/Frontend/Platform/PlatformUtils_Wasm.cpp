@@ -57,4 +57,16 @@ bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage)
     }
 }
 
+void ShowSoftKeyboard() {
+    EM_ASM({ if (window.showSoftKeyboard) window.showSoftKeyboard(); });
+}
+
+void HideSoftKeyboard() {
+    EM_ASM({ if (window.hideSoftKeyboard) window.hideSoftKeyboard(); });
+}
+
+bool IsTouchDevice() {
+    return EM_ASM_INT({ return (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
+}
+
 }  // namespace Frontend::Platform

@@ -145,7 +145,7 @@ void main() {
         // 0.35 native texel step for blurring the phosphor without making the text illegible in 100x75
         vec2 blurStep = nativeTexel * 0.35;
         vec3 sum = vec3(0.0);
-        float weights[9] = float[](
+        float weights[9] = float[9](
             0.0625, 0.125, 0.0625,
             0.1250, 0.250, 0.1250,
             0.0625, 0.125, 0.0625

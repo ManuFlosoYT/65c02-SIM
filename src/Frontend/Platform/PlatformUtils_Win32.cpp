@@ -182,4 +182,8 @@ void EnsurePlatformDependencies() {
     SetDllDirectoryW(binDir.c_str());
 }
 
+void ShowSoftKeyboard() {}
+void HideSoftKeyboard() {}
+bool IsTouchDevice() { return false; }
+
 }  // namespace Frontend::Platform

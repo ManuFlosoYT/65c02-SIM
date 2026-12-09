@@ -2,9 +2,12 @@
 
 #include "Frontend/GL/GLLoader.h"
 #include <array>
+#include <cstdint>
 #include <utility>
 
 namespace Control {
+
+enum class LayoutModeOverride : std::uint8_t { Auto = 0, ForceDesktop = 1, ForceTabbed = 2 };
 
 struct GLRenderTargets {
     GLuint vramTexture = 0;
@@ -82,6 +85,8 @@ struct RenderState : public GLRenderTargets {
     std::array<float, 2> sidWindowPos = {0.0F, 0.0F};
     std::array<float, 2> sidWindowSize = {0.0F, 0.0F};
     float uiScale = 1.0F;
+    LayoutModeOverride layoutOverride = LayoutModeOverride::Auto;
+    int activeMobileTab = 0;
 };
 
 }  // namespace Control

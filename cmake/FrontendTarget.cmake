@@ -79,14 +79,14 @@ if(EMSCRIPTEN)
     target_link_options(SIM_65C02 PRIVATE 
         "-sUSE_SDL=3"
         "-sALLOW_MEMORY_GROWTH=1"
-        "-sGROWABLE_ARRAYBUFFERS=2"
+        "-sGROWABLE_ARRAYBUFFERS=0"
         "-sINITIAL_MEMORY=134217728"
-        "-sMAXIMUM_MEMORY=4294967296"
+        "-sMAXIMUM_MEMORY=536870912"
         "-sSTACK_SIZE=8388608"
         "-sMAX_WEBGL_VERSION=2"
         "-sPTHREAD_POOL_SIZE=8"
         "-sDISABLE_EXCEPTION_CATCHING=1"
-        "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData']"
+        "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData','_Wasm_InjectText','_Wasm_InjectKey','_Wasm_SetLayoutMode']"
         "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','ccall','cwrap']"
         "--shell-file" "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/shell.html"
     )

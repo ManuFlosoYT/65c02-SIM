@@ -7,6 +7,7 @@ The **65c02-SIM** emulator compiles natively to WebAssembly (Wasm) using the **E
 ## Table of Contents
 
 - [Overview & Capabilities](#overview--capabilities)
+  - [Supported Browsers](#supported-browsers)
 - [Prerequisites & Automated SDK Setup](#prerequisites--automated-sdk-setup)
 - [Building for the Web](#building-for-the-web)
   - [Compilation Commands](#compilation-commands)
@@ -27,6 +28,7 @@ The **65c02-SIM** emulator compiles natively to WebAssembly (Wasm) using the **E
   - [Web Audio Subsystem](#web-audio-subsystem)
   - [File System Bridge (`BrowserFileBridge`)](#file-system-bridge-browserfilebridge)
   - [URL Payload Loader (`SharedUrlLoader`)](#url-payload-loader-sharedurlloader)
+  - [Mobile & Tablet Support](#mobile--tablet-support)
 - [Local Testing & Execution](#local-testing--execution)
 - [GitHub Pages Deployment Workflow](#github-pages-deployment-workflow)
 - [Web Limitations vs. Native Desktop](#web-limitations-vs-native-desktop)
@@ -41,6 +43,10 @@ When targeted for the web (`TARGET_WASM`), the build pipeline produces an intera
 - Low-latency sound synthesis matching host audio sample rates.
 - Browser-native file pickers, file downloads, and URL payload sharing.
 - Responsive canvas scaling with custom CRT shader support.
+
+### Supported Browsers
+
+The WebAssembly port officially supports **Chromium**, **Firefox**, and **Safari**. When an unrecognized User-Agent is detected, `shell.html` displays a warning `<dialog>` informing the user that the browser is not officially supported.
 
 ---
 
@@ -136,9 +142,9 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 add_link_options("-pthread")
 add_link_options("-sPTHREAD_POOL_SIZE=8")
 add_link_options("-sALLOW_MEMORY_GROWTH=1")
-add_link_options("-sGROWABLE_ARRAYBUFFERS=2")
+add_link_options("-sGROWABLE_ARRAYBUFFERS=0")
 add_link_options("-sINITIAL_MEMORY=134217728")   # 128 MB
-add_link_options("-sMAXIMUM_MEMORY=4294967296")  # 4 GB
+add_link_options("-sMAXIMUM_MEMORY=536870912")   # 512 MB
 add_link_options("-sSTACK_SIZE=8388608")         # 8 MB
 add_link_options("-sMAX_WEBGL_VERSION=2")
 add_link_options("-O3")
@@ -150,12 +156,12 @@ target_link_options(SIM_65C02 PRIVATE
     "-sUSE_SDL=3"
     "-sALLOW_MEMORY_GROWTH=1"
     "-sINITIAL_MEMORY=134217728"
-    "-sMAXIMUM_MEMORY=4294967296"
+    "-sMAXIMUM_MEMORY=536870912"
     "-sSTACK_SIZE=8388608"
     "-sMAX_WEBGL_VERSION=2"
     "-pthread"
     "-sPTHREAD_POOL_SIZE=8"
-    "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData']"
+    "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData','_Wasm_InjectText','_Wasm_InjectKey','_Wasm_SetLayoutMode']"
     "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','ccall','cwrap']"
     "--shell-file" "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/shell.html"
 )
@@ -164,8 +170,8 @@ target_link_options(SIM_65C02 PRIVATE
 ### Memory Architecture
 
 1. **Initial Heap (128 MB):** `-sINITIAL_MEMORY=134217728` preallocates sufficient linear memory for the 6502 RAM/ROM buffers, Dear ImGui vertex/index buffers, font atlases, and audio resampler scratchpads without triggering frequent reallocations.
-2. **Dynamic Expansion:** `-sALLOW_MEMORY_GROWTH=1` enables the WebAssembly instance to expand its linear memory space up to 4 GB (`-sMAXIMUM_MEMORY=4294967296`).
-3. **Growable Shared Buffers:** `-sGROWABLE_ARRAYBUFFERS=2` enables modern WebAssembly support for dynamic memory resizing while running multi-threaded pthreads backed by `SharedArrayBuffer`.
+2. **Dynamic Expansion (512 MB Cap):** `-sALLOW_MEMORY_GROWTH=1` allows the WebAssembly instance to expand its linear memory up to 512 MB (`-sMAXIMUM_MEMORY=536870912`), capping the `SharedArrayBuffer` reservation to ensure Safari/WebKit stability.
+3. **Fixed-Length Typed Array Views:** `-sGROWABLE_ARRAYBUFFERS=0` keeps Emscripten heap views as fixed-length typed arrays rather than growable views, ensuring WebGL2 calls (`texImage2D`, etc.) work reliably in Firefox and Safari alongside Chromium.
 4. **Stack Size (8 MB):** `-sSTACK_SIZE=8388608` prevents stack overflow during deep recursive evaluation of complex expressions or debugging tables.
 
 ### Exported Functions & Runtime Methods
@@ -179,6 +185,9 @@ The WebAssembly build exports key C symbols to allow seamless communication betw
 | `_Wasm_OnFilePicked` | Callback invoked when a user selects a file through the browser file picker or drag-and-drop. |
 | `_Wasm_CheckURLHash` | Inspects the current browser URL fragment (`#`) or query string (`?`) for embedded cartridges. |
 | `_Wasm_LoadSharedData` | Decodes and mounts a binary payload loaded from a shared URL. |
+| `_Wasm_InjectText` | Injects a UTF-8 string into the emulated serial input (used by the mobile virtual keyboard bridge). |
+| `_Wasm_InjectKey` | Injects a single ASCII/control key code into the emulated serial input (e.g., `Enter`, `Backspace`, `Escape`, `Tab`). |
+| `_Wasm_SetLayoutMode` | Switches the frontend layout mode between desktop (`0`) and compact tabbed mobile (`1`). |
 
 ---
 
@@ -297,6 +306,13 @@ https://manuflosoyt.github.io/65c02-SIM/#<raw_base64_payload>
    - **Cartridge Container (`PK\x03\x04`):** Unpacks ZIP container with `CartridgeLoader::LoadFromMemory`, applies cartridge memory and hardware profiles, resets and boots the emulator.
    - **Save-State Snapshot (`SIM65C02SST`):** Saves payload to `/tmp/shared_demo.savestate`, pauses the engine, loads state via `emulator.LoadState`, syncs UI panels, and resumes execution.
    - **Raw ROM (`.bin`):** Loads raw binary data directly into high memory at the reset vector (`$FFFC/$FFFD`) and triggers a hardware reset.
+
+### Mobile & Tablet Support
+
+- **Landscape Orientation Enforcement:** Touch devices are required to run in landscape mode. `shell.html` attempts `screen.orientation.lock('landscape')` (supporting both horizontal and inverted horizontal orientations via device gyroscope) and displays a `#rotate-overlay` prompt whenever `@media (pointer: coarse) and (orientation: portrait)` matches.
+- **Phone Layout Selection Dialog:** On phone-sized touch devices (`pointer: coarse` and shortest screen side $\le 900\text{ px}$), `#mobile-layout-dialog` prompts the user to pick between **Tabbed navigation (Recommended)** and **Desktop layout**, forwarding the choice to C++ via `_Wasm_SetLayoutMode`.
+- **Responsive Touch Scaling:** The canvas uses `100dvh` dynamic viewport sizing, `touch-action: none`, and `window.visualViewport` resize/scroll tracking so the UI fits cleanly alongside browser bars and on-screen keyboards. In compact layout and touch mode, Dear ImGui adapts window sizing, wraps toolbar buttons, and exposes touch-friendly controls.
+- **Virtual Keyboard Input Bridge:** A hidden `<input id="mobile-kb-input">` element is focused on demand via `PlatformUtils::ShowSoftKeyboard()` (triggered by tapping the terminal canvas or the **Keyboard** button). DOM `input`, `compositionend`, and `keydown` events are forwarded into the emulator via `_Wasm_InjectText` and `_Wasm_InjectKey`, complemented by a console quick-keys bar (`Esc`, `Tab`, `Ctrl+C`, arrow keys, `Enter`).
 
 ---
 

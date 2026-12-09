@@ -449,28 +449,7 @@ void LoadDefaultSettings(AppState& state) {
     state.emulation.sidADSRWarning = false;
     state.emulation.vramPixelInspector = false;
 
-    state.crt.scanlines = false;
-    state.crt.interlacing = true;
-    state.crt.curvature = true;
-    state.crt.chromatic = true;
-    state.crt.blur = true;
-    state.crt.shadowMask = true;
-    state.crt.vignette = true;
-    state.crt.cornerRounding = true;
-    state.crt.glassGlare = true;
-    state.crt.colorBleeding = true;
-    state.crt.noise = true;
-    state.crt.vsyncJitter = false;
-    state.crt.phosphorDecay = false;
-    state.crt.bloom = true;
-    state.crt.halation = true;
-    state.crt.ghosting = false;
-    state.crt.moire = true;
-    state.crt.gamma = 2.20F;
-    state.crt.sharpPixels = true;
-    state.crt.humBar = true;
-    state.crt.monitorType = CRTMonitorType::RGB;
-    state.crt.rasterBeam = false;
+    state.crt = CRTSettings{};
     if (state.backend) {
         state.backend->SetRasterBeamSlowMotion(false);
     }
