@@ -10,6 +10,7 @@
 #endif
 
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -39,6 +40,7 @@
 #include "Hardware/Core/CartridgeLoader.h"
 #include "Frontend/Control/CartridgeUtils.h"
 #include "Frontend/GUI/UIModules.h"
+#include "Frontend/GUI/Layout/LayoutStrategy.h"
 #include "Frontend/Control/SDKManager.h"
 #include "Frontend/GUI/MIDI/MIDIWorkspaceWindow.h"
 #include "Frontend/Platform/PlatformHooks.h"
@@ -124,8 +126,7 @@ static void SetupStyle(){
     SetupFont();
 }
 
-static ImGuiStyle g_baseStyle;
-static float g_baseFontScale = 1.0F;
+static GUI::LayoutStyleBasis g_styleBasis;
 
 static void InitializeImGui(SDL_Window* window, SDL_GLContext gl_context, const char* glsl_version) {
     IMGUI_CHECKVERSION();
@@ -143,9 +144,11 @@ static void InitializeImGui(SDL_Window* window, SDL_GLContext gl_context, const 
 
     ImGui::StyleColorsDark();
     SetupStyle();
+    g_styleBasis.compactStyle = ImGui::GetStyle();
+    g_styleBasis.compactFontScale = 1.5F;
     ImGui::GetStyle().ScaleAllSizes(1.0F / dpi_scale);
-    g_baseStyle = ImGui::GetStyle();
-    g_baseFontScale = imgui_io.FontGlobalScale;
+    g_styleBasis.desktopStyle = ImGui::GetStyle();
+    g_styleBasis.desktopFontScale = imgui_io.FontGlobalScale;
     ImGui_ImplSDL3_InitForOpenGL(window, gl_context);
     ImGui_ImplOpenGL3_Init(glsl_version);
 }
@@ -246,36 +249,9 @@ static void MainLoop(void* arg) {
     ImGui::NewFrame();
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImVec2 work_pos = viewport->WorkPos;
-    ImVec2 work_size = viewport->WorkSize;
-    float top_section_height = work_size.y * 0.36F;
-    if (work_size.y > 0.0F && work_size.x > 0.0F) {
-        constexpr float target_aspect = 16.0F / 9.0F;
-        const float ideal_height = work_size.x / target_aspect;
-        const float missing_height = ideal_height - work_size.y;
-        if (missing_height > 0.0F && missing_height <= ideal_height * 0.15F) {
-            top_section_height = ideal_height * 0.36F;
-        } else {
-            const float current_aspect = work_size.x / work_size.y;
-            if (current_aspect > target_aspect) {
-                float target_width = work_size.y * target_aspect;
-                work_pos.x += (work_size.x - target_width) * 0.5F;
-                work_size.x = target_width;
-            } else if (current_aspect < target_aspect) {
-                float target_height = work_size.x / target_aspect;
-                work_pos.y += (work_size.y - target_height) * 0.5F;
-                work_size.y = target_height;
-            }
-            top_section_height = work_size.y * 0.36F;
-        }
-
-        const float ui_scale = std::max(0.25F, work_size.x / 1920.0F);
-        state.render.uiScale = ui_scale;
-        ImGuiIO& imgui_io = ImGui::GetIO();
-        imgui_io.FontGlobalScale = g_baseFontScale * ui_scale;
-        ImGui::GetStyle() = g_baseStyle;
-        ImGui::GetStyle().ScaleAllSizes(ui_scale);
-    }
+    const auto& layout = GUI::ResolveLayoutStrategy(state.render.layoutOverride, viewport->WorkSize);
+    const GUI::LayoutMetrics metrics = layout.ApplyViewportAndStyle(*viewport, g_styleBasis, ImGui::GetIO(), ImGui::GetStyle());
+    state.render.uiScale = metrics.uiScale;
 
     const ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -289,7 +265,7 @@ static void MainLoop(void* arg) {
     Frontend::DrawPopups(state);
     Frontend::DrawBackendErrorPopup(state);
 
-    Frontend::DrawGUIWindows(state, work_pos, work_size, top_section_height, windowFlags);
+    Frontend::DrawGUIWindows(state, layout, metrics, windowFlags);
 
     ImGui::Render();
     ImGuiIO& imgui_io = ImGui::GetIO();

@@ -195,4 +195,8 @@ void EnsurePlatformDependencies() {
     }
 }
 
+void ShowSoftKeyboard() {}
+void HideSoftKeyboard() {}
+bool IsTouchDevice() { return false; }
+
 }  // namespace Frontend::Platform

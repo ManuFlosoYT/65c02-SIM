@@ -86,7 +86,7 @@ if(EMSCRIPTEN)
         "-sMAX_WEBGL_VERSION=2"
         "-sPTHREAD_POOL_SIZE=8"
         "-sDISABLE_EXCEPTION_CATCHING=1"
-        "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData']"
+        "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData','_Wasm_InjectText','_Wasm_InjectKey','_Wasm_SetLayoutMode']"
         "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','ccall','cwrap']"
         "--shell-file" "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/shell.html"
     )

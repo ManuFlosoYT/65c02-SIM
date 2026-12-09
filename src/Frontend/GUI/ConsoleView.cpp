@@ -1,6 +1,7 @@
 #include "Frontend/GUI/ConsoleView.h"
 #include "Frontend/GUI/Style/Style.h"
 #include "Frontend/GUI/TerminalInputMapper.h"
+#include "Frontend/Platform/PlatformUtils.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -158,6 +159,9 @@ void DrawConsoleView(Control::AppState& state) {
     if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
         (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right))) {
         ImGui::SetWindowFocus("Console");
+        if (Frontend::Platform::IsTouchDevice()) {
+            Frontend::Platform::ShowSoftKeyboard();
+        }
     }
 
     for (size_t i = 0; i < scrollbackCount; ++i) {

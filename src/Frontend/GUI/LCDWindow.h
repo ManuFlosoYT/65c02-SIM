@@ -3,12 +3,12 @@
 #include <imgui.h>
 
 #include "Frontend/Control/AppState.h"
+#include "Frontend/GUI/Layout/LayoutStrategy.h"
 
 namespace GUI {
 
 using namespace Control;
 
-void DrawLCDWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size,
-                   float top_section_height, ImGuiWindowFlags window_flags);
+void DrawLCDWindow(Control::AppState& state, const GUI::WindowSlot& slot);
 
 }  // namespace GUI

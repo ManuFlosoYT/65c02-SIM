@@ -20,6 +20,15 @@ extern "C" {
 
     EMSCRIPTEN_KEEPALIVE
     void Wasm_CheckURLHash();
+
+    EMSCRIPTEN_KEEPALIVE
+    void Wasm_InjectText(const char* text);
+
+    EMSCRIPTEN_KEEPALIVE
+    void Wasm_InjectKey(int keyCode);
+
+    EMSCRIPTEN_KEEPALIVE
+    void Wasm_SetLayoutMode(int mode);
 }
 
 namespace WebFileUtils {

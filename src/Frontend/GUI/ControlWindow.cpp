@@ -633,43 +633,45 @@ static void HandleDialogs(AppState& state) {
     HandleRecordVideoDialog(state);
 }
 
-void DrawControlWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top_section_height,
-                       ImGuiWindowFlags window_flags) {
-    float mainColWidth = work_size.x * 0.47F;
-    float lcdHeight = work_size.y * 0.144F;
-    float controlHeight = top_section_height - lcdHeight;
-
-    ImGui::SetNextWindowPos(work_pos, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(mainColWidth, controlHeight), ImGuiCond_Always);
+void DrawControlWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
+    ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0F * state.render.uiScale, 10.0F * state.render.uiScale));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0F * state.render.uiScale, 6.0F * state.render.uiScale));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0F * state.render.uiScale, 5.0F * state.render.uiScale));
-    ImGui::Begin("Control", nullptr, window_flags | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::Begin("Control", nullptr, slot.flags);
 
     DrawControlButtonBar(state);
     DrawDebugMenu(state);
 
-    float y1 = ImGui::GetCursorPosY();
-    const float kRegHeight = ImGui::GetFrameHeight();
-    float regPosY = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - kRegHeight;
-    float sep2PosY = regPosY - ImGui::GetStyle().ItemSpacing.y - 4.0F;
-    float midSpace = sep2PosY - y1;
-    float extraSpace = midSpace - (ImGui::GetFrameHeight() + 1.0F);
-    float gap = std::max(4.0F, extraSpace / 3.0F);
+    if (slot.pinBottomContent) {
+        float y1 = ImGui::GetCursorPosY();
+        const float kRegHeight = ImGui::GetFrameHeight();
+        float regPosY = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - kRegHeight;
+        float sep2PosY = regPosY - ImGui::GetStyle().ItemSpacing.y - 4.0F;
+        float midSpace = sep2PosY - y1;
+        float extraSpace = midSpace - (ImGui::GetFrameHeight() + 1.0F);
+        float gap = std::max(4.0F, extraSpace / 3.0F);
 
-    float sep1PosY = y1 + gap;
-    ImGui::SetCursorPosY(sep1PosY);
-    ImGui::Separator();
+        float sep1PosY = y1 + gap;
+        ImGui::SetCursorPosY(sep1PosY);
+        ImGui::Separator();
 
-    ImGui::SetCursorPosY(sep1PosY + 1.0F + gap);
-    DrawIPSSection(state);
+        ImGui::SetCursorPosY(sep1PosY + 1.0F + gap);
+        DrawIPSSection(state);
 
-    ImGui::SetCursorPosY(sep2PosY);
-    ImGui::Separator();
+        ImGui::SetCursorPosY(sep2PosY);
+        ImGui::Separator();
 
-    ImGui::SetCursorPosY(regPosY);
-    DrawRegistersSection(state);
-    ImGui::Dummy(ImVec2(0.0F, 0.0F));
+        ImGui::SetCursorPosY(regPosY);
+        DrawRegistersSection(state);
+        ImGui::Dummy(ImVec2(0.0F, 0.0F));
+    } else {
+        ImGui::Separator();
+        DrawIPSSection(state);
+        ImGui::Separator();
+        DrawRegistersSection(state);
+    }
 
     HandleDialogs(state);
 

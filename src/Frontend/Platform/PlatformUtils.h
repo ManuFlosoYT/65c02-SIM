@@ -18,5 +18,8 @@ std::string CaptureStackTrace();
 void InstallCrashHandler();
 void EnsurePlatformDependencies();
 bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage);
+void ShowSoftKeyboard();
+void HideSoftKeyboard();
+[[nodiscard]] bool IsTouchDevice();
 
 }  // namespace Frontend::Platform

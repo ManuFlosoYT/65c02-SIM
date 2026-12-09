@@ -4,11 +4,13 @@
 #include "Frontend/GUI/SDKBrowserPopup.h"
 #include "Frontend/Control/RomCartridgeLoaderService.h"
 #include "Frontend/Control/CartridgeUtils.h"
+#include "Frontend/Platform/PlatformUtils.h"
 
 #include "Frontend/GUI/CustomFileDialog.h"
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -138,16 +140,37 @@ static void DrawIDEButton(AppState& state, bool cartLoaded) {
 }
 #endif
 
-static void DrawConsoleButtonBar(AppState& state) {
-    bool cartLoaded = state.backend ? state.backend->GetCartridge().loaded : false;
+static float EstimateButtonWidth(const char* label) {
+    return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0F;
+}
 
+struct WrappingRow {
+    float availWidth = ImGui::GetContentRegionAvail().x;
+    float spacingX = ImGui::GetStyle().ItemSpacing.x;
+    float currentX = 0.0F;
+
+    void PlaceNext(float itemWidth) {
+        if (currentX > 0.0F && (currentX + spacingX + itemWidth) <= availWidth) {
+            ImGui::SameLine();
+            currentX += spacingX + itemWidth;
+            return;
+        }
+        currentX = itemWidth;
+    }
+};
+
+static void DrawConsoleButtonBar(AppState& state, bool forceTouchControls) {
+    const bool cartLoaded = state.backend ? state.backend->GetCartridge().loaded : false;
+    const char* loadLabel = (state.rom.loaded || cartLoaded) ? "Eject File" : "Load File";
+    WrappingRow row;
+
+    row.PlaceNext(EstimateButtonWidth(loadLabel));
     DrawLoadFileButton(state, cartLoaded);
 
-    ImGui::SameLine();
+    row.PlaceNext(EstimateButtonWidth("SDK ROMs"));
     DrawSDKButton(state);
-    DrawSDKBrowserPopup(state);
 
-    ImGui::SameLine();
+    row.PlaceNext(EstimateButtonWidth("Copy Output"));
     if (ImGui::Button("Copy Output")) {
         ImGui::OpenPopup("CopyConsoleOutput");
     }
@@ -157,7 +180,7 @@ static void DrawConsoleButtonBar(AppState& state) {
         ImGui::EndTooltip();
     }
 
-    ImGui::SameLine();
+    row.PlaceNext(EstimateButtonWidth("Paste"));
     if (ImGui::Button("Paste")) {
         const char* clip = ImGui::GetClipboardText();
         if (clip != nullptr && clip[0] != '\0' && state.backend) {
@@ -171,9 +194,52 @@ static void DrawConsoleButtonBar(AppState& state) {
     }
 
 #ifndef TARGET_WASM
-    ImGui::SameLine();
+    row.PlaceNext(EstimateButtonWidth("Open IDE"));
     DrawIDEButton(state, cartLoaded);
 #endif
+
+    const bool showTouchControls = Frontend::Platform::IsTouchDevice() || forceTouchControls;
+    if (showTouchControls) {
+        row.PlaceNext(EstimateButtonWidth("Keyboard"));
+        if (ImGui::Button("Keyboard")) {
+            Frontend::Platform::ShowSoftKeyboard();
+            ImGui::SetWindowFocus("Console");
+        }
+    }
+
+    DrawSDKBrowserPopup(state);
+
+    if (showTouchControls) {
+        struct QuickKey {
+            const char* label;
+            std::string_view seq;
+        };
+        static constexpr std::array<QuickKey, 8> quickKeys = {{
+            {"Esc", "\x1B"},
+            {"Tab", "\x09"},
+            {"Ctrl+C", "\x03"},
+            {"Up", "\x1B[A"},
+            {"Down", "\x1B[B"},
+            {"Left", "\x1B[D"},
+            {"Right", "\x1B[C"},
+            {"Enter", "\r"},
+        }};
+
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                            ImVec2(4.0F * state.render.uiScale, 4.0F * state.render.uiScale));
+        WrappingRow quickRow;
+        for (const auto& qk : quickKeys) {
+            quickRow.PlaceNext(EstimateButtonWidth(qk.label));
+            if (ImGui::Button(qk.label) && state.backend != nullptr) {
+                if (qk.seq.size() == 1) {
+                    state.backend->InjectKey(qk.seq[0]);
+                } else {
+                    state.backend->InjectText(qk.seq);
+                }
+            }
+        }
+        ImGui::PopStyleVar();
+    }
 
     ImGui::Separator();
 }
@@ -206,17 +272,12 @@ static void DrawCopyOutputModal(AppState& state) {
     }
 }
 
-void DrawConsoleWindow(AppState& state, ImVec2 work_pos, ImVec2 work_size, float top_section_height,
-                       ImGuiWindowFlags window_flags) {
-    float left_width = work_size.x * 0.5F;
-    float bottom_section_height = work_size.y - top_section_height;
+void DrawConsoleWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
+    ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
+    ImGui::Begin("Console", nullptr, slot.flags);
 
-    ImGui::SetNextWindowPos(ImVec2(work_pos.x, work_pos.y + top_section_height), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(state.emulation.gpuEnabled ? left_width : work_size.x, bottom_section_height),
-                             ImGuiCond_Always);
-    ImGui::Begin("Console", nullptr, window_flags);
-
-    DrawConsoleButtonBar(state);
+    DrawConsoleButtonBar(state, slot.showTouchControls);
     DrawConsoleView(state);
     DrawCopyOutputModal(state);
 
