@@ -25,7 +25,7 @@ using namespace Core;
 using namespace Hardware;
 
 struct CRTSettings {
-    bool scanlines = true;
+    bool scanlines = false;
     bool interlacing = true;
     bool curvature = true;
     bool chromatic = true;
@@ -36,17 +36,17 @@ struct CRTSettings {
     bool glassGlare = true;
     bool colorBleeding = true;
     bool noise = true;
-    bool vsyncJitter = true;
-    bool phosphorDecay = true;
+    bool vsyncJitter = false;
+    bool phosphorDecay = false;
     bool bloom = true;
-    bool ghosting = true;
+    bool ghosting = false;
     bool halation = true;
     bool moire = true;
     bool rasterBeam = false;
     bool sharpPixels = true;
     bool humBar = true;
     GUI::CRTMonitorType monitorType = GUI::CRTMonitorType::RGB;
-    float gamma = 2.75F;
+    float gamma = 2.20F;
     float time = 0.0F;
 
     [[nodiscard]] constexpr bool HasActiveFilters() const noexcept {
