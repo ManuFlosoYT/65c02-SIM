@@ -7,6 +7,7 @@ The **65c02-SIM** emulator compiles natively to WebAssembly (Wasm) using the **E
 ## Table of Contents
 
 - [Overview & Capabilities](#overview--capabilities)
+  - [Supported Browsers](#supported-browsers)
 - [Prerequisites & Automated SDK Setup](#prerequisites--automated-sdk-setup)
 - [Building for the Web](#building-for-the-web)
   - [Compilation Commands](#compilation-commands)
@@ -41,6 +42,10 @@ When targeted for the web (`TARGET_WASM`), the build pipeline produces an intera
 - Low-latency sound synthesis matching host audio sample rates.
 - Browser-native file pickers, file downloads, and URL payload sharing.
 - Responsive canvas scaling with custom CRT shader support.
+
+### Supported Browsers
+
+The WebAssembly port officially supports **Chromium**, **Firefox**, and **Safari**. When an unrecognized User-Agent is detected, `shell.html` displays a warning `<dialog>` informing the user that the browser is not officially supported.
 
 ---
 
@@ -136,9 +141,9 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 add_link_options("-pthread")
 add_link_options("-sPTHREAD_POOL_SIZE=8")
 add_link_options("-sALLOW_MEMORY_GROWTH=1")
-add_link_options("-sGROWABLE_ARRAYBUFFERS=2")
+add_link_options("-sGROWABLE_ARRAYBUFFERS=0")
 add_link_options("-sINITIAL_MEMORY=134217728")   # 128 MB
-add_link_options("-sMAXIMUM_MEMORY=4294967296")  # 4 GB
+add_link_options("-sMAXIMUM_MEMORY=536870912")   # 512 MB
 add_link_options("-sSTACK_SIZE=8388608")         # 8 MB
 add_link_options("-sMAX_WEBGL_VERSION=2")
 add_link_options("-O3")
@@ -150,7 +155,7 @@ target_link_options(SIM_65C02 PRIVATE
     "-sUSE_SDL=3"
     "-sALLOW_MEMORY_GROWTH=1"
     "-sINITIAL_MEMORY=134217728"
-    "-sMAXIMUM_MEMORY=4294967296"
+    "-sMAXIMUM_MEMORY=536870912"
     "-sSTACK_SIZE=8388608"
     "-sMAX_WEBGL_VERSION=2"
     "-pthread"
@@ -164,8 +169,8 @@ target_link_options(SIM_65C02 PRIVATE
 ### Memory Architecture
 
 1. **Initial Heap (128 MB):** `-sINITIAL_MEMORY=134217728` preallocates sufficient linear memory for the 6502 RAM/ROM buffers, Dear ImGui vertex/index buffers, font atlases, and audio resampler scratchpads without triggering frequent reallocations.
-2. **Dynamic Expansion:** `-sALLOW_MEMORY_GROWTH=1` enables the WebAssembly instance to expand its linear memory space up to 4 GB (`-sMAXIMUM_MEMORY=4294967296`).
-3. **Growable Shared Buffers:** `-sGROWABLE_ARRAYBUFFERS=2` enables modern WebAssembly support for dynamic memory resizing while running multi-threaded pthreads backed by `SharedArrayBuffer`.
+2. **Dynamic Expansion (512 MB Cap):** `-sALLOW_MEMORY_GROWTH=1` allows the WebAssembly instance to expand its linear memory up to 512 MB (`-sMAXIMUM_MEMORY=536870912`), capping the `SharedArrayBuffer` reservation to ensure Safari/WebKit stability.
+3. **Fixed-Length Typed Array Views:** `-sGROWABLE_ARRAYBUFFERS=0` keeps Emscripten heap views as fixed-length typed arrays rather than growable views, ensuring WebGL2 calls (`texImage2D`, etc.) work reliably in Firefox and Safari alongside Chromium.
 4. **Stack Size (8 MB):** `-sSTACK_SIZE=8388608` prevents stack overflow during deep recursive evaluation of complex expressions or debugging tables.
 
 ### Exported Functions & Runtime Methods
