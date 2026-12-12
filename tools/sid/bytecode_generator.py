@@ -4,7 +4,7 @@ from sid_constants import (
     CLOCK_NTSC, CLOCK_PAL, MODE_MAX_QUALITY, MODE_QUALITY, MODE_BALANCED,
     MODE_COMPRESSED, MODE_MAX_COMPRESSION,
     FREQ_LO_1, FREQ_HI_1, PW_LO_1, PW_HI_1, CTRL_1, AD_1, SR_1,
-    WAVE_GATE, WAVE_PULSE, WAVE_TEST, WAVE_SYNC, WAVE_RING,
+    WAVE_GATE, WAVE_PULSE, WAVE_TEST, WAVE_SYNC, WAVE_RING, WAVE_TRI,
     CUTOFF_LO, CUTOFF_HI, RESON_FILT, MODE_VOL,
     FILT_LP, FILT_BP, FILT_HP, FILT_OFF3,
     get_voice_offset, freq_for_note,
@@ -54,6 +54,11 @@ class Voice:
         self.pwm_dir = 1
         self.features = []
         self.is_modulator = False
+        self.sync_active = False
+        self.ring_active = False
+        self.mod_uses_dedicated = False
+        self.sync_sweep_semitones = 0.0
+        self.ring_mod_offset = -12
         self.filter_enabled = False
         self.filter_mode = FILT_LP
         self.filter_res = 0x40
@@ -112,6 +117,40 @@ class BytecodeGenerator:
             bytecode.extend([reg, val])
             self.sid_state[reg] = val
 
+    def _prev_voice(self, v):
+        return self.voices[(v.index - 2) % 3]
+
+    def _next_voice(self, v):
+        return self.voices[v.index % 3]
+
+    @staticmethod
+    def _is_metallic_ring(prog, channel):
+        return channel == 9 or prog in (14, 15) or (96 <= prog <= 103) or (112 <= prog <= 119)
+
+    def _release_modulator(self, bytecode, mod):
+        mod.is_modulator = False
+        base = get_voice_offset(mod.index)
+        self._emit_reg(bytecode, base + FREQ_LO_1, 0)
+        self._emit_reg(bytecode, base + FREQ_HI_1, 0)
+        self._emit_reg(bytecode, base + CTRL_1, 0x00)
+
+    def _disengage_modulation(self, bytecode, slave):
+        if not (slave.sync_active or slave.ring_active):
+            return
+        slave.sync_active = False
+        slave.ring_active = False
+        slave.mod_uses_dedicated = False
+        slave.sync_sweep_semitones = 0.0
+        slave.wave &= ~(WAVE_SYNC | WAVE_RING)
+        if slave.active:
+            base = get_voice_offset(slave.index)
+            if not slave.released and slave.note is not None:
+                freq = max(0, min(0xFFFF, freq_for_note(slave.note, self.sid_clock)))
+                self._emit_reg(bytecode, base + FREQ_LO_1, freq & 0xFF)
+                self._emit_reg(bytecode, base + FREQ_HI_1, (freq >> 8) & 0xFF)
+            ctrl = (slave.wave | WAVE_GATE) if not slave.released else (slave.wave & ~WAVE_GATE)
+            self._emit_reg(bytecode, base + CTRL_1, ctrl)
+
     def generate(self):
         """Generate and return the SID bytecode array from the event list."""
         print(f"Generating Bytecode from {len(self.events)} events...")
@@ -135,6 +174,11 @@ class BytecodeGenerator:
             self.voices[i-1].pwm_dir = 1
             self.voices[i-1].features = []
             self.voices[i-1].is_modulator = False
+            self.voices[i-1].sync_active = False
+            self.voices[i-1].ring_active = False
+            self.voices[i-1].mod_uses_dedicated = False
+            self.voices[i-1].sync_sweep_semitones = 0.0
+            self.voices[i-1].ring_mod_offset = -12
             self.voices[i-1].reset_filter()
 
         # Max Quality/Quality: High (0.04s), Compressed/Max: Low (0.10s), else Mid (0.08s)
@@ -217,7 +261,7 @@ class BytecodeGenerator:
                     if (bool(getattr(v, 'kick_slide_notes', [])) or
                         len(getattr(v, 'arpeggio_notes', [])) > 1 or "pwm_sweep" in getattr(v, 'features', []) or
                         "vibrato" in getattr(v, 'features', []) or channel_pitchbend.get(ch, 0) != 0 or
-                        channel_mod.get(ch, 0) > 0 or getattr(v, 'released', False) or
+                        channel_mod.get(ch, 0) > 0 or getattr(v, 'released', False) or v.sync_active or
                         (v.filter_enabled and (v.filter_env_type is not None or "filter_lfo" in getattr(v, 'features', [])))):
                         has_effects = True
                         break
@@ -259,6 +303,16 @@ class BytecodeGenerator:
                         if v.release_timer >= getattr(v, 'max_release_time', 0.1):
                             v.active = False
                             v.released = False
+                            if v.mod_uses_dedicated:
+                                self._release_modulator(bytecode, self._prev_voice(v))
+                            v.sync_active = False
+                            v.ring_active = False
+                            v.mod_uses_dedicated = False
+                            v.sync_sweep_semitones = 0.0
+                            nxt = self._next_voice(v)
+                            if nxt.active and (nxt.sync_active or nxt.ring_active) and not nxt.mod_uses_dedicated:
+                                v.is_modulator = True
+                                nxt.mod_uses_dedicated = True
                             v.reset_filter()
                             update_filter_routing()
                         continue
@@ -268,6 +322,7 @@ class BytecodeGenerator:
 
                     # 1. Pitch Update (Arp, Bend, Vibrato)
                     mod_val = channel_mod.get(ch, 0) / 127.0
+                    bumped_arp = False
                     if getattr(v, 'kick_slide_notes', []):
                         kn = v.kick_slide_notes.pop(0)
                         v.note = kn
@@ -301,16 +356,37 @@ class BytecodeGenerator:
                         vib_semitones = 0.0
                         if mod_val > 0:
                             v.arp_counter += 1
+                            bumped_arp = True
                             lfo_phase = v.arp_counter * 0.5
                             vib_semitones = math.sin(lfo_phase) * 0.5 * mod_val
                             vib_semitones = round(vib_semitones * 16.0) / 16.0
 
-                        if semitones_shift != 0.0 or vib_semitones != 0.0 or is_arp:
-                            freq = freq_for_note(note + semitones_shift + vib_semitones, self.sid_clock)
-                            if freq < 0: freq = 0
-                            if freq > 0xFFFF: freq = 0xFFFF
+                        if v.sync_active:
+                            v.sync_sweep_semitones = max(2.0, v.sync_sweep_semitones - step * 36.0)
+                            if not bumped_arp:
+                                v.arp_counter += 1
+                                bumped_arp = True
+                            shimmer = 0.75 * math.sin(v.arp_counter * 0.6) if v.sync_sweep_semitones <= 2.5 else 0.0
+                            freq = max(1, min(0xFFFF, freq_for_note(note + semitones_shift + vib_semitones + v.sync_sweep_semitones + shimmer, self.sid_clock)))
                             self._emit_reg(bytecode, base + FREQ_LO_1, int(freq) & 0xFF)
                             self._emit_reg(bytecode, base + FREQ_HI_1, (int(freq) >> 8) & 0xFF)
+                            if v.mod_uses_dedicated and (semitones_shift != 0.0 or vib_semitones != 0.0 or is_arp):
+                                mod_base = get_voice_offset(self._prev_voice(v).index)
+                                mod_freq = max(1, min(0xFFFF, freq_for_note(note + semitones_shift + vib_semitones, self.sid_clock)))
+                                self._emit_reg(bytecode, mod_base + FREQ_LO_1, int(mod_freq) & 0xFF)
+                                self._emit_reg(bytecode, mod_base + FREQ_HI_1, (int(mod_freq) >> 8) & 0xFF)
+                        else:
+                            if semitones_shift != 0.0 or vib_semitones != 0.0 or is_arp:
+                                freq = freq_for_note(note + semitones_shift + vib_semitones, self.sid_clock)
+                                if freq < 0: freq = 0
+                                if freq > 0xFFFF: freq = 0xFFFF
+                                self._emit_reg(bytecode, base + FREQ_LO_1, int(freq) & 0xFF)
+                                self._emit_reg(bytecode, base + FREQ_HI_1, (int(freq) >> 8) & 0xFF)
+                            if v.ring_active and v.mod_uses_dedicated and (semitones_shift != 0.0 or vib_semitones != 0.0 or is_arp):
+                                mod_base = get_voice_offset(self._prev_voice(v).index)
+                                mod_freq = max(1, min(0xFFFF, freq_for_note(max(12.0, min(115.0, note + semitones_shift + vib_semitones + v.ring_mod_offset)), self.sid_clock)))
+                                self._emit_reg(bytecode, mod_base + FREQ_LO_1, int(mod_freq) & 0xFF)
+                                self._emit_reg(bytecode, mod_base + FREQ_HI_1, (int(mod_freq) >> 8) & 0xFF)
 
                     # 2. PWM Sweep
                     if "pwm_sweep" in getattr(v, 'features', []) and not getattr(v, 'released', False):
@@ -330,7 +406,7 @@ class BytecodeGenerator:
                     # 3. Filter Envelope Timer & LFO Advance
                     if v.filter_enabled:
                         v.filter_env_timer += step
-                        if mod_val == 0 and (v.filter_env_type == 'lfo' or "filter_lfo" in getattr(v, 'features', [])):
+                        if not bumped_arp and (v.filter_env_type == 'lfo' or "filter_lfo" in getattr(v, 'features', [])):
                             v.arp_counter += 1
 
                 # 4. Filter Cutoff Envelope & Sweeps
@@ -502,6 +578,18 @@ class BytecodeGenerator:
 
                 v = self._allocate_voice(note_val, ev['channel'], ev['time'], features, role)
                 if v:
+                    if v.mod_uses_dedicated:
+                        self._release_modulator(bytecode, self._prev_voice(v))
+                    v.sync_active = False
+                    v.ring_active = False
+                    v.mod_uses_dedicated = False
+                    v.sync_sweep_semitones = 0.0
+                    if v.is_modulator:
+                        v.is_modulator = False
+                        self._disengage_modulation(bytecode, self._next_voice(v))
+                    elif self._next_voice(v).active and (self._next_voice(v).sync_active or self._next_voice(v).ring_active):
+                        self._disengage_modulation(bytecode, self._next_voice(v))
+
                     v.note = note_val
                     v.channel = ev['channel']
                     v.role = role if role else ('melody' if ev['channel'] == self.melody_channel else ('bass' if ev['channel'] == self.bass_channel else ('percussion' if ev['channel'] == 9 else 'harmony')))
@@ -523,9 +611,57 @@ class BytecodeGenerator:
                     base = get_voice_offset(v.index)
                     trig_note = min(95, note_val + 14) if "kick_slide" in features else notes[0]
                     v.kick_slide_notes = [min(95, note_val + 7), note_val] if "kick_slide" in features else []
-                    freq = freq_for_note(trig_note, self.sid_clock)
-                    if freq > 0xFFFF: freq = 0xFFFF
-                    v.wave = wave
+
+                    explicit_override = self.custom_wave_overrides.get(ev['channel'], 0)
+                    wants_sync = ("hard_sync" in features) or ((explicit_override & WAVE_SYNC) != 0)
+                    wants_ring = ((("ring_mod" in features) and not wants_sync) or ((explicit_override & WAVE_RING) != 0))
+                    wants_test = ("test_reset" in features) or ((explicit_override & WAVE_TEST) != 0)
+                    mod = self._prev_voice(v)
+
+                    if not (128 <= prog <= 130) or (explicit_override & (WAVE_SYNC | WAVE_RING)):
+                        if not mod.active and not mod.is_modulator:
+                            if wants_sync or wants_ring:
+                                mod.is_modulator = True
+                                mod.active = False
+                                mod.released = False
+                                mod_base = get_voice_offset(mod.index)
+                                self._emit_reg(bytecode, mod_base + AD_1, 0x00)
+                                self._emit_reg(bytecode, mod_base + SR_1, 0x00)
+                                self._emit_reg(bytecode, mod_base + CTRL_1, WAVE_TEST)
+                                if wants_sync:
+                                    v.sync_active = True
+                                    v.mod_uses_dedicated = True
+                                    v.sync_sweep_semitones = 7.0 if prog in (62, 63) else 12.0
+                                    mod_freq = max(1, min(0xFFFF, freq_for_note(trig_note, self.sid_clock)))
+                                    self._emit_reg(bytecode, mod_base + FREQ_LO_1, mod_freq & 0xFF)
+                                    self._emit_reg(bytecode, mod_base + FREQ_HI_1, (mod_freq >> 8) & 0xFF)
+                                elif wants_ring:
+                                    v.ring_active = True
+                                    v.mod_uses_dedicated = True
+                                    v.ring_mod_offset = 6 if self._is_metallic_ring(prog, ev['channel']) else -12
+                                    mod_note = max(12, min(115, trig_note + v.ring_mod_offset))
+                                    mod_freq = max(1, min(0xFFFF, freq_for_note(mod_note, self.sid_clock)))
+                                    self._emit_reg(bytecode, mod_base + FREQ_LO_1, mod_freq & 0xFF)
+                                    self._emit_reg(bytecode, mod_base + FREQ_HI_1, (mod_freq >> 8) & 0xFF)
+                        elif mod.active and not mod.released and mod.note is not None:
+                            if wants_sync and notes[0] >= mod.note and (notes[0] - mod.note) in (0, 12, 24) and mod.channel != 9:
+                                v.sync_active = True
+                                v.mod_uses_dedicated = False
+                                v.sync_sweep_semitones = 7.0
+                            elif wants_ring and (self._is_metallic_ring(prog, ev['channel']) or (mod.channel != 9 and (notes[0] - mod.note) % 12 in (0, 7))):
+                                v.ring_active = True
+                                v.mod_uses_dedicated = False
+
+                    eff_wave = wave & ~(WAVE_SYNC | WAVE_RING | WAVE_TEST | WAVE_GATE)
+                    if v.sync_active:
+                        eff_wave |= WAVE_SYNC
+                    if v.ring_active:
+                        eff_wave |= WAVE_RING | WAVE_TRI
+                    if v.sync_active:
+                        freq = max(1, min(0xFFFF, freq_for_note(trig_note + v.sync_sweep_semitones, self.sid_clock)))
+                    else:
+                        freq = min(0xFFFF, freq_for_note(trig_note, self.sid_clock))
+                    v.wave = eff_wave
                     v.features = features
                     v.pwm_val = pw
                     v.pwm_dir = 1
@@ -621,10 +757,15 @@ class BytecodeGenerator:
                         update_filter_routing()
 
                     # 3. Trigger
+                    emit_test = v.sync_active or v.ring_active or (wants_test and (self.mode != MODE_MAX_COMPRESSION or self.chip == "6581"))
+                    if emit_test:
+                        self._emit_reg(bytecode, base + CTRL_1, WAVE_TEST)
+                    if v.mod_uses_dedicated:
+                        self._emit_reg(bytecode, get_voice_offset(mod.index) + CTRL_1, 0x00)
                     cmd = 0x90 + (v.index - 1)
                     f_lo = freq & 0xFF
                     f_hi = (freq >> 8) & 0xFF
-                    ctrl_val = wave | WAVE_GATE
+                    ctrl_val = eff_wave | WAVE_GATE
 
                     self.sid_state[base + FREQ_LO_1] = f_lo
                     self.sid_state[base + FREQ_HI_1] = f_hi
@@ -688,17 +829,24 @@ class BytecodeGenerator:
                 if mel_or_bass_active:
                     return None
 
-        best_inactive = None
-        for v in self.voices:
-            if not v.active:
-                if getattr(v, 'channel', None) == channel:
-                    best_inactive = v
-                    break
-                elif best_inactive is None:
-                    best_inactive = v
+        truly_idle = [v for v in self.voices if not v.active and not v.is_modulator]
+        mod_idle = [v for v in self.voices if not v.active and v.is_modulator]
 
-        if best_inactive:
-            chosen = best_inactive
+        chosen = None
+        if truly_idle:
+            if "hard_sync" in features or "ring_mod" in features:
+                clean_pair = [v for v in truly_idle if not self._prev_voice(v).active and not self._prev_voice(v).is_modulator]
+                if clean_pair:
+                    same_ch = [v for v in clean_pair if getattr(v, 'channel', None) == channel]
+                    chosen = same_ch[0] if same_ch else clean_pair[0]
+            if chosen is None:
+                same_ch = [v for v in truly_idle if getattr(v, 'channel', None) == channel]
+                chosen = same_ch[0] if same_ch else truly_idle[0]
+        elif mod_idle:
+            chosen = mod_idle[0]
+
+        if chosen is not None:
+            pass
         else:
             incoming_prio = self._get_priority(note, channel, time, role)
             candidates = []
