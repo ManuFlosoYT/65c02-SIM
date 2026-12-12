@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.28...4.3)
 project(SIM_65C02)
 
 option(BUILD_NSF_RUNNER_ONLY "Build only the minimal headless core for NSF tracing" OFF)
