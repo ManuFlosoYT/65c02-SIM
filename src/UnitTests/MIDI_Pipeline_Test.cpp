@@ -2,6 +2,8 @@
 
 #include "Frontend/GUI/MIDI/MIDIFile.h"
 #include "Frontend/GUI/MIDI/MIDISoundBank.h"
+#include "Frontend/GUI/MIDI/SIDLiveSynthesizer.h"
+#include "Hardware/Audio/SID.h"
 
 namespace {
 
@@ -161,6 +163,177 @@ TEST(MIDIFileTest, PolyphonyCullingRespectsMainTrackPriority) {
     EXPECT_GE(project.tracks[1].notes[0].assignedSidVoice, 0);
     EXPECT_GE(project.tracks[3].notes[0].assignedSidVoice, 0);
     EXPECT_EQ(project.tracks[2].notes[0].assignedSidVoice, -1);
+}
+
+TEST(MIDISoundBankTest, SyncRingTestResetPresetsAndFormatting) {
+    MIDISoundBank::EnsureLoaded();
+
+    const SIDPatchParams tubularBells = MIDISoundBank::GetInstrumentParams(14, 0, 60, 100);
+    EXPECT_EQ(tubularBells.name, "Tubular Bells");
+    EXPECT_EQ(tubularBells.waveMask, SID_WAVE_TRI);
+    EXPECT_EQ(tubularBells.attackDecay, 0x09);
+    EXPECT_EQ(tubularBells.sustainReleaseBase, 0x07);
+    EXPECT_NE(tubularBells.features & static_cast<std::uint32_t>(SIDFeatureFlags::RingMod), 0U);
+    EXPECT_NE(tubularBells.features & static_cast<std::uint32_t>(SIDFeatureFlags::TestReset), 0U);
+
+    const SIDPatchParams synthBrass = MIDISoundBank::GetInstrumentParams(62, 0, 60, 100);
+    EXPECT_EQ(synthBrass.name, "Synth Brass");
+    EXPECT_EQ(synthBrass.waveMask, SID_WAVE_SAW);
+    EXPECT_NE(synthBrass.features & static_cast<std::uint32_t>(SIDFeatureFlags::HardSync), 0U);
+
+    const SIDPatchParams charang = MIDISoundBank::GetInstrumentParams(84, 0, 72, 100);
+    EXPECT_EQ(charang.name, "Synth Lead (Charang)");
+    EXPECT_EQ(charang.waveMask, static_cast<std::uint8_t>(SID_WAVE_SAW | SID_WAVE_PULSE));
+    EXPECT_NE(charang.features & static_cast<std::uint32_t>(SIDFeatureFlags::HardSync), 0U);
+
+    const SIDPatchParams bass = MIDISoundBank::GetInstrumentParams(32, 0, 48, 100);
+    EXPECT_NE(bass.features & static_cast<std::uint32_t>(SIDFeatureFlags::TestReset), 0U);
+
+    const SIDPatchParams cowbell = MIDISoundBank::GetInstrumentParams(0, 9, 56, 110);
+    EXPECT_EQ(cowbell.name, "Cowbell");
+    EXPECT_EQ(cowbell.waveMask, SID_WAVE_TRI);
+    EXPECT_NE(cowbell.features & static_cast<std::uint32_t>(SIDFeatureFlags::RingMod), 0U);
+    EXPECT_NE(cowbell.features & static_cast<std::uint32_t>(SIDFeatureFlags::TestReset), 0U);
+
+    const auto feats = MIDISoundBank::FormatFeatureList(static_cast<std::uint32_t>(SIDFeatureFlags::TestReset));
+    ASSERT_EQ(feats.size(), 1U);
+    EXPECT_EQ(feats[0], "test_reset");
+
+    EXPECT_EQ(MIDISoundBank::FormatWaveformMask(
+                  static_cast<std::uint8_t>(SID_WAVE_TRI | SID_WAVE_SYNC | SID_WAVE_RING | SID_WAVE_TEST)),
+              "TRI+SYNC+RING+TEST");
+}
+
+TEST(SIDLiveSynthesizerTest, HardSyncConfiguresCarrierModulatorAndSweepsDown) {
+    Hardware::SID sid;
+    sid.Reset();
+    SIDLiveSynthesizer synth;
+
+    const SIDPatchParams guitar = MIDISoundBank::GetInstrumentParams(30, 0, 60, 110);
+    const int voiceIdx = synth.AllocateVoice(60, 0, 0.0, guitar.features, MIDITrackRole::Melody, 0, -1);
+    ASSERT_EQ(voiceIdx, 0);
+    synth.TriggerVoiceNoteOn(sid, voiceIdx, 0, 30, 60, 110, 0.0, MIDITrackRole::Melody, 0, -1, 0);
+
+    EXPECT_TRUE(synth.GetVoice(0).syncActive);
+    EXPECT_TRUE(synth.GetVoice(0).modUsesDedicated);
+    EXPECT_NE(synth.GetVoice(0).waveMask & SID_WAVE_SYNC, 0U);
+    EXPECT_EQ(sid.GetRegister(4) & (SID_WAVE_SYNC | SID_WAVE_GATE), SID_WAVE_SYNC | SID_WAVE_GATE);
+
+    EXPECT_TRUE(synth.GetVoice(2).isModulator);
+    EXPECT_FALSE(synth.GetVoice(2).active);
+    EXPECT_EQ(sid.GetRegister(2 * 7 + 5), 0U);
+    EXPECT_EQ(sid.GetRegister(2 * 7 + 6), 0U);
+    EXPECT_EQ(sid.GetRegister(2 * 7 + 4), 0U);
+    const auto modFreq = static_cast<std::uint16_t>(
+        sid.GetRegister(2 * 7 + 0) | (static_cast<std::uint16_t>(sid.GetRegister(2 * 7 + 1)) << 8U));
+    EXPECT_GT(modFreq, 0U);
+    EXPECT_EQ(modFreq, synth.NoteToSIDFreq(60.0));
+
+    const auto initFreq =
+        static_cast<std::uint16_t>(sid.GetRegister(0) | (static_cast<std::uint16_t>(sid.GetRegister(1)) << 8U));
+    EXPECT_EQ(initFreq, synth.NoteToSIDFreq(72.0));
+
+    for (int i = 0; i < 4; ++i) {
+        synth.StepModulationEffects(sid, 0.015, 0);
+    }
+    const auto sweptFreq =
+        static_cast<std::uint16_t>(sid.GetRegister(0) | (static_cast<std::uint16_t>(sid.GetRegister(1)) << 8U));
+    EXPECT_LT(sweptFreq, initFreq);
+}
+
+TEST(SIDLiveSynthesizerTest, RingModSetsTriangleRingAndModulatorOffsets) {
+    {
+        Hardware::SID sid;
+        sid.Reset();
+        SIDLiveSynthesizer synth;
+        synth.TriggerVoiceNoteOn(sid, 0, 0, 81, 60, 100, 0.0, MIDITrackRole::Melody, 0, -1, 0);
+        EXPECT_TRUE(synth.GetVoice(0).ringActive);
+        EXPECT_EQ(sid.GetRegister(4) & (SID_WAVE_RING | SID_WAVE_TRI), SID_WAVE_RING | SID_WAVE_TRI);
+        const auto modFreq = static_cast<std::uint16_t>(
+            sid.GetRegister(2 * 7 + 0) | (static_cast<std::uint16_t>(sid.GetRegister(2 * 7 + 1)) << 8U));
+        EXPECT_EQ(modFreq, synth.NoteToSIDFreq(48.0));
+    }
+    {
+        Hardware::SID sid;
+        sid.Reset();
+        SIDLiveSynthesizer synth;
+        synth.TriggerVoiceNoteOn(sid, 0, 0, 14, 60, 100, 0.0, MIDITrackRole::Melody, 0, -1, 0);
+        EXPECT_TRUE(synth.GetVoice(0).ringActive);
+        EXPECT_EQ(sid.GetRegister(4) & (SID_WAVE_RING | SID_WAVE_TRI), SID_WAVE_RING | SID_WAVE_TRI);
+        const auto modFreq = static_cast<std::uint16_t>(
+            sid.GetRegister(2 * 7 + 0) | (static_cast<std::uint16_t>(sid.GetRegister(2 * 7 + 1)) << 8U));
+        EXPECT_EQ(modFreq, synth.NoteToSIDFreq(66.0));
+    }
+    {
+        Hardware::SID sid;
+        sid.Reset();
+        SIDLiveSynthesizer synth;
+        synth.TriggerVoiceNoteOn(sid, 0, 9, 0, 56, 110, 0.0, MIDITrackRole::Percussion, 0, -1, 0);
+        EXPECT_TRUE(synth.GetVoice(0).ringActive);
+        EXPECT_EQ(sid.GetRegister(4) & (SID_WAVE_RING | SID_WAVE_TRI), SID_WAVE_RING | SID_WAVE_TRI);
+        const auto modFreq = static_cast<std::uint16_t>(
+            sid.GetRegister(2 * 7 + 0) | (static_cast<std::uint16_t>(sid.GetRegister(2 * 7 + 1)) << 8U));
+        EXPECT_EQ(modFreq, synth.NoteToSIDFreq(62.0));
+    }
+}
+
+TEST(SIDLiveSynthesizerTest, StealingModulatorWithDissonantNoteDisengagesCarrierModulation) {
+    {
+        Hardware::SID sid;
+        sid.Reset();
+        SIDLiveSynthesizer synth;
+        synth.TriggerVoiceNoteOn(sid, 0, 0, 30, 60, 110, 0.0, MIDITrackRole::Melody, 0, 1, 0);
+        ASSERT_TRUE(synth.GetVoice(0).syncActive);
+        ASSERT_TRUE(synth.GetVoice(2).isModulator);
+
+        const int bassVoice = synth.AllocateVoice(48, 1, 0.0, 0, MIDITrackRole::Bass, 0, 1);
+        ASSERT_EQ(bassVoice, 1);
+        synth.TriggerVoiceNoteOn(sid, bassVoice, 1, 0, 48, 100, 0.0, MIDITrackRole::Bass, 0, 1, 0);
+
+        const int thirdVoice = synth.AllocateVoice(61, 2, 0.1, 0, MIDITrackRole::Harmony, 0, 1);
+        ASSERT_EQ(thirdVoice, 2);
+        synth.TriggerVoiceNoteOn(sid, thirdVoice, 2, 0, 61, 100, 0.1, MIDITrackRole::Harmony, 0, 1, 0);
+
+        EXPECT_FALSE(synth.GetVoice(0).syncActive);
+        EXPECT_EQ(synth.GetVoice(0).waveMask & SID_WAVE_SYNC, 0U);
+        EXPECT_EQ(sid.GetRegister(4) & SID_WAVE_SYNC, 0U);
+        const auto restoredFreq = static_cast<std::uint16_t>(
+            sid.GetRegister(0) | (static_cast<std::uint16_t>(sid.GetRegister(1)) << 8U));
+        EXPECT_EQ(restoredFreq, synth.NoteToSIDFreq(60.0));
+    }
+    {
+        Hardware::SID sid;
+        sid.Reset();
+        SIDLiveSynthesizer synth;
+        synth.TriggerVoiceNoteOn(sid, 0, 0, 81, 60, 110, 0.0, MIDITrackRole::Melody, 0, 1, 0);
+        ASSERT_TRUE(synth.GetVoice(0).ringActive);
+        ASSERT_TRUE(synth.GetVoice(2).isModulator);
+
+        const int bassVoice = synth.AllocateVoice(48, 1, 0.0, 0, MIDITrackRole::Bass, 0, 1);
+        ASSERT_EQ(bassVoice, 1);
+        synth.TriggerVoiceNoteOn(sid, bassVoice, 1, 0, 48, 100, 0.0, MIDITrackRole::Bass, 0, 1, 0);
+
+        const int thirdVoice = synth.AllocateVoice(61, 2, 0.1, 0, MIDITrackRole::Harmony, 0, 1);
+        ASSERT_EQ(thirdVoice, 2);
+        synth.TriggerVoiceNoteOn(sid, thirdVoice, 2, 0, 61, 100, 0.1, MIDITrackRole::Harmony, 0, 1, 0);
+
+        EXPECT_FALSE(synth.GetVoice(0).ringActive);
+        EXPECT_EQ(synth.GetVoice(0).waveMask & SID_WAVE_RING, 0U);
+        EXPECT_EQ(sid.GetRegister(4) & SID_WAVE_RING, 0U);
+    }
+}
+
+TEST(SIDLiveSynthesizerTest, TestResetClearsOscillatorAccumulatorOnTrigger) {
+    Hardware::SID sid;
+    sid.Reset();
+    SIDLiveSynthesizer synth;
+
+    synth.TriggerVoiceNoteOn(sid, 0, 0, 0, 60, 100, 0.0, MIDITrackRole::Melody, 0, -1, 0);
+    sid.Clock(500U);
+    ASSERT_GT(sid.GetVoice(0).accumulator, 0U);
+
+    synth.TriggerVoiceNoteOn(sid, 0, 0, 32, 48, 100, 0.1, MIDITrackRole::Bass, 0, 0, 0);
+    EXPECT_EQ(sid.GetVoice(0).accumulator, 0U);
 }
 
 }  // namespace
