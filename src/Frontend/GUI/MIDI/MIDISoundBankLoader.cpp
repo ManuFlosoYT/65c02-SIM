@@ -29,7 +29,7 @@ std::uint8_t ParseWaveName(const std::string& waveName) {
     return 0;
 }
 
-std::uint16_t ParseFeatureName(const std::string& featureName) {
+std::uint32_t ParseFeatureName(const std::string& featureName) {
     if (featureName == "pwm_sweep") {
         return FlagBit(SIDFeatureFlags::PWMSweep);
     }
@@ -77,6 +77,9 @@ std::uint16_t ParseFeatureName(const std::string& featureName) {
     }
     if (featureName == "filter_lfo") {
         return FlagBit(SIDFeatureFlags::FilterLFO);
+    }
+    if (featureName == "test_reset") {
+        return FlagBit(SIDFeatureFlags::TestReset);
     }
     return 0;
 }
@@ -147,7 +150,7 @@ bool LoadSoundBankFromJson(const std::string& jsonPath, SoundBankStorage& storag
                 waveMask = SID_WAVE_PULSE;
             }
 
-            std::uint16_t features = 0;
+            std::uint32_t features = 0;
             if (val.contains("features") && val["features"].is_array()) {
                 for (const auto& f : val["features"]) {
                     if (f.is_string()) {
@@ -205,7 +208,7 @@ bool LoadSoundBankFromJson(const std::string& jsonPath, SoundBankStorage& storag
                 waveMask = SID_WAVE_NOISE;
             }
 
-            std::uint16_t features = 0;
+            std::uint32_t features = 0;
             if (val.contains("features") && val["features"].is_array()) {
                 for (const auto& f : val["features"]) {
                     if (f.is_string()) {

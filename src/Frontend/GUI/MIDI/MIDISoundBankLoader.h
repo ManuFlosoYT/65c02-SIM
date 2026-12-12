@@ -16,8 +16,8 @@ struct SoundBankStorage {
     std::vector<WaveformOption> waveformOptions;
 };
 
-inline constexpr std::uint16_t FlagBit(SIDFeatureFlags flag) {
-    return static_cast<std::uint16_t>(flag);
+inline constexpr std::uint32_t FlagBit(SIDFeatureFlags flag) {
+    return static_cast<std::uint32_t>(flag);
 }
 
 inline int RankForDrumClass(const std::string& drumClass) {
@@ -36,6 +36,9 @@ inline int RankForDrumClass(const std::string& drumClass) {
     if (drumClass == "open_hat") {
         return 20;
     }
+    if (drumClass == "cowbell") {
+        return 15;
+    }
     if (drumClass == "closed_hat") {
         return 10;
     }
@@ -44,7 +47,7 @@ inline int RankForDrumClass(const std::string& drumClass) {
 
 inline MelodicPresetInfo MakeMelodicPreset(int startProg, int endProg, std::string name,
                                           std::uint8_t waveMask, std::uint8_t ad, std::uint8_t srBase,
-                                          std::uint16_t pw, std::uint16_t features) {
+                                          std::uint16_t pw, std::uint32_t features) {
     MelodicPresetInfo preset;
     preset.programStart = startProg;
     preset.programEnd = endProg;
@@ -63,7 +66,7 @@ inline MelodicPresetInfo MakeMelodicPreset(int startProg, int endProg, std::stri
 
 inline PercussionKitInfo MakePercussionKit(std::vector<int> notes, std::string name, std::string drumClass,
                                           float maxLen, std::uint8_t waveMask, std::uint8_t ad,
-                                          std::uint8_t srBase, std::uint16_t pw, std::uint16_t features) {
+                                          std::uint8_t srBase, std::uint16_t pw, std::uint32_t features) {
     PercussionKitInfo kit;
     kit.notes = std::move(notes);
     kit.name = std::move(name);
