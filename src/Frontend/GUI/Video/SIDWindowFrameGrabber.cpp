@@ -1,38 +1,24 @@
 #include "Frontend/GUI/Video/SIDWindowFrameGrabber.h"
 
-#include <imgui.h>
-
 #include "Frontend/Control/RecordingController.h"
 #include "Frontend/GL/GLLoader.h"
+#include "Frontend/GUI/Video/VideoRenderSurface.h"
 
 namespace GUI {
 
-void SIDWindowFrameGrabber::CaptureSIDWindow(Control::AppState& state) {
+void SIDWindowFrameGrabber::CaptureSIDWindow(VideoRenderSurface& surface, ImVec2 pos, ImVec2 size) {
     constexpr int kCaptureW = Control::RecordingController::kSidCaptureWidth;
     constexpr int kCaptureH = Control::RecordingController::kSidCaptureHeight;
+
+    if (size.x <= 0.0F || size.y <= 0.0F) {
+        return;
+    }
 
     GLint prevFBO = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFBO);
 
-    if (state.render.sidFBO == 0) {
-        glGenTextures(1, &state.render.sidTexture);
-        glBindTexture(GL_TEXTURE_2D, state.render.sidTexture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, kCaptureW, kCaptureH, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
-
-        glGenFramebuffers(1, &state.render.sidFBO);
-        glBindFramebuffer(GL_FRAMEBUFFER, state.render.sidFBO);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, state.render.sidTexture, 0);
-        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFBO));
-    }
-
-    const float windowX = state.render.sidWindowPos[0];
-    const float windowY = state.render.sidWindowPos[1];
-    const float windowW = state.render.sidWindowSize[0];
-    const float windowH = state.render.sidWindowSize[1];
-
-    if (windowW <= 0.0F || windowH <= 0.0F) {
+    surface.EnsureSIDCaptureTarget(kCaptureW, kCaptureH);
+    if (surface.SidFBO() == 0U) {
         return;
     }
 
@@ -40,19 +26,19 @@ void SIDWindowFrameGrabber::CaptureSIDWindow(Control::AppState& state) {
     const int screenHeightPixels = static_cast<int>(imguiIO.DisplaySize.y * imguiIO.DisplayFramebufferScale.y);
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, state.render.sidFBO);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, surface.SidFBO());
 
     const float scaleX = imguiIO.DisplayFramebufferScale.x;
     const float scaleY = imguiIO.DisplayFramebufferScale.y;
 
-    const int srcX0 = static_cast<int>(windowX * scaleX);
-    const int srcY0 = screenHeightPixels - static_cast<int>((windowY + windowH) * scaleY);
-    const int srcX1 = static_cast<int>((windowX + windowW) * scaleX);
-    const int srcY1 = screenHeightPixels - static_cast<int>(windowY * scaleY);
+    const int srcX0 = static_cast<int>(pos.x * scaleX);
+    const int srcY0 = screenHeightPixels - static_cast<int>((pos.y + size.y) * scaleY);
+    const int srcX1 = static_cast<int>((pos.x + size.x) * scaleX);
+    const int srcY1 = screenHeightPixels - static_cast<int>(pos.y * scaleY);
 
     const float targetW = static_cast<float>(kCaptureW);
     const float targetH = static_cast<float>(kCaptureH);
-    const float winAR = windowW / windowH;
+    const float winAR = size.x / size.y;
     const float targetAR = targetW / targetH;
 
     int drawW = 0;
@@ -78,10 +64,6 @@ void SIDWindowFrameGrabber::CaptureSIDWindow(Control::AppState& state) {
                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
 
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFBO));
-}
-
-void CaptureSIDWindow(Control::AppState& state) {
-    SIDWindowFrameGrabber::CaptureSIDWindow(state);
 }
 
 }  // namespace GUI

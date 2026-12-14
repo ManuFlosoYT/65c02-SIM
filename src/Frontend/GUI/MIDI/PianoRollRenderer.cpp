@@ -1,6 +1,6 @@
 #include "Frontend/GUI/MIDI/PianoRollRenderer.h"
+#include "Frontend/GUI/MIDI/MIDIProjectSession.h"
 #include "Frontend/GUI/MIDI/MIDISoundBank.h"
-#include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
 #include "Frontend/GUI/MIDI/PianoRollController.h"
 #include "Frontend/GUI/Style/Style.h"
 
@@ -242,19 +242,16 @@ void RenderVelocityLane(ImDrawList* dl, const PianoRollController& controller, c
 
 } // namespace
 
-void PianoRollRenderer::Render(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
-                               const MIDIProject& project, std::size_t selectedTrackIndex, double playheadBeats) {
+void RenderPianoRoll(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
+                     const MIDIProjectSession& session, double playheadBeats) {
+    const MIDIProject& project = session.GetProject();
     if (dl == nullptr || project.tracks.empty()) {
         return;
     }
-    const std::size_t safeIdx = selectedTrackIndex < project.tracks.size() ? selectedTrackIndex : 0U;
+    const std::size_t safeIdx =
+        session.GetSelectedTrackIndex() < project.tracks.size() ? session.GetSelectedTrackIndex() : 0U;
     const auto& activeTrack = project.tracks.at(safeIdx);
-
-    int mainCh = -1;
-    int bassCh = -1;
-    MIDIVoiceAllocator::DetectProjectChannels(project, mainCh, bassCh);
-    const MIDITrackRole activeRole = MIDIVoiceAllocator::ResolveTrackRole(
-        activeTrack.isMainTrack ? MIDITrackRole::Melody : activeTrack.role, activeTrack.channel, mainCh, bassCh);
+    const MIDITrackRole activeRole = session.GetEffectiveTrackRole(safeIdx);
 
     dl->AddRectFilled(layout.canvasOrigin,
                       ImVec2(layout.canvasOrigin.x + PIANO_ROLL_KEYBOARD_WIDTH,
@@ -272,6 +269,12 @@ void PianoRollRenderer::Render(ImDrawList* dl, const PianoRollController& contro
     RenderRuler(dl, controller, layout, project, playheadX, startBeatVis, endBeatVis);
     RenderKeyboard(dl, controller, layout, activeTrack);
     RenderVelocityLane(dl, controller, layout, activeTrack, playheadX);
+
+    if (const auto& tip = controller.GetPendingTooltip(); tip.has_value()) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted(tip->c_str());
+        ImGui::EndTooltip();
+    }
 }
 
 } // namespace GUI::MIDI

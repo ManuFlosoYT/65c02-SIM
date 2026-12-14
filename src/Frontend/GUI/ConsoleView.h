@@ -4,9 +4,9 @@
 
 #include "Hardware/Core/Console.h"
 
-namespace Control {
-struct AppState;
-}  // namespace Control
+namespace Backend {
+class IEmulatorBackend;
+}  // namespace Backend
 
 namespace GUI {
 
@@ -17,8 +17,8 @@ struct ConsoleViewState {
     std::string copyBuffer;
 };
 
-void PasteClipboardToBackend(Control::AppState& state);
-void HandleConsoleInput(Control::AppState& state);
-void DrawConsoleView(Control::AppState& state, ConsoleViewState& viewState);
+void PasteClipboardToBackend(Backend::IEmulatorBackend* backend);
+void HandleConsoleInput(Backend::IEmulatorBackend* backend);
+void DrawConsoleView(Backend::IEmulatorBackend* backend, float uiScale, ConsoleViewState& viewState);
 
 }  // namespace GUI

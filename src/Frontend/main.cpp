@@ -5,10 +5,11 @@
 #include <string_view>
 
 #include "Frontend/CliArgsParser.h"
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/FrontendApplication.h"
 #include "Frontend/HeadlessRunner.h"
-#include "Frontend/Platform/PlatformAppRuntime.h"
 #include "Frontend/Platform/PlatformUtils.h"
+#include "Frontend/PlatformBootstrap.h"
 #include "Hardware/Core/Logger.h"
 
 namespace {
@@ -54,12 +55,11 @@ int main(int argc, char* argv[]) {
 
     const Frontend::Args& args = parseResult.args;
     ConfigureLogger(args);
-    Frontend::Platform::ConfigureHeadlessServices();
+    Frontend::PlatformBootstrap::ConfigureHeadlessServices();
 
     if (args.headless) {
-        constexpr int kSidSampleRate = 48000;
-        const int ret = Frontend::HeadlessRunner::Run(args, kSidSampleRate);
-        Frontend::Platform::ShutdownPlatformServices();
+        const int ret = Frontend::HeadlessRunner::Run(args, Control::kDefaultSidSampleRate);
+        Frontend::PlatformBootstrap::ShutdownServices();
         return ret;
     }
 

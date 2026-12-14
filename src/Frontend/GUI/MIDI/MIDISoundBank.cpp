@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -420,6 +421,24 @@ std::vector<std::string> MIDISoundBank::FormatFeatureList(std::uint32_t features
         list.emplace_back("test_reset");
     }
     return list;
+}
+
+DecodedPatchInfo MIDISoundBank::DecodePatchInfo(const SIDPatchParams& patch) noexcept {
+    DecodedPatchInfo info;
+    info.attack = static_cast<std::uint8_t>((patch.attackDecay >> 4U) & 0x0FU);
+    info.decay = static_cast<std::uint8_t>(patch.attackDecay & 0x0FU);
+    info.sustain = static_cast<std::uint8_t>((patch.effectiveSustainRelease >> 4U) & 0x0FU);
+    info.release = static_cast<std::uint8_t>(patch.effectiveSustainRelease & 0x0FU);
+    info.pulseDutyPct = (static_cast<float>(patch.pulseWidth & 0x0FFFU) / 4095.0F) * 100.0F;
+    return info;
+}
+
+std::string MIDISoundBank::FormatPatchSummary(const SIDPatchParams& patch) {
+    const DecodedPatchInfo decoded = DecodePatchInfo(patch);
+    const std::string waveBadge = FormatWaveformMask(patch.waveMask);
+    return std::format("Wave: [{}]  ADSR: {:X}/{:X}/{:X}/{:X}  PW: 0x{:03X} ({:.1f}%)",
+                       waveBadge, decoded.attack, decoded.decay, decoded.sustain, decoded.release,
+                       patch.pulseWidth, decoded.pulseDutyPct);
 }
 
 }  // namespace GUI::MIDI

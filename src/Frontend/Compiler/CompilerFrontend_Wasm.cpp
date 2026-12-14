@@ -15,19 +15,13 @@ CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType /*type*/,
     return res;
 }
 
-int CompilerFrontend::RunCommand(const std::string& /*cmd*/, std::string& output) {
+int CompilerFrontend::RunCommand(const std::string& /*cmd*/,
+                                 std::string& output,
+                                 const std::filesystem::path& /*workingDir*/) {
     output = "Compiler is not available in WebAssembly builds.\n";
     return -1;
 }
 
 bool CompilerFrontend::LoadELF(Control::SymbolTable& /*table*/, const std::string& /*elfPath*/) {
     return false;
-}
-
-std::string CompilerFrontend::GenerateLinkerScript(const std::string& /*code*/) {
-    return {};
-}
-
-std::string CompilerFrontend::GenerateAppLinkerScript() {
-    return {};
 }

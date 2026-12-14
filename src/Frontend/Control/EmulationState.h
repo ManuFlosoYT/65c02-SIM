@@ -8,6 +8,8 @@
 
 namespace Control {
 
+inline constexpr int kDefaultSidSampleRate = 48000;
+
 struct ROMState {
     std::string bin;
     bool loaded = false;
@@ -31,6 +33,22 @@ enum class VideoFormat : std::uint8_t { MKV, MP4 };
 enum class AudioFormat : std::uint8_t { WAV, FLAC, OPUS };
 
 struct RecordingSettings {
+    RecordingType type = RecordingType::Audio;
+    VideoFormat format = VideoFormat::MKV;
+    AudioFormat audioFormat = AudioFormat::WAV;
+    bool recordRaw = true;
+    bool recordProcessed = true;
+};
+
+struct MediaExportConfig {
+    std::string filename;
+    int rawWidth = 0;
+    int rawHeight = 0;
+    int processedWidth = 0;
+    int processedHeight = 0;
+    int sampleRate = kDefaultSidSampleRate;
+    int channels = 1;
+    int bitDepth = 16;
     RecordingType type = RecordingType::Audio;
     VideoFormat format = VideoFormat::MKV;
     AudioFormat audioFormat = AudioFormat::WAV;

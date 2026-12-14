@@ -8,9 +8,10 @@
 #include <unordered_set>
 
 #include "Frontend/Compiler/CompilerVFS.h"
-#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/IDEState.h"
 #include "Frontend/Control/SDKCatalogScanner.h"
 #include "Frontend/Control/SDKInstaller.h"
+#include "Frontend/Control/UIModalState.h"
 #include "Hardware/Core/Logger.h"
 
 namespace Control {
@@ -68,11 +69,11 @@ void AppendHeadersFromDirs(const std::array<std::filesystem::path, 6>& dirs,
 
 }  // namespace
 
-void SDKManager::CheckSDKStatus(AppState& state) {
+void SDKManager::CheckSDKStatus(SDKState& sdk) {
     if (!SDKInstaller::IsInstalled()) {
         Core::Logger::Info("SDKManager: SDK folder missing. Performing initial extraction...");
         SDKInstaller::ExtractBundledSDK();
-        SDKCatalogScanner::ScanExtractedSDK(state.sdk);
+        SDKCatalogScanner::ScanExtractedSDK(sdk);
         return;
     }
 
@@ -83,12 +84,18 @@ void SDKManager::CheckSDKStatus(AppState& state) {
         Core::Logger::Info("SDKManager: SDK version mismatch (Extracted: {}, Current: {}). Queuing update popup...",
                            extractedVersion.empty() ? "None" : extractedVersion,
                            currentVersion);
-        state.sdk.showUpdatePopup = true;
-        state.sdk.extractedVersion = extractedVersion;
+        sdk.showUpdatePopup = true;
+        sdk.extractedVersion = extractedVersion;
     } else {
         Core::Logger::Info("SDKManager: SDK is up to date (Version: {})", currentVersion);
-        SDKCatalogScanner::ScanExtractedSDK(state.sdk);
+        SDKCatalogScanner::ScanExtractedSDK(sdk);
     }
+}
+
+void SDKManager::ReinstallSDK(SDKState& sdk) {
+    DeleteSDK();
+    ExtractBundledSDK();
+    ScanExtractedSDK(sdk);
 }
 
 void SDKManager::ExtractBundledSDK() {
@@ -99,8 +106,12 @@ void SDKManager::DeleteSDK() {
     SDKInstaller::DeleteSDK();
 }
 
-void SDKManager::ScanExtractedSDK(AppState& state) {
-    SDKCatalogScanner::ScanExtractedSDK(state.sdk);
+void SDKManager::ScanExtractedSDK(SDKState& sdk) {
+    SDKCatalogScanner::ScanExtractedSDK(sdk);
+}
+
+bool SDKManager::LoadWebCatalogJson(SDKState& /*sdk*/, std::span<const uint8_t> /*jsonBytes*/) {
+    return false;
 }
 
 std::string SDKManager::ResolveLibPath(const std::string& lib) {

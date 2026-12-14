@@ -1,16 +1,19 @@
 #pragma once
 
+namespace Backend {
+struct BackendErrorState;
+}  // namespace Backend
+
 namespace Control {
-struct AppState;
-class SessionController;
+class BackendLifecycleController;
 }  // namespace Control
 
 namespace GUI {
 
-void DrawBackendErrorPopup(Control::AppState& state, Control::SessionController& session);
+void DrawBackendErrorPopup(Backend::BackendErrorState& errorState,
+                           Control::BackendLifecycleController& lifecycle,
+                           int cachedSidSampleRate,
+                           float uiScale,
+                           bool& requestExit);
 
 }  // namespace GUI
-
-namespace Frontend {
-using GUI::DrawBackendErrorPopup;
-}  // namespace Frontend

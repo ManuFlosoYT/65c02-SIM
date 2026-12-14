@@ -6,7 +6,6 @@
 #include <array>
 
 #include "Backend/IEmulatorBackend.h"
-#include "Frontend/Control/AppState.h"
 #include "Frontend/GUI/Debugger/DebugExecutionController.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
 
@@ -80,7 +79,7 @@ void DrawMemoryRow(Backend::IEmulatorBackend& backend,
 }  // namespace
 
 void DebuggerPanel::DrawCPURegisters(DebuggerContext& ctx) {
-    Backend::IEmulatorBackend& backend = *ctx.state.backend;
+    Backend::IEmulatorBackend& backend = *ctx.backend;
     const Hardware::CPU& cpu = backend.GetCPU();
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
     ImGui::TextUnformatted("CPU Registers");
@@ -122,20 +121,16 @@ void DebuggerPanel::DrawCPURegisters(DebuggerContext& ctx) {
 }
 
 void DebuggerPanel::DrawMemoryEditor(DebuggerContext& ctx) {
-    Control::AppState& state = ctx.state;
-    Hardware::Bus& bus = state.backend->GetMem();
-    if (!state.backend->IsPaused() && state.debugger.heatmapEnabled) {
-        const float dt = ImGui::GetIO().DeltaTime;
-        const auto decay = static_cast<uint8_t>(std::clamp(static_cast<int>(255.0F * dt / 0.8F), 1, 255));
-        bus.DecayHeatmap(decay);
+    Hardware::Bus& bus = ctx.backend->GetMem();
+    if (heatmapEnabled_) {
+        DebugExecutionController::DecayHeatmap(*ctx.backend, ImGui::GetIO().DeltaTime);
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
     ImGui::TextUnformatted("Memory Editor (0x0000-0xFFFF)");
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    ImGui::Checkbox("Heatmap", &state.debugger.heatmapEnabled);
-    heatmapEnabled_ = state.debugger.heatmapEnabled;
+    ImGui::Checkbox("Heatmap", &heatmapEnabled_);
     if (heatmapEnabled_) {
         ImGui::SameLine();
         ImGui::TextDisabled("|");
@@ -161,12 +156,12 @@ void DebuggerPanel::DrawMemoryEditor(DebuggerContext& ctx) {
             }
             ImGui::TableHeadersRow();
 
-            const uint16_t pc = state.backend->GetCPU().PC;
+            const uint16_t pc = ctx.backend->GetCPU().PC;
             ImGuiListClipper clipper;
             clipper.Begin((0xFFFF + 1) / 16);
             while (clipper.Step()) {
                 for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
-                    DrawMemoryRow(*state.backend, bus, row, pc, heatmapEnabled_, ctx.uiScale);
+                    DrawMemoryRow(*ctx.backend, bus, row, pc, heatmapEnabled_, ctx.uiScale);
                 }
             }
             ImGui::EndTable();
@@ -176,7 +171,7 @@ void DebuggerPanel::DrawMemoryEditor(DebuggerContext& ctx) {
 }
 
 void DebuggerPanel::DrawTools(DebuggerContext& ctx) {
-    Backend::IEmulatorBackend& backend = *ctx.state.backend;
+    Backend::IEmulatorBackend& backend = *ctx.backend;
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
     ImGui::TextUnformatted("Tools");
     ImGui::PopStyleColor();
@@ -199,7 +194,7 @@ void DebuggerPanel::DrawTools(DebuggerContext& ctx) {
 }
 
 void DebuggerPanel::Draw(DebuggerContext& ctx) {
-    if (!ctx.state.backend) {
+    if (!ctx.backend) {
         return;
     }
     DrawCPURegisters(ctx);

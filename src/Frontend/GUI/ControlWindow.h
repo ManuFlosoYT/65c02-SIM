@@ -2,36 +2,57 @@
 
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
 
+namespace Backend {
+class IEmulatorBackend;
+}  // namespace Backend
+
 namespace Control {
-struct AppState;
+struct EmulationState;
+struct RenderState;
+struct ROMState;
+struct ScriptState;
 class RecordingController;
-class SessionController;
-class SettingsController;
+class RomCartridgeController;
 }  // namespace Control
 
 namespace GUI {
 
-class DebuggerHost;
-
 class ControlPanel {
 public:
-    void Draw(Control::AppState& state,
-              Control::SessionController& session,
-              Control::SettingsController& settings,
+    void Draw(Backend::IEmulatorBackend* backend,
+              Control::ROMState& rom,
+              Control::EmulationState& emulation,
+              const Control::ScriptState& script,
+              Control::RomCartridgeController& romCartridge,
               Control::RecordingController& recording,
-              DebuggerHost& debuggerHost,
+              const Control::RenderState& render,
               const WindowSlot& slot);
 
-private:
-    void DrawButtonBar(Control::AppState& state,
-                       Control::SessionController& session,
-                       Control::RecordingController& recording);
-    void DrawPlaybackControls(Control::AppState& state, Control::RecordingController& recording);
-    void DrawRecordingControls(Control::AppState& state, Control::RecordingController& recording);
-    void DrawRecordingConfigPopup(Control::AppState& state);
-    void DrawTargetIPS(Control::AppState& state);
-    void DrawIPSSection(Control::AppState& state);
+    [[nodiscard]] bool ConsumeOpenSettingsRequest() noexcept;
 
+private:
+    void DrawButtonBar(Backend::IEmulatorBackend* backend,
+                       const Control::ROMState& rom,
+                       Control::EmulationState& emulation,
+                       const Control::ScriptState& script,
+                       Control::RomCartridgeController& romCartridge,
+                       Control::RecordingController& recording,
+                       float uiScale);
+    void DrawPlaybackControls(Backend::IEmulatorBackend* backend,
+                              const Control::ROMState& rom,
+                              Control::EmulationState& emulation,
+                              const Control::ScriptState& script,
+                              Control::RecordingController& recording);
+    void DrawRecordingControls(Backend::IEmulatorBackend* backend,
+                               const Control::ROMState& rom,
+                               Control::EmulationState& emulation,
+                               Control::RecordingController& recording);
+    void DrawRecordingConfigPopup(Control::EmulationState& emulation, Control::RecordingController& recording);
+    void DrawTargetIPS(Backend::IEmulatorBackend* backend, Control::EmulationState& emulation, float uiScale);
+    void DrawIPSSection(Backend::IEmulatorBackend* backend, Control::EmulationState& emulation, float uiScale);
+
+    Backend::IEmulatorBackend* latestBackend_ = nullptr;
+    bool openSettingsRequested_ = false;
     int currentUnit_ = 0;
     int lastIPS_ = -1;
     double displayValue_ = 1.0;

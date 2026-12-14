@@ -1,8 +1,5 @@
 #include "Frontend/GUI/MIDI/PianoRollController.h"
-#include "Frontend/GUI/MIDI/MIDIAudioEngine.h"
 #include "Frontend/GUI/MIDI/MIDIProjectSession.h"
-#include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
-#include "Backend/IEmulatorBackend.h"
 
 #include <algorithm>
 #include <array>
@@ -16,10 +13,6 @@ namespace {
 
 bool PointInRect(const ImVec2& p, const ImVec2& rMin, const ImVec2& rMax) noexcept {
     return p.x >= rMin.x && p.x <= rMax.x && p.y >= rMin.y && p.y <= rMax.y;
-}
-
-Hardware::SIDModel ResolveChipModel(const Backend::IEmulatorBackend* backend) {
-    return backend != nullptr ? backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
 }
 
 } // namespace
@@ -153,20 +146,25 @@ void PianoRollController::HandleWheelAndPan(const PianoRollLayout& layout, bool 
 }
 
 void PianoRollController::BeginLeftMouseAction(const PianoRollLayout& layout, MIDIProjectSession& session,
-                                                 MIDIAudioEngine& audioEngine, Backend::IEmulatorBackend* backend,
+                                                 Hardware::SIDModel chipModel,
+                                                 const PianoRollAudioCallbacks& audioCallbacks,
                                                  MIDITrack& activeTrack, MIDITrackRole activeRole, const ImGuiIO& io,
                                                  const ImVec2& mousePos) {
     if (PointInRect(mousePos, layout.rulerMin, layout.rulerMax)) {
         dragMode_ = DragMode::ScrubTimeline;
-        audioEngine.SetPlayheadBeats(SnapBeatValue(ScreenXToBeat(mousePos.x, layout), snapBeats_));
+        if (audioCallbacks.setPlayheadBeats) {
+            audioCallbacks.setPlayheadBeats(SnapBeatValue(ScreenXToBeat(mousePos.x, layout), snapBeats_));
+        }
         return;
     }
     if (PointInRect(mousePos, layout.keysMin, layout.keysMax)) {
         dragMode_ = DragMode::PianoKeyAudition;
         const int pitch = ScreenYToPitch(mousePos.y, layout);
         lastAuditionedPitch_ = pitch;
-        audioEngine.TriggerAuditionNote(backend, activeTrack.channel, activeTrack.program, pitch, 108,
-                                        activeTrack.customWaveOverride, activeRole);
+        if (audioCallbacks.triggerAuditionNote) {
+            audioCallbacks.triggerAuditionNote(activeTrack.channel, activeTrack.program, pitch, 108,
+                                               activeTrack.customWaveOverride, activeRole);
+        }
         return;
     }
     if (PointInRect(mousePos, layout.velMin, layout.velMax)) {
@@ -201,8 +199,10 @@ void PianoRollController::BeginLeftMouseAction(const PianoRollLayout& layout, MI
             dragMode_ = DragMode::ResizeNote;
         } else {
             dragMode_ = DragMode::MoveNote;
-            audioEngine.TriggerAuditionNote(backend, activeTrack.channel, activeTrack.program, hitNote.pitch,
-                                            hitNote.velocity, activeTrack.customWaveOverride, activeRole);
+            if (audioCallbacks.triggerAuditionNote) {
+                audioCallbacks.triggerAuditionNote(activeTrack.channel, activeTrack.program, hitNote.pitch,
+                                                   hitNote.velocity, activeTrack.customWaveOverride, activeRole);
+            }
         }
         return;
     }
@@ -232,25 +232,31 @@ void PianoRollController::BeginLeftMouseAction(const PianoRollLayout& layout, MI
     lastAuditionedPitch_ = newNote.pitch;
     activeTrack.notes.push_back(newNote);
 
-    session.RecomputeAllocation(ResolveChipModel(backend));
-    audioEngine.TriggerAuditionNote(backend, activeTrack.channel, activeTrack.program, clickPitch, 100,
-                                    activeTrack.customWaveOverride, activeRole);
+    session.RecomputeAllocation(chipModel);
+    if (audioCallbacks.triggerAuditionNote) {
+        audioCallbacks.triggerAuditionNote(activeTrack.channel, activeTrack.program, clickPitch, 100,
+                                           activeTrack.customWaveOverride, activeRole);
+    }
     dragMode_ = DragMode::CreateNote;
     session.SetStatusLog(std::format("Placed note {} ({}) at beat {:.2f}", PitchToNoteName(clickPitch),
                                      clickPitch, newNote.startBeat));
 }
 
-void PianoRollController::UpdateActiveDrag(const PianoRollLayout& layout, MIDIAudioEngine& audioEngine,
-                                           Backend::IEmulatorBackend* backend, MIDITrack& activeTrack,
+void PianoRollController::UpdateActiveDrag(const PianoRollLayout& layout,
+                                           const PianoRollAudioCallbacks& audioCallbacks, MIDITrack& activeTrack,
                                            MIDITrackRole activeRole, const ImVec2& mousePos) {
     if (dragMode_ == DragMode::ScrubTimeline) {
-        audioEngine.SetPlayheadBeats(SnapBeatValue(ScreenXToBeat(mousePos.x, layout), snapBeats_));
+        if (audioCallbacks.setPlayheadBeats) {
+            audioCallbacks.setPlayheadBeats(SnapBeatValue(ScreenXToBeat(mousePos.x, layout), snapBeats_));
+        }
     } else if (dragMode_ == DragMode::PianoKeyAudition) {
         const int pitch = ScreenYToPitch(mousePos.y, layout);
         if (pitch != lastAuditionedPitch_) {
             lastAuditionedPitch_ = pitch;
-            audioEngine.TriggerAuditionNote(backend, activeTrack.channel, activeTrack.program, pitch, 108,
-                                            activeTrack.customWaveOverride, activeRole);
+            if (audioCallbacks.triggerAuditionNote) {
+                audioCallbacks.triggerAuditionNote(activeTrack.channel, activeTrack.program, pitch, 108,
+                                                   activeTrack.customWaveOverride, activeRole);
+            }
         }
     } else if (dragMode_ == DragMode::CreateNote || dragMode_ == DragMode::ResizeNote) {
         for (auto& note : activeTrack.notes) {
@@ -272,8 +278,10 @@ void PianoRollController::UpdateActiveDrag(const PianoRollLayout& layout, MIDIAu
                 note.pitch = curPitch;
                 if (curPitch != lastAuditionedPitch_) {
                     lastAuditionedPitch_ = curPitch;
-                    audioEngine.TriggerAuditionNote(backend, activeTrack.channel, activeTrack.program, curPitch,
-                                                    note.velocity, activeTrack.customWaveOverride, activeRole);
+                    if (audioCallbacks.triggerAuditionNote) {
+                        audioCallbacks.triggerAuditionNote(activeTrack.channel, activeTrack.program, curPitch,
+                                                           note.velocity, activeTrack.customWaveOverride, activeRole);
+                    }
                 }
                 break;
             }
@@ -301,34 +309,33 @@ void PianoRollController::UpdateActiveDrag(const PianoRollLayout& layout, MIDIAu
                 note.velocity = newVel;
                 const int sustainNib = std::clamp(4 + ((newVel * 11) / 127), 4, 15);
                 const int cutoffHz = 280 + ((newVel * 3200) / 127);
-                ImGui::BeginTooltip();
-                const std::string tip =
-                    std::format("Velocity: {} | SID Sustain: 0x{:X} | Filter Cutoff: ~{} Hz", newVel, sustainNib,
-                                cutoffHz);
-                ImGui::TextUnformatted(tip.c_str());
-                ImGui::EndTooltip();
+                pendingTooltip_ = std::format("Velocity: {} | SID Sustain: 0x{:X} | Filter Cutoff: ~{} Hz",
+                                              newVel, sustainNib, cutoffHz);
             }
         }
     }
 }
 
-void PianoRollController::FinishDrag(MIDIProjectSession& session, MIDIAudioEngine& audioEngine,
-                                     Backend::IEmulatorBackend* backend) {
+void PianoRollController::FinishDrag(MIDIProjectSession& session, Hardware::SIDModel chipModel,
+                                     const PianoRollAudioCallbacks& audioCallbacks) {
     if (dragMode_ == DragMode::CreateNote || dragMode_ == DragMode::MoveNote ||
         dragMode_ == DragMode::PianoKeyAudition) {
-        audioEngine.ReleaseAuditionNote(backend);
+        if (audioCallbacks.releaseAuditionNote) {
+            audioCallbacks.releaseAuditionNote();
+        }
     }
     if (dragMode_ == DragMode::CreateNote || dragMode_ == DragMode::MoveNote ||
         dragMode_ == DragMode::ResizeNote) {
-        session.RecomputeAllocation(ResolveChipModel(backend));
+        session.RecomputeAllocation(chipModel);
     }
     dragMode_ = DragMode::None;
     lastAuditionedPitch_ = -1;
 }
 
 void PianoRollController::HandleInteraction(const PianoRollLayout& layout, MIDIProjectSession& session,
-                                            MIDIAudioEngine& audioEngine, Backend::IEmulatorBackend* backend,
-                                            bool canvasHovered) {
+                                            Hardware::SIDModel chipModel,
+                                            const PianoRollAudioCallbacks& audioCallbacks, bool canvasHovered) {
+    pendingTooltip_.reset();
     auto& project = session.GetProject();
     if (project.tracks.empty()) {
         return;
@@ -337,17 +344,13 @@ void PianoRollController::HandleInteraction(const PianoRollLayout& layout, MIDIP
         session.GetSelectedTrackIndex() < project.tracks.size() ? session.GetSelectedTrackIndex() : 0U;
     auto& activeTrack = project.tracks.at(trackIdx);
 
-    int mainCh = -1;
-    int bassCh = -1;
-    MIDIVoiceAllocator::DetectProjectChannels(project, mainCh, bassCh);
-    const MIDITrackRole activeRole = MIDIVoiceAllocator::ResolveTrackRole(
-        activeTrack.isMainTrack ? MIDITrackRole::Melody : activeTrack.role, activeTrack.channel, mainCh, bassCh);
+    const MIDITrackRole activeRole = session.GetEffectiveTrackRole(trackIdx);
 
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mousePos = io.MousePos;
 
     if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        BeginLeftMouseAction(layout, session, audioEngine, backend, activeTrack, activeRole, io, mousePos);
+        BeginLeftMouseAction(layout, session, chipModel, audioCallbacks, activeTrack, activeRole, io, mousePos);
     }
 
     if (canvasHovered && PointInRect(mousePos, layout.gridMin, layout.gridMax) &&
@@ -358,17 +361,17 @@ void PianoRollController::HandleInteraction(const PianoRollLayout& layout, MIDIP
         if (hitIdx < activeTrack.notes.size()) {
             session.PushUndoState();
             activeTrack.notes.erase(activeTrack.notes.begin() + static_cast<std::ptrdiff_t>(hitIdx));
-            session.RecomputeAllocation(ResolveChipModel(backend));
+            session.RecomputeAllocation(chipModel);
             session.SetStatusLog("Deleted note.");
         }
     }
 
     if (dragMode_ != DragMode::None && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        UpdateActiveDrag(layout, audioEngine, backend, activeTrack, activeRole, mousePos);
+        UpdateActiveDrag(layout, audioCallbacks, activeTrack, activeRole, mousePos);
     }
 
     if (dragMode_ != DragMode::None && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        FinishDrag(session, audioEngine, backend);
+        FinishDrag(session, chipModel, audioCallbacks);
     }
 }
 

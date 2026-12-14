@@ -20,19 +20,9 @@ enum class DebuggerMode : std::uint8_t {
     MemoryScanner = 9
 };
 
-struct NetworkSnifferState {
-    int filterDirection = 0;  // 0=All, 1=TX, 2=RX, 3=NetTX, 4=NetRX packet filter
-    int selectedPacketIndex = -1;
-    char searchFilter[64] = "";
-    bool autoScroll = true;
-    bool paused = false;
-    bool aciaBridgeEnabled = false;
-};
-
 struct DebuggerState {
     bool open = false;
     DebuggerMode mode = DebuggerMode::Settings;
-    bool heatmapEnabled = true;
 };
 
 struct UpdateState {

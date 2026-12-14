@@ -1,4 +1,5 @@
 #include "Frontend/GUI/MIDI/MIDIProjectSession.h"
+#include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,7 @@ void MIDIProjectSession::PushUndoState() {
 }
 
 double MIDIProjectSession::RecomputeAllocation(Hardware::SIDModel chipModel) {
+    ++projectRevision_;
     MIDIFile::ComputeVoicePreviewAllocation(project_, chipModel);
     const double totalBeats = std::max(16.0, std::ceil(project_.GetTotalDurationBeats() / 4.0) * 4.0);
     if (onLoopRegionChanged_) {
@@ -240,6 +242,59 @@ bool MIDIProjectSession::SaveToFile(const std::string& filePath) {
     }
     statusLog_ = "Failed to save MIDI: " + err;
     return false;
+}
+
+void MIDIProjectSession::EnsureChannelRolesCached() const {
+    if (cachedChannelRoles_.revision == projectRevision_ &&
+        cachedChannelRoles_.trackRoles.size() == project_.tracks.size()) {
+        return;
+    }
+    MIDIVoiceAllocator::DetectProjectChannels(project_, cachedChannelRoles_.mainChannel,
+                                              cachedChannelRoles_.bassChannel);
+    cachedChannelRoles_.trackRoles.resize(project_.tracks.size());
+    for (std::size_t idx = 0; idx < project_.tracks.size(); ++idx) {
+        const auto& track = project_.tracks.at(idx);
+        const auto roleHint = track.isMainTrack ? MIDITrackRole::Melody : track.role;
+        cachedChannelRoles_.trackRoles.at(idx) = MIDIVoiceAllocator::ResolveTrackRole(
+            roleHint, track.channel, cachedChannelRoles_.mainChannel, cachedChannelRoles_.bassChannel);
+    }
+    cachedChannelRoles_.revision = projectRevision_;
+}
+
+int MIDIProjectSession::GetMainChannel() const {
+    EnsureChannelRolesCached();
+    return cachedChannelRoles_.mainChannel;
+}
+
+int MIDIProjectSession::GetBassChannel() const {
+    EnsureChannelRolesCached();
+    return cachedChannelRoles_.bassChannel;
+}
+
+MIDITrackRole MIDIProjectSession::GetEffectiveTrackRole(std::size_t trackIdx) const {
+    if (trackIdx >= project_.tracks.size()) {
+        return MIDITrackRole::Harmony;
+    }
+    EnsureChannelRolesCached();
+    return cachedChannelRoles_.trackRoles.at(trackIdx);
+}
+
+PlayheadVoiceStats MIDIProjectSession::GetPlayheadVoiceStats(double playheadBeats) const noexcept {
+    PlayheadVoiceStats stats;
+    for (const auto& trk : project_.tracks) {
+        if (trk.muted) {
+            continue;
+        }
+        for (const auto& note : trk.notes) {
+            if (playheadBeats >= note.startBeat && playheadBeats < (note.startBeat + note.durationBeats)) {
+                ++stats.activeVoices;
+                if (note.assignedSidVoice < 0) {
+                    ++stats.culledVoices;
+                }
+            }
+        }
+    }
+    return stats;
 }
 
 } // namespace GUI::MIDI

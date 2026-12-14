@@ -4,19 +4,17 @@
 
 #include <algorithm>
 #include <format>
-#include <memory>
 #include <span>
 #include <string>
-#include <unordered_map>
-#include <utility>
 #include <vector>
 
 #include "Backend/IEmulatorBackend.h"
-#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/Control/SymbolLoaderService.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
 #include "Frontend/GUI/Debugger/MemoryHeatmapExporter.h"
-#include "Frontend/Platform/PlatformFileTransfer.h"
+#include "Frontend/GUI/Debugger/MemoryHeatmapRasterizer.h"
+#include "Frontend/GUI/Debugger/SymbolPickerWidget.h"
 
 namespace GUI {
 
@@ -51,6 +49,7 @@ void DrawProfilerTooltip(std::span<const uint32_t> counts,
 void ProfilerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
     heatmapDirty_ = true;
     lastProfilerCycles_ = 0;
+    lastSyncedBackend_ = nullptr;
     flameGraph_.ResetZoom();
     cachedSubRoot_.reset();
     cachedSubCycles_ = UINT64_MAX;
@@ -61,27 +60,18 @@ void ProfilerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
     cachedAlerts_.clear();
 }
 
+void ProfilerPanel::Reset() {
+    OnBackendChanged(nullptr);
+    flameGraph_.ClearFilter();
+    lastSyncedSymbolCount_ = 0;
+    cachedSubFilter_.clear();
+}
+
 void ProfilerPanel::DrawSymbolLoader(DebuggerContext& ctx) {
-    Control::AppState& state = ctx.state;
-    if (ImGui::Button("Load Symbols (.dbg / .elf)")) {
-        Frontend::Platform::OpenFile(
-            {
-                .key = "ProfilerLoadDbgKey",
-                .title = "Load Debug Symbols",
-                .nativeFilters = ".dbg,.elf",
-                .webAccept = ".dbg,.elf",
-            },
-            [&state](const Frontend::Platform::PickedFile& picked) {
-                if (picked.isInMemory) {
-                    Control::SymbolLoaderService::LoadFromMemory(state, picked.pathOrName, picked.bytes);
-                } else {
-                    Control::SymbolLoaderService::LoadFromFile(state, picked.pathOrName);
-                }
-            });
-    }
+    SymbolPickerWidget::DrawLoadButton("ProfilerLoadDbgKey", ctx.rom, ctx.backend);
     ImGui::SameLine();
-    if (state.rom.symbols.IsLoaded()) {
-        const std::string loadedText = std::format("Symbols: {} loaded", state.rom.symbols.GetSymbolCount());
+    if (ctx.rom.symbols.IsLoaded()) {
+        const std::string loadedText = std::format("Symbols: {} loaded", ctx.rom.symbols.GetSymbolCount());
         ImGui::TextColored(ImVec4(0.4F, 0.85F, 0.4F, 1.0F), "%s", loadedText.c_str());
     } else {
         ImGui::TextColored(ImVec4(0.7F, 0.7F, 0.7F, 1.0F), "No symbols loaded");
@@ -103,39 +93,7 @@ void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snaps
     bool needsResort = false;
 
     if (snapshotChanged || filterChanged || currentFilter != cachedSubFilter_) {
-        std::unordered_map<uint32_t, SubroutineMetric> subMap;
-        auto collect = [&](auto& self, const std::shared_ptr<Hardware::FlameGraphNode>& node, size_t depth = 0) -> void {
-            if (!node || depth > 128) {
-                return;
-            }
-            if (node->address != 0 || node->name != "Root") {
-                const uint32_t key = (static_cast<uint32_t>(node->address) << 1) | (node->isInterrupt ? 1U : 0U);
-                auto& m = subMap[key];
-                m.address = node->address;
-                if (m.name.empty() || (m.name[0] == '$' && !node->name.empty() && node->name[0] != '$')) {
-                    m.name = node->name;
-                }
-                m.callCount += node->callCount;
-                m.totalCycles += node->totalCycles;
-                m.selfCycles += node->selfCycles;
-                m.pageCrossPenalties += node->pageCrossPenalties;
-                m.isInterrupt = node->isInterrupt;
-            }
-            for (const auto& child : node->children) {
-                self(self, child, depth + 1);
-            }
-        };
-        collect(collect, snapshot.root);
-
-        cachedSubRows_.clear();
-        cachedSubRows_.reserve(subMap.size());
-        for (auto& [_, val] : subMap) {
-            if (flameGraph_.HasFilter() && !flameGraph_.MatchesFilter(val.name, val.address)) {
-                continue;
-            }
-            cachedSubRows_.push_back(std::move(val));
-        }
-
+        cachedSubRows_ = SubroutineAggregator::Aggregate(snapshot.root, currentFilter);
         cachedSubRoot_ = snapshot.root;
         cachedSubCycles_ = snapshot.totalCycles;
         cachedSubFilter_ = std::string(currentFilter);
@@ -192,7 +150,7 @@ void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snaps
             }
 
             ImGui::TableSetColumnIndex(1);
-            ImGui::TextUnformatted(FlameGraphView::FormatHex16(row.address).c_str());
+            ImGui::TextUnformatted(FormatHex16(row.address).c_str());
 
             ImGui::TableSetColumnIndex(2);
             ImGui::Text("%u", row.callCount);
@@ -293,18 +251,18 @@ void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
         for (const auto& alert : cachedAlerts_) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(FlameGraphView::FormatHex16(alert.pc).c_str());
+            ImGui::TextUnformatted(FormatHex16(alert.pc).c_str());
 
             ImGui::TableSetColumnIndex(1);
             const std::string subLabel =
                 alert.subroutineName.empty()
-                    ? FlameGraphView::FormatHex16(alert.subroutineAddr)
-                    : std::format("{} ({})", alert.subroutineName, FlameGraphView::FormatHex16(alert.subroutineAddr));
+                    ? FormatHex16(alert.subroutineAddr)
+                    : std::format("{} ({})", alert.subroutineName, FormatHex16(alert.subroutineAddr));
             ImGui::TextUnformatted(subLabel.c_str());
 
             ImGui::TableSetColumnIndex(2);
             const std::string addrRange =
-                std::format("{} -> {}", FlameGraphView::FormatHex16(alert.baseAddr), FlameGraphView::FormatHex16(alert.effectiveAddr));
+                std::format("{} -> {}", FormatHex16(alert.baseAddr), FormatHex16(alert.effectiveAddr));
             ImGui::TextUnformatted(addrRange.c_str());
 
             ImGui::TableSetColumnIndex(3);
@@ -313,7 +271,7 @@ void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
             ImGui::TableSetColumnIndex(4);
             const std::string advice = std::format(
                 "Align buffer at {} to 256 bytes (.align 256) to eliminate penalty",
-                FlameGraphView::FormatHex16(alert.baseAddr));
+                FormatHex16(alert.baseAddr));
             ImGui::TextUnformatted(advice.c_str());
         }
 
@@ -329,7 +287,7 @@ void ProfilerPanel::DrawHeatmapTab(Backend::IEmulatorBackend& backend) {
     const uint64_t currentCycles = backend.GetTotalCycles();
     const bool cyclesChanged = (currentCycles != lastProfilerCycles_);
     if ((!backend.IsPaused() && !backend.IsHalted()) || heatmapDirty_ || cyclesChanged) {
-        MemoryHeatmapExporter::BuildHeatmapPixels(readCounts, writeCounts, heatmapPixels_);
+        MemoryHeatmapRasterizer::BuildHeatmapPixels(readCounts, writeCounts, heatmapPixels_);
         heatmapTexture_.Upload(heatmapPixels_);
         lastProfilerCycles_ = currentCycles;
         heatmapDirty_ = false;
@@ -366,33 +324,46 @@ void ProfilerPanel::DrawHeatmapTab(Backend::IEmulatorBackend& backend) {
 }
 
 void ProfilerPanel::Draw(DebuggerContext& ctx) {
-    Control::AppState& state = ctx.state;
-    if (!state.backend) {
+    if (!ctx.backend) {
         return;
     }
-    Control::SymbolLoaderService::SyncToBackend(state);
+    const std::size_t symbolCount = ctx.rom.symbols.GetSymbolCount();
+    if (ctx.backend != lastSyncedBackend_ || symbolCount != lastSyncedSymbolCount_) {
+        Control::SymbolLoaderService::SyncToBackend(ctx.rom, ctx.backend);
+        lastSyncedBackend_ = ctx.backend;
+        lastSyncedSymbolCount_ = symbolCount;
+    }
 
     DrawSymbolLoader(ctx);
     ImGui::Spacing();
 
     if (ImGui::BeginTabBar("ProfilerTabs", ImGuiTabBarFlags_None)) {
         if (ImGui::BeginTabItem("Flame Graph")) {
-            const auto snapshot = state.backend->GetSubroutineProfiler().GetSnapshot();
-            flameGraph_.Draw(*state.backend, snapshot, ctx.uiScale);
+            auto& profiler = ctx.backend->GetSubroutineProfiler();
+            const auto snapshot = profiler.GetSnapshot();
+            const FlameGraphActions actions = flameGraph_.Draw(snapshot, profiler.IsEnabled(), ctx.uiScale);
+            if (actions.clearData) {
+                ctx.backend->ClearProfiler();
+                profiler.Clear();
+                heatmapDirty_ = true;
+            }
+            if (actions.setCaptureEnabled.has_value()) {
+                profiler.SetEnabled(*actions.setCaptureEnabled);
+            }
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Subroutines")) {
-            const auto snapshot = state.backend->GetSubroutineProfiler().GetSnapshot();
+            const auto snapshot = ctx.backend->GetSubroutineProfiler().GetSnapshot();
             DrawSubroutinesTab(snapshot, ctx.uiScale);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Page Cross Alerts")) {
-            const auto snapshot = state.backend->GetSubroutineProfiler().GetSnapshot();
-            DrawPageCrossAlertsTab(*state.backend, snapshot);
+            const auto snapshot = ctx.backend->GetSubroutineProfiler().GetSnapshot();
+            DrawPageCrossAlertsTab(*ctx.backend, snapshot);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Memory Heatmap")) {
-            DrawHeatmapTab(*state.backend);
+            DrawHeatmapTab(*ctx.backend);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

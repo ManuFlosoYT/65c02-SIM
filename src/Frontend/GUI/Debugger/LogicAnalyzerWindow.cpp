@@ -9,12 +9,11 @@
 #include <format>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Backend/IEmulatorBackend.h"
-#include "Frontend/Control/AppState.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
-#include "Frontend/GUI/Debugger/ICPinoutViewer.h"
 
 namespace GUI {
 
@@ -133,13 +132,171 @@ inline constexpr std::array<ChannelDefinition, 35> kAllChannels = {{
     {"UART RX", ChannelFormat::DigitalBit, IM_COL32(250, 204, 21, 255), [](const auto& s) noexcept -> uint32_t { return s.uartRx; }},
 }};
 
+void DrawWaveformRuler(ImDrawList* drawList,
+                       float originX,
+                       float rulerY,
+                       float rulerHeight,
+                       float canvasWidth,
+                       float totalTracksHeight,
+                       int numVisible,
+                       float pixelsPerCycle) {
+    drawList->AddRectFilled(ImVec2(originX, rulerY),
+                            ImVec2(originX + canvasWidth, rulerY + rulerHeight),
+                            IM_COL32(22, 26, 35, 255));
+    drawList->AddLine(ImVec2(originX, rulerY + rulerHeight),
+                      ImVec2(originX + canvasWidth, rulerY + rulerHeight),
+                      IM_COL32(50, 58, 75, 255));
+
+    int cycleStep = 1;
+    constexpr std::array<int, 11> niceSteps = {1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500};
+    for (int s : niceSteps) {
+        if (static_cast<float>(s) * pixelsPerCycle >= 54.0F) {
+            cycleStep = s;
+            break;
+        }
+    }
+
+    for (int i = 0; i < numVisible; ++i) {
+        if (i % cycleStep == 0) {
+            const float tx = originX + static_cast<float>(i) * pixelsPerCycle;
+            drawList->AddLine(ImVec2(tx, rulerY + rulerHeight - 7.0F),
+                              ImVec2(tx, rulerY + rulerHeight),
+                              IM_COL32(110, 125, 150, 255));
+            drawList->AddLine(ImVec2(tx, rulerY + rulerHeight),
+                              ImVec2(tx, rulerY + totalTracksHeight),
+                              IM_COL32(255, 255, 255, 12));
+
+            const std::string tickLbl = std::format("+{}", i);
+            drawList->AddText(ImVec2(tx + 2.0F, rulerY + 3.0F), IM_COL32(140, 155, 180, 255), tickLbl.c_str());
+        }
+    }
+}
+
+void DrawDigitalBitTrack(ImDrawList* drawList,
+                         const ChannelDefinition& ch,
+                         std::span<const Hardware::LogicSample> visibleSamples,
+                         float originX,
+                         float currentY,
+                         float trackHeight,
+                         float canvasWidth,
+                         float pixelsPerCycle) {
+    const float yHigh = currentY + 3.0F;
+    const float yLow = currentY + trackHeight - 4.0F;
+    drawList->AddLine(ImVec2(originX, yLow), ImVec2(originX + canvasWidth, yLow),
+                      IM_COL32(35, 42, 56, 120));
+
+    const int numVisible = static_cast<int>(visibleSamples.size());
+    for (int i = 0; i < numVisible; ++i) {
+        const uint32_t val = ch.getValue(visibleSamples[static_cast<size_t>(i)]) & 1U;
+        const float x1 = originX + static_cast<float>(i) * pixelsPerCycle;
+        const float x2 = originX + static_cast<float>(i + 1) * pixelsPerCycle;
+        const float y = (val != 0) ? yHigh : yLow;
+
+        if (val != 0) {
+            drawList->AddRectFilled(ImVec2(x1, yHigh), ImVec2(x2, yLow),
+                                    (ch.color & 0x00FFFFFFU) | 0x22000000U);
+        }
+        drawList->AddLine(ImVec2(x1, y), ImVec2(x2, y), ch.color, 1.5F);
+
+        if (i > 0) {
+            const uint32_t prevVal = ch.getValue(visibleSamples[static_cast<size_t>(i - 1)]) & 1U;
+            if (prevVal != val) {
+                const float prevY = (prevVal != 0) ? yHigh : yLow;
+                drawList->AddLine(ImVec2(x1, prevY), ImVec2(x1, y), ch.color, 1.5F);
+            }
+        }
+    }
+}
+
+void DrawBusValueTrack(ImDrawList* drawList,
+                       const ChannelDefinition& ch,
+                       std::span<const Hardware::LogicSample> visibleSamples,
+                       float originX,
+                       float currentY,
+                       float trackHeight,
+                       float pixelsPerCycle) {
+    const float yTop = currentY + 2.5F;
+    const float yBot = currentY + trackHeight - 3.5F;
+    const float yMid = (yTop + yBot) * 0.5F;
+    const int numVisible = static_cast<int>(visibleSamples.size());
+
+    int spanStart = 0;
+    while (spanStart < numVisible) {
+        const uint32_t spanVal = ch.getValue(visibleSamples[static_cast<size_t>(spanStart)]);
+        int spanEnd = spanStart;
+        while (spanEnd + 1 < numVisible &&
+               ch.getValue(visibleSamples[static_cast<size_t>(spanEnd + 1)]) == spanVal) {
+            spanEnd++;
+        }
+
+        const float x1 = originX + static_cast<float>(spanStart) * pixelsPerCycle;
+        const float x2 = originX + static_cast<float>(spanEnd + 1) * pixelsPerCycle;
+        const float indent = std::min(4.0F, (x2 - x1) * 0.35F);
+
+        const std::array<ImVec2, 6> poly = {{
+            ImVec2(x1, yMid),
+            ImVec2(x1 + indent, yTop),
+            ImVec2(x2 - indent, yTop),
+            ImVec2(x2, yMid),
+            ImVec2(x2 - indent, yBot),
+            ImVec2(x1 + indent, yBot),
+        }};
+
+        drawList->AddConvexPolyFilled(poly.data(), static_cast<int>(poly.size()),
+                                      (ch.color & 0x00FFFFFFU) | 0x24000000U);
+        drawList->AddPolyline(poly.data(), static_cast<int>(poly.size()), ch.color, ImDrawFlags_Closed, 1.2F);
+
+        const std::string hexText = (ch.format == ChannelFormat::Hex16)
+                                        ? std::format("${:04X}", spanVal)
+                                        : std::format("${:02X}", spanVal);
+        const ImVec2 htSz = ImGui::CalcTextSize(hexText.c_str());
+        if ((x2 - x1) >= htSz.x + 6.0F) {
+            const float textX = (x1 + x2 - htSz.x) * 0.5F;
+            const float textY = (yTop + yBot - htSz.y) * 0.5F;
+            drawList->AddText(ImVec2(textX, textY), IM_COL32(240, 245, 255, 255), hexText.c_str());
+        }
+
+        spanStart = spanEnd + 1;
+    }
+}
+
+void DrawSampleTooltip(const Hardware::LogicSample& sHover, int cycleOffset) {
+    if (!ImGui::BeginTooltip()) {
+        return;
+    }
+    ImGui::TextColored(ImVec4(0.22F, 0.74F, 0.97F, 1.0F),
+                       "Cycle: #%llu (+%d in view)",
+                       static_cast<unsigned long long>(sHover.cycle),
+                       cycleOffset);
+    ImGui::Separator();
+    ImGui::Text("Address: $%04X", sHover.address);
+    ImGui::Text("Data:    $%02X", sHover.data);
+    ImGui::Text("R/W:     %s", sHover.rw ? "READ (1)" : "WRITE (0)");
+    ImGui::Text("SYNC:    %d (%s)", sHover.sync, sHover.sync ? "Opcode Fetch" : "Operand");
+    ImGui::Text("RDY:     %d", sHover.rdy);
+    ImGui::Separator();
+    ImGui::Text("IRQ: %d  |  NMI: %d", sHover.irq, sHover.nmi);
+    ImGui::Text("VIA PA:  $%02X (0b%s)", sHover.portA, ToBinary8(sHover.portA).c_str());
+    ImGui::Text("VIA PB:  $%02X (0b%s)", sHover.portB, ToBinary8(sHover.portB).c_str());
+    ImGui::Text("CA1: %d  CA2: %d  CB1: %d  CB2: %d", sHover.ca1, sHover.ca2, sHover.cb1, sHover.cb2);
+    ImGui::Separator();
+    ImGui::Text("SPI:  CS:%d  CLK:%d  MOSI:%d  MISO:%d", sHover.spiCs, sHover.spiClk, sHover.spiMosi, sHover.spiMiso);
+    ImGui::Text("UART: TX:%d  RX:%d", sHover.uartTx, sHover.uartRx);
+    ImGui::EndTooltip();
+}
+
 }  // namespace
 
 void LogicAnalyzerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
     scrollOffset_ = 0;
-    draggingCursor_ = 0;
+    draggingCursor_ = DraggedCursor::None;
     hoveredCycleOffset_ = -1;
     sampleScratch_.clear();
+}
+
+void LogicAnalyzerPanel::Reset() {
+    OnBackendChanged(nullptr);
+    pinoutViewer_.Reset();
 }
 
 std::span<const Hardware::LogicSample> LogicAnalyzerPanel::ComputeVisibleSamples(size_t copied) const noexcept {
@@ -196,7 +353,10 @@ void LogicAnalyzerPanel::DrawTopBar(DebuggerContext& ctx,
     ImGui::TextUnformatted("View:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(viewComboWidth);
-    ImGui::Combo("##ViewMode", &viewMode_, viewModes.data(), static_cast<int>(viewModes.size()));
+    int viewModeIdx = static_cast<int>(viewMode_);
+    if (ImGui::Combo("##ViewMode", &viewModeIdx, viewModes.data(), static_cast<int>(viewModes.size()))) {
+        viewMode_ = static_cast<AnalyzerViewMode>(viewModeIdx);
+    }
 
     ImGui::SameLine();
     ImGui::TextUnformatted("Zoom:");
@@ -226,7 +386,7 @@ void LogicAnalyzerPanel::DrawTopBar(DebuggerContext& ctx,
     ImGui::Checkbox("Bit-Level Ports", &showPortBits_);
 
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0F);
-    int targetIPS = ctx.state.backend->GetTargetIPS();
+    int targetIPS = ctx.backend->GetTargetIPS();
     if (targetIPS <= 0) {
         targetIPS = 1000000;
     }
@@ -267,6 +427,74 @@ void LogicAnalyzerPanel::DrawTopBar(DebuggerContext& ctx,
     ImGui::Spacing();
 }
 
+void LogicAnalyzerPanel::HandleWaveformHoverAndDrag(ImDrawList* drawList,
+                                                    std::span<const Hardware::LogicSample> visibleSamples,
+                                                    float originX,
+                                                    float rulerY,
+                                                    float bottomY,
+                                                    float canvasWidth,
+                                                    float pixelsPerCycle) {
+    const int numVisible = static_cast<int>(visibleSamples.size());
+    const ImVec2 mousePos = ImGui::GetMousePos();
+    const bool mouseInCanvas = (mousePos.x >= originX && mousePos.x <= originX + canvasWidth &&
+                                mousePos.y >= rulerY && mousePos.y <= bottomY);
+
+    if (mouseInCanvas) {
+        const int hCycle = static_cast<int>((mousePos.x - originX) / pixelsPerCycle);
+        hoveredCycleOffset_ = std::clamp(hCycle, 0, numVisible - 1);
+
+        const float hoverX = originX + static_cast<float>(hoveredCycleOffset_) * pixelsPerCycle;
+        drawList->AddLine(ImVec2(hoverX, rulerY), ImVec2(hoverX, bottomY),
+                          IM_COL32(255, 255, 255, 75), 1.0F);
+        DrawSampleTooltip(visibleSamples[static_cast<size_t>(hoveredCycleOffset_)], hoveredCycleOffset_);
+
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const float xA = originX + static_cast<float>(cursorA_) * pixelsPerCycle;
+            const float xB = originX + static_cast<float>(cursorB_) * pixelsPerCycle;
+            if (std::abs(mousePos.x - xA) <= 7.0F) {
+                draggingCursor_ = DraggedCursor::CursorA;
+            } else if (std::abs(mousePos.x - xB) <= 7.0F) {
+                draggingCursor_ = DraggedCursor::CursorB;
+            }
+        }
+    } else {
+        hoveredCycleOffset_ = -1;
+    }
+
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        draggingCursor_ = DraggedCursor::None;
+    } else if (draggingCursor_ != DraggedCursor::None) {
+        const int draggedCyc = std::clamp(static_cast<int>((mousePos.x - originX) / pixelsPerCycle), 0, numVisible - 1);
+        if (draggingCursor_ == DraggedCursor::CursorA) {
+            cursorA_ = draggedCyc;
+        } else {
+            cursorB_ = draggedCyc;
+        }
+    }
+}
+
+void LogicAnalyzerPanel::DrawWaveformCursors(ImDrawList* drawList,
+                                             int numVisible,
+                                             float originX,
+                                             float rulerY,
+                                             float bottomY,
+                                             float pixelsPerCycle) const {
+    const int cA = std::clamp(cursorA_, 0, numVisible - 1);
+    const int cB = std::clamp(cursorB_, 0, numVisible - 1);
+    const float xA = originX + static_cast<float>(cA) * pixelsPerCycle + pixelsPerCycle * 0.5F;
+    const float xB = originX + static_cast<float>(cB) * pixelsPerCycle + pixelsPerCycle * 0.5F;
+
+    drawList->AddLine(ImVec2(xA, rulerY), ImVec2(xA, bottomY), IM_COL32(250, 204, 21, 230), 1.5F);
+    const std::array<ImVec2, 3> triA = {{ImVec2(xA - 6.0F, rulerY), ImVec2(xA + 6.0F, rulerY), ImVec2(xA, rulerY + 8.0F)}};
+    drawList->AddTriangleFilled(triA[0], triA[1], triA[2], IM_COL32(250, 204, 21, 255));
+    drawList->AddText(ImVec2(xA - 3.0F, rulerY - 1.0F), IM_COL32(10, 10, 10, 255), "A");
+
+    drawList->AddLine(ImVec2(xB, rulerY), ImVec2(xB, bottomY), IM_COL32(56, 189, 248, 230), 1.5F);
+    const std::array<ImVec2, 3> triB = {{ImVec2(xB - 6.0F, rulerY), ImVec2(xB + 6.0F, rulerY), ImVec2(xB, rulerY + 8.0F)}};
+    drawList->AddTriangleFilled(triB[0], triB[1], triB[2], IM_COL32(56, 189, 248, 255));
+    drawList->AddText(ImVec2(xB - 3.0F, rulerY - 1.0F), IM_COL32(10, 10, 10, 255), "B");
+}
+
 void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> visibleSamples) {
     if (visibleSamples.empty()) {
         ImGui::TextDisabled("No logic samples recorded. Start or step emulation to capture bus activity.");
@@ -274,7 +502,6 @@ void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> vi
     }
 
     const int numVisible = static_cast<int>(visibleSamples.size());
-
     float maxLabelW = 0.0F;
     size_t activeChannelCount = 0;
     for (const auto& ch : kAllChannels) {
@@ -288,7 +515,6 @@ void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> vi
     constexpr float rulerHeight = 22.0F;
     constexpr float trackHeight = 20.0F;
     constexpr float trackSpacing = 3.0F;
-
     const float totalTracksHeight = rulerHeight + static_cast<float>(activeChannelCount) * (trackHeight + trackSpacing);
 
     ImGui::BeginChild("WaveformCanvasScroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
@@ -299,38 +525,9 @@ void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> vi
     const float canvasWidth = totalAvailWidth - labelWidth - 16.0F;
     const float pixelsPerCycle = canvasWidth / static_cast<float>(numVisible);
     const float originX = screenOrigin.x + labelWidth;
-
     const float rulerY = screenOrigin.y;
-    drawList->AddRectFilled(ImVec2(originX, rulerY),
-                            ImVec2(originX + canvasWidth, rulerY + rulerHeight),
-                            IM_COL32(22, 26, 35, 255));
-    drawList->AddLine(ImVec2(originX, rulerY + rulerHeight),
-                      ImVec2(originX + canvasWidth, rulerY + rulerHeight),
-                      IM_COL32(50, 58, 75, 255));
 
-    int cycleStep = 1;
-    constexpr std::array<int, 11> niceSteps = {1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500};
-    for (int s : niceSteps) {
-        if (static_cast<float>(s) * pixelsPerCycle >= 54.0F) {
-            cycleStep = s;
-            break;
-        }
-    }
-
-    for (int i = 0; i < numVisible; ++i) {
-        if (i % cycleStep == 0) {
-            const float tx = originX + static_cast<float>(i) * pixelsPerCycle;
-            drawList->AddLine(ImVec2(tx, rulerY + rulerHeight - 7.0F),
-                              ImVec2(tx, rulerY + rulerHeight),
-                              IM_COL32(110, 125, 150, 255));
-            drawList->AddLine(ImVec2(tx, rulerY + rulerHeight),
-                              ImVec2(tx, rulerY + totalTracksHeight),
-                              IM_COL32(255, 255, 255, 12));
-
-            const std::string tickLbl = std::format("+{}", i);
-            drawList->AddText(ImVec2(tx + 2.0F, rulerY + 3.0F), IM_COL32(140, 155, 180, 255), tickLbl.c_str());
-        }
-    }
+    DrawWaveformRuler(drawList, originX, rulerY, rulerHeight, canvasWidth, totalTracksHeight, numVisible, pixelsPerCycle);
 
     float currentY = rulerY + rulerHeight + 2.0F;
     for (const auto& ch : kAllChannels) {
@@ -350,153 +547,17 @@ void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> vi
                                 IM_COL32(16, 20, 28, 140));
 
         if (ch.format == ChannelFormat::DigitalBit) {
-            const float yHigh = currentY + 3.0F;
-            const float yLow = currentY + trackHeight - 4.0F;
-            drawList->AddLine(ImVec2(originX, yLow), ImVec2(originX + canvasWidth, yLow),
-                              IM_COL32(35, 42, 56, 120));
-
-            for (int i = 0; i < numVisible; ++i) {
-                const uint32_t val = ch.getValue(visibleSamples[static_cast<size_t>(i)]) & 1U;
-                const float x1 = originX + static_cast<float>(i) * pixelsPerCycle;
-                const float x2 = originX + static_cast<float>(i + 1) * pixelsPerCycle;
-                const float y = (val != 0) ? yHigh : yLow;
-
-                if (val != 0) {
-                    drawList->AddRectFilled(ImVec2(x1, yHigh), ImVec2(x2, yLow),
-                                            (ch.color & 0x00FFFFFFU) | 0x22000000U);
-                }
-                drawList->AddLine(ImVec2(x1, y), ImVec2(x2, y), ch.color, 1.5F);
-
-                if (i > 0) {
-                    const uint32_t prevVal = ch.getValue(visibleSamples[static_cast<size_t>(i - 1)]) & 1U;
-                    if (prevVal != val) {
-                        const float prevY = (prevVal != 0) ? yHigh : yLow;
-                        drawList->AddLine(ImVec2(x1, prevY), ImVec2(x1, y), ch.color, 1.5F);
-                    }
-                }
-            }
+            DrawDigitalBitTrack(drawList, ch, visibleSamples, originX, currentY, trackHeight, canvasWidth, pixelsPerCycle);
         } else {
-            const float yTop = currentY + 2.5F;
-            const float yBot = currentY + trackHeight - 3.5F;
-            const float yMid = (yTop + yBot) * 0.5F;
-
-            int spanStart = 0;
-            while (spanStart < numVisible) {
-                const uint32_t spanVal = ch.getValue(visibleSamples[static_cast<size_t>(spanStart)]);
-                int spanEnd = spanStart;
-                while (spanEnd + 1 < numVisible &&
-                       ch.getValue(visibleSamples[static_cast<size_t>(spanEnd + 1)]) == spanVal) {
-                    spanEnd++;
-                }
-
-                const float x1 = originX + static_cast<float>(spanStart) * pixelsPerCycle;
-                const float x2 = originX + static_cast<float>(spanEnd + 1) * pixelsPerCycle;
-                const float indent = std::min(4.0F, (x2 - x1) * 0.35F);
-
-                const std::array<ImVec2, 6> poly = {{
-                    ImVec2(x1, yMid),
-                    ImVec2(x1 + indent, yTop),
-                    ImVec2(x2 - indent, yTop),
-                    ImVec2(x2, yMid),
-                    ImVec2(x2 - indent, yBot),
-                    ImVec2(x1 + indent, yBot),
-                }};
-
-                drawList->AddConvexPolyFilled(poly.data(), static_cast<int>(poly.size()),
-                                              (ch.color & 0x00FFFFFFU) | 0x24000000U);
-                drawList->AddPolyline(poly.data(), static_cast<int>(poly.size()), ch.color, ImDrawFlags_Closed, 1.2F);
-
-                const std::string hexText = (ch.format == ChannelFormat::Hex16)
-                                                ? std::format("${:04X}", spanVal)
-                                                : std::format("${:02X}", spanVal);
-                const ImVec2 htSz = ImGui::CalcTextSize(hexText.c_str());
-                if ((x2 - x1) >= htSz.x + 6.0F) {
-                    const float textX = (x1 + x2 - htSz.x) * 0.5F;
-                    const float textY = (yTop + yBot - htSz.y) * 0.5F;
-                    drawList->AddText(ImVec2(textX, textY), IM_COL32(240, 245, 255, 255), hexText.c_str());
-                }
-
-                spanStart = spanEnd + 1;
-            }
+            DrawBusValueTrack(drawList, ch, visibleSamples, originX, currentY, trackHeight, pixelsPerCycle);
         }
 
         currentY += trackHeight + trackSpacing;
     }
 
-    const ImVec2 mousePos = ImGui::GetMousePos();
-    const bool mouseInCanvas = (mousePos.x >= originX && mousePos.x <= originX + canvasWidth &&
-                                mousePos.y >= rulerY && mousePos.y <= currentY);
-
-    if (mouseInCanvas) {
-        const int hCycle = static_cast<int>((mousePos.x - originX) / pixelsPerCycle);
-        hoveredCycleOffset_ = std::clamp(hCycle, 0, numVisible - 1);
-
-        const float hoverX = originX + static_cast<float>(hoveredCycleOffset_) * pixelsPerCycle;
-        drawList->AddLine(ImVec2(hoverX, rulerY), ImVec2(hoverX, currentY),
-                          IM_COL32(255, 255, 255, 75), 1.0F);
-
-        const auto& sHover = visibleSamples[static_cast<size_t>(hoveredCycleOffset_)];
-        if (ImGui::BeginTooltip()) {
-            ImGui::TextColored(ImVec4(0.22F, 0.74F, 0.97F, 1.0F),
-                               "Cycle: #%llu (+%d in view)",
-                               static_cast<unsigned long long>(sHover.cycle),
-                               hoveredCycleOffset_);
-            ImGui::Separator();
-            ImGui::Text("Address: $%04X", sHover.address);
-            ImGui::Text("Data:    $%02X", sHover.data);
-            ImGui::Text("R/W:     %s", sHover.rw ? "READ (1)" : "WRITE (0)");
-            ImGui::Text("SYNC:    %d (%s)", sHover.sync, sHover.sync ? "Opcode Fetch" : "Operand");
-            ImGui::Text("RDY:     %d", sHover.rdy);
-            ImGui::Separator();
-            ImGui::Text("IRQ: %d  |  NMI: %d", sHover.irq, sHover.nmi);
-            ImGui::Text("VIA PA:  $%02X (0b%s)", sHover.portA, ToBinary8(sHover.portA).c_str());
-            ImGui::Text("VIA PB:  $%02X (0b%s)", sHover.portB, ToBinary8(sHover.portB).c_str());
-            ImGui::Text("CA1: %d  CA2: %d  CB1: %d  CB2: %d", sHover.ca1, sHover.ca2, sHover.cb1, sHover.cb2);
-            ImGui::Separator();
-            ImGui::Text("SPI:  CS:%d  CLK:%d  MOSI:%d  MISO:%d", sHover.spiCs, sHover.spiClk, sHover.spiMosi, sHover.spiMiso);
-            ImGui::Text("UART: TX:%d  RX:%d", sHover.uartTx, sHover.uartRx);
-            ImGui::EndTooltip();
-        }
-
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            const float xA = originX + static_cast<float>(cursorA_) * pixelsPerCycle;
-            const float xB = originX + static_cast<float>(cursorB_) * pixelsPerCycle;
-            if (std::abs(mousePos.x - xA) <= 7.0F) {
-                draggingCursor_ = 1;
-            } else if (std::abs(mousePos.x - xB) <= 7.0F) {
-                draggingCursor_ = 2;
-            }
-        }
-    } else {
-        hoveredCycleOffset_ = -1;
-    }
-
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        draggingCursor_ = 0;
-    } else if (draggingCursor_ != 0) {
-        const int draggedCyc = std::clamp(static_cast<int>((mousePos.x - originX) / pixelsPerCycle), 0, numVisible - 1);
-        if (draggingCursor_ == 1) {
-            cursorA_ = draggedCyc;
-        } else if (draggingCursor_ == 2) {
-            cursorB_ = draggedCyc;
-        }
-    }
-
+    HandleWaveformHoverAndDrag(drawList, visibleSamples, originX, rulerY, currentY, canvasWidth, pixelsPerCycle);
     if (enableCursors_) {
-        const int cA = std::clamp(cursorA_, 0, numVisible - 1);
-        const int cB = std::clamp(cursorB_, 0, numVisible - 1);
-        const float xA = originX + static_cast<float>(cA) * pixelsPerCycle + pixelsPerCycle * 0.5F;
-        const float xB = originX + static_cast<float>(cB) * pixelsPerCycle + pixelsPerCycle * 0.5F;
-
-        drawList->AddLine(ImVec2(xA, rulerY), ImVec2(xA, currentY), IM_COL32(250, 204, 21, 230), 1.5F);
-        const std::array<ImVec2, 3> triA = {{ImVec2(xA - 6.0F, rulerY), ImVec2(xA + 6.0F, rulerY), ImVec2(xA, rulerY + 8.0F)}};
-        drawList->AddTriangleFilled(triA[0], triA[1], triA[2], IM_COL32(250, 204, 21, 255));
-        drawList->AddText(ImVec2(xA - 3.0F, rulerY - 1.0F), IM_COL32(10, 10, 10, 255), "A");
-
-        drawList->AddLine(ImVec2(xB, rulerY), ImVec2(xB, currentY), IM_COL32(56, 189, 248, 230), 1.5F);
-        const std::array<ImVec2, 3> triB = {{ImVec2(xB - 6.0F, rulerY), ImVec2(xB + 6.0F, rulerY), ImVec2(xB, rulerY + 8.0F)}};
-        drawList->AddTriangleFilled(triB[0], triB[1], triB[2], IM_COL32(56, 189, 248, 255));
-        drawList->AddText(ImVec2(xB - 3.0F, rulerY - 1.0F), IM_COL32(10, 10, 10, 255), "B");
+        DrawWaveformCursors(drawList, numVisible, originX, rulerY, currentY, pixelsPerCycle);
     }
 
     ImGui::Dummy(ImVec2(totalAvailWidth, totalTracksHeight + 12.0F));
@@ -504,10 +565,10 @@ void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> vi
 }
 
 void LogicAnalyzerPanel::Draw(DebuggerContext& ctx) {
-    if (!ctx.state.backend) {
+    if (!ctx.backend) {
         return;
     }
-    auto& analyzer = ctx.state.backend->GetLogicAnalyzer();
+    auto& analyzer = ctx.backend->GetLogicAnalyzer();
 
     const size_t desiredSamples = std::min(
         Hardware::LogicAnalyzer::BUFFER_SIZE,
@@ -531,19 +592,19 @@ void LogicAnalyzerPanel::Draw(DebuggerContext& ctx) {
         }
     }
 
-    const BusDeviceRanges busRanges = QueryBusDeviceRanges(ctx.state.backend->GetMem());
+    const BusDeviceRanges busRanges = QueryBusDeviceRanges(ctx.backend->GetMem());
     const ImVec2 contentSize = ImGui::GetContentRegionAvail();
 
-    if (viewMode_ == 0) {
+    if (viewMode_ == AnalyzerViewMode::Waveforms) {
         DrawWaveforms(visibleSamples);
-    } else if (viewMode_ == 1) {
+    } else if (viewMode_ == AnalyzerViewMode::ICPinout) {
         ImGui::BeginChild("PinoutOnlyScroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None);
-        ICPinoutViewer::Draw(selectedChip_, inspectSample, busRanges, contentSize.x, contentSize.y);
+        pinoutViewer_.Draw(inspectSample, busRanges, contentSize.x);
         ImGui::EndChild();
     } else {
         const float pinoutWidth = std::clamp(contentSize.x * 0.38F, 300.0F, 400.0F);
         ImGui::BeginChild("PinoutSplitPane", ImVec2(pinoutWidth, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None);
-        ICPinoutViewer::Draw(selectedChip_, inspectSample, busRanges, pinoutWidth - 12.0F, contentSize.y);
+        pinoutViewer_.Draw(inspectSample, busRanges, pinoutWidth - 12.0F);
         ImGui::EndChild();
 
         ImGui::SameLine();

@@ -1,0 +1,94 @@
+#include "Frontend/GUI/SIDSpectrumTab.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+
+#include "Frontend/GUI/SIDRegisterDecoder.h"
+#include "Frontend/GUI/Style/Style.h"
+#include "Hardware/Audio/SID.h"
+
+namespace GUI {
+
+void SIDSpectrumTab::Draw(Hardware::SID& sid,
+                          const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,
+                          const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
+                          bool shouldUpdate) {
+    ImGui::PushID("FullSpectrogramTab");
+    ImGui::TextUnformatted("Mute/Solo:");
+    for (int v = 0; v < 3; ++v) {
+        ImGui::SameLine(0.0F, 12.0F);
+        ImGui::TextColored(ImColor(kSidVoiceColors.at(static_cast<size_t>(v))).Value, "V%d", v + 1);
+        ImGui::SameLine(0.0F, 4.0F);
+        DrawSIDMuteSoloButtons(sid, v);
+    }
+
+    ImGui::Separator();
+
+    ImGui::TextUnformatted("Frequency Spectrum:");
+    constexpr SpectrumBarStyle fullStyle{
+        .barHeight = 42.0F,
+        .verticalPad = 3.0F,
+        .minBarHeight = 2.0F,
+        .minPeakHeight = 1.5F,
+        .peakLineThickness = 1.5F,
+        .peakLineAlpha = 210,
+        .drawBorder = true,
+        .dummyExtraHeight = 4.0F,
+    };
+    DrawSIDSpectrumBars(spectrum, voiceShares, fullPeakHold_, fullPeakTimers_, fullStyle);
+
+    ImGui::TextUnformatted("Waterfall Spectrogram (Time vs Freq):");
+    if (shouldUpdate) {
+        for (int r = kWaterfallRows - 1; r > 0; --r) {
+            waterfallGrid_.at(static_cast<size_t>(r)) = waterfallGrid_.at(static_cast<size_t>(r - 1));
+        }
+        for (size_t c = 0; c < kWaterfallCols; ++c) {
+            waterfallGrid_.at(0).at(c) = {spectrum.at(c), voiceShares.at(c)};
+        }
+    }
+
+    const float availW = ImGui::GetContentRegionAvail().x;
+    const ImVec2 wp0 = ImGui::GetCursorScreenPos();
+    const float availH = ImGui::GetContentRegionAvail().y;
+    const float totalWaterfallH = std::max(60.0F, availH - 4.0F);
+    const float cellW = availW / static_cast<float>(kWaterfallCols);
+    const float cellH = totalWaterfallH / static_cast<float>(kWaterfallRows);
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+    drawList->AddRectFilled(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), ImColor(Theme::Surface));
+    drawList->AddRect(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), ImColor(Theme::BorderSubtle));
+
+    for (int r = 0; r < kWaterfallRows; ++r) {
+        for (size_t c = 0; c < kWaterfallCols; ++c) {
+            const auto& cell = waterfallGrid_.at(static_cast<size_t>(r)).at(c);
+            const float val = cell.val;
+            const float cx0 = wp0.x + (static_cast<float>(c) * cellW);
+            const float cy0 = wp0.y + (static_cast<float>(r) * cellH);
+            const ImVec2 cp0(cx0 + 0.5F, cy0 + 0.5F);
+            const ImVec2 cp1(cx0 + cellW - 0.5F, cy0 + cellH - 0.5F);
+
+            ImU32 cellColor = IM_COL32(11, 29, 40, 220);
+            if (val > 0.04F) {
+                const auto& shares = cell.voiceShares;
+                const float rMix = (shares.at(0) * 79.0F) + (shares.at(1) * 255.0F) + (shares.at(2) * 240.0F);
+                const float gMix = (shares.at(0) * 195.0F) + (shares.at(1) * 183.0F) + (shares.at(2) * 98.0F);
+                const float bMix = (shares.at(0) * 247.0F) + (shares.at(1) * 77.0F) + (shares.at(2) * 146.0F);
+
+                const float intensity = std::clamp(val, 0.25F, 1.0F);
+                const int alpha = static_cast<int>(std::clamp(160.0F + (val * 95.0F), 160.0F, 255.0F));
+                cellColor = IM_COL32(
+                    static_cast<int>(rMix * intensity),
+                    static_cast<int>(gMix * intensity),
+                    static_cast<int>(bMix * intensity),
+                    alpha
+                );
+            }
+            drawList->AddRectFilled(cp0, cp1, cellColor);
+        }
+    }
+    ImGui::Dummy(ImVec2(availW, totalWaterfallH));
+    ImGui::PopID();
+}
+
+}  // namespace GUI

@@ -1,7 +1,9 @@
 #include "Frontend/GUI/Debugger/DebugExecutionController.h"
 
+#include <algorithm>
+
 #include "Backend/IEmulatorBackend.h"
-#include "Frontend/Control/SessionController.h"
+#include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/UIModalState.h"
 #include "Hardware/Core/MemoryFuzzer.h"
 
@@ -31,8 +33,16 @@ void DebugExecutionController::StepBack(Backend::IEmulatorBackend& backend) {
     backend.GetSID().SetEmulationPaused(true);
 }
 
-void DebugExecutionController::Reset(Control::SessionController& session) {
-    session.PromptOrExecuteCartridgeAction(Control::PendingCartridgeAction::Reset);
+void DebugExecutionController::Reset(Control::RomCartridgeController& romCartridge) {
+    romCartridge.PromptOrExecuteCartridgeAction(Control::PendingCartridgeAction::Reset);
+}
+
+void DebugExecutionController::DecayHeatmap(Backend::IEmulatorBackend& backend, float deltaTimeSeconds) {
+    if (backend.IsPaused()) {
+        return;
+    }
+    const auto decay = static_cast<uint8_t>(std::clamp(static_cast<int>(255.0F * deltaTimeSeconds / 0.8F), 1, 255));
+    backend.DecayHeatmap(decay);
 }
 
 void DebugExecutionController::SetRegister(Backend::IEmulatorBackend& backend, CpuRegister reg, uint16_t value) {

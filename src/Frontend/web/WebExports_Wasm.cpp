@@ -3,10 +3,7 @@
 
 #include "Frontend/Control/AppState.h"
 #include "Frontend/web/SharedUrlLoader.h"
-
-namespace Frontend::Platform {
-void DispatchWasmFilePicked(const char* filename, const uint8_t* data, int size);
-}  // namespace Frontend::Platform
+#include "Frontend/web/WasmBridgeInternal.h"
 
 namespace Frontend {
 

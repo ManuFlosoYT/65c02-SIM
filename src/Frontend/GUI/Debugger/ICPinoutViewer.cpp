@@ -30,7 +30,7 @@ void AddTextRotated(ImDrawList* drawList, ImVec2 center, float angle, ImU32 col,
     }
 }
 
-using PinEvalFn = int (*)(const Hardware::LogicSample&, const BusDeviceRanges&) noexcept;
+using PinEvalFn = PinLogicState (*)(const Hardware::LogicSample&, const BusDeviceRanges&) noexcept;
 
 struct PinDescriptor {
     int number = 0;
@@ -46,65 +46,69 @@ struct ICDescriptor {
     std::span<const PinDescriptor> rightPins;
 };
 
-template <int State>
-constexpr int PinFixed(const Hardware::LogicSample& /*s*/, const BusDeviceRanges& /*r*/) noexcept {
+constexpr PinLogicState BoolPin(bool high) noexcept {
+    return high ? PinLogicState::High : PinLogicState::Low;
+}
+
+template <PinLogicState State>
+constexpr PinLogicState PinFixed(const Hardware::LogicSample& /*s*/, const BusDeviceRanges& /*r*/) noexcept {
     return State;
 }
 
 template <int Bit>
-constexpr int PinAddrBit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
-    return (s.address >> Bit) & 1;
+constexpr PinLogicState PinAddrBit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
+    return BoolPin(((s.address >> Bit) & 1) != 0);
 }
 
 template <int Bit>
-constexpr int PinDataBit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
-    return (s.data >> Bit) & 1;
+constexpr PinLogicState PinDataBit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
+    return BoolPin(((s.data >> Bit) & 1) != 0);
 }
 
 template <int Bit>
-constexpr int PinPortABit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
-    return (s.portA >> Bit) & 1;
+constexpr PinLogicState PinPortABit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
+    return BoolPin(((s.portA >> Bit) & 1) != 0);
 }
 
 template <int Bit>
-constexpr int PinPortBBit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
-    return (s.portB >> Bit) & 1;
+constexpr PinLogicState PinPortBBit(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept {
+    return BoolPin(((s.portB >> Bit) & 1) != 0);
 }
 
-constexpr int PinRdy(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.rdy ? 1 : 0; }
-constexpr int PinIrqB(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.irq ? 0 : 1; }
-constexpr int PinNmiB(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.nmi ? 0 : 1; }
-constexpr int PinSync(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.sync ? 1 : 0; }
-constexpr int PinRwB(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.rw ? 1 : 0; }
-constexpr int PinCa1(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.ca1 ? 1 : 0; }
-constexpr int PinCa2(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.ca2 ? 1 : 0; }
-constexpr int PinCb1(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.cb1 ? 1 : 0; }
-constexpr int PinCb2(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.cb2 ? 1 : 0; }
-constexpr int PinTxd(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.uartTx ? 1 : 0; }
-constexpr int PinRxd(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return s.uartRx ? 1 : 0; }
+constexpr PinLogicState PinRdy(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.rdy != 0); }
+constexpr PinLogicState PinIrqB(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.irq == 0); }
+constexpr PinLogicState PinNmiB(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.nmi == 0); }
+constexpr PinLogicState PinSync(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.sync != 0); }
+constexpr PinLogicState PinRwB(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.rw != 0); }
+constexpr PinLogicState PinCa1(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.ca1 != 0); }
+constexpr PinLogicState PinCa2(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.ca2 != 0); }
+constexpr PinLogicState PinCb1(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.cb1 != 0); }
+constexpr PinLogicState PinCb2(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.cb2 != 0); }
+constexpr PinLogicState PinTxd(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.uartTx != 0); }
+constexpr PinLogicState PinRxd(const Hardware::LogicSample& s, const BusDeviceRanges& /*r*/) noexcept { return BoolPin(s.uartRx != 0); }
 
-constexpr int PinViaCS1(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
-    return (s.address >= r.viaStart && s.address <= r.viaEnd) ? 1 : 0;
+constexpr PinLogicState PinViaCS1(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
+    return BoolPin(s.address >= r.viaStart && s.address <= r.viaEnd);
 }
-constexpr int PinViaCS2B(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
-    return (s.address >= r.viaStart && s.address <= r.viaEnd) ? 0 : 1;
+constexpr PinLogicState PinViaCS2B(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
+    return BoolPin(!(s.address >= r.viaStart && s.address <= r.viaEnd));
 }
-constexpr int PinAciaCS0(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
-    return (s.address >= r.aciaStart && s.address <= r.aciaEnd) ? 1 : 0;
+constexpr PinLogicState PinAciaCS0(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
+    return BoolPin(s.address >= r.aciaStart && s.address <= r.aciaEnd);
 }
-constexpr int PinAciaCS1B(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
-    return (s.address >= r.aciaStart && s.address <= r.aciaEnd) ? 0 : 1;
+constexpr PinLogicState PinAciaCS1B(const Hardware::LogicSample& s, const BusDeviceRanges& r) noexcept {
+    return BoolPin(!(s.address >= r.aciaStart && s.address <= r.aciaEnd));
 }
 
 inline constexpr std::array<PinDescriptor, 20> kCpuLeftPins = {{
-    {1, "/VPB", "Vector Pull (Active Low output during vector fetch)", &PinFixed<1>},
+    {1, "/VPB", "Vector Pull (Active Low output during vector fetch)", &PinFixed<PinLogicState::High>},
     {2, "RDY", "Ready input (halts CPU for wait states when low)", &PinRdy},
-    {3, "PHI1O", "Phase 1 Clock Output", &PinFixed<0>},
+    {3, "PHI1O", "Phase 1 Clock Output", &PinFixed<PinLogicState::Low>},
     {4, "/IRQB", "Interrupt Request (Active Low input)", &PinIrqB},
-    {5, "/MLB", "Memory Lock (Active Low output during read-modify-write)", &PinFixed<1>},
+    {5, "/MLB", "Memory Lock (Active Low output during read-modify-write)", &PinFixed<PinLogicState::High>},
     {6, "/NMIB", "Non-Maskable Interrupt (Active Low input)", &PinNmiB},
     {7, "SYNC", "Opcode Fetch Synchronize (High during opcode fetch)", &PinSync},
-    {8, "VDD", "Positive Supply Voltage (+5V)", &PinFixed<-1>},
+    {8, "VDD", "Positive Supply Voltage (+5V)", &PinFixed<PinLogicState::Inactive>},
     {9, "A0", "Address Bus Bit 0", &PinAddrBit<0>},
     {10, "A1", "Address Bus Bit 1", &PinAddrBit<1>},
     {11, "A2", "Address Bus Bit 2", &PinAddrBit<2>},
@@ -120,12 +124,12 @@ inline constexpr std::array<PinDescriptor, 20> kCpuLeftPins = {{
 }};
 
 inline constexpr std::array<PinDescriptor, 20> kCpuRightPins = {{
-    {40, "/RESB", "Reset Input (Active Low)", &PinFixed<1>},
-    {39, "PHI2O", "Phase 2 Clock Output", &PinFixed<1>},
-    {38, "/SOB", "Set Overflow Input (Active Low)", &PinFixed<1>},
-    {37, "PHI2", "Phase 2 Clock Input", &PinFixed<1>},
-    {36, "BE", "Bus Enable (High enables Address and Data buses)", &PinFixed<1>},
-    {35, "NC", "No Connection", &PinFixed<-1>},
+    {40, "/RESB", "Reset Input (Active Low)", &PinFixed<PinLogicState::High>},
+    {39, "PHI2O", "Phase 2 Clock Output", &PinFixed<PinLogicState::High>},
+    {38, "/SOB", "Set Overflow Input (Active Low)", &PinFixed<PinLogicState::High>},
+    {37, "PHI2", "Phase 2 Clock Input", &PinFixed<PinLogicState::High>},
+    {36, "BE", "Bus Enable (High enables Address and Data buses)", &PinFixed<PinLogicState::High>},
+    {35, "NC", "No Connection", &PinFixed<PinLogicState::Inactive>},
     {34, "/RWB", "Read / Write Output (High = Read, Low = Write)", &PinRwB},
     {33, "D0", "Data Bus Bit 0", &PinDataBit<0>},
     {32, "D1", "Data Bus Bit 1", &PinDataBit<1>},
@@ -139,11 +143,11 @@ inline constexpr std::array<PinDescriptor, 20> kCpuRightPins = {{
     {24, "A14", "Address Bus Bit 14", &PinAddrBit<14>},
     {23, "A13", "Address Bus Bit 13", &PinAddrBit<13>},
     {22, "A12", "Address Bus Bit 12", &PinAddrBit<12>},
-    {21, "VSS", "Ground Reference (0V)", &PinFixed<-1>},
+    {21, "VSS", "Ground Reference (0V)", &PinFixed<PinLogicState::Inactive>},
 }};
 
 inline constexpr std::array<PinDescriptor, 20> kViaLeftPins = {{
-    {1, "VSS", "Ground Reference (0V)", &PinFixed<-1>},
+    {1, "VSS", "Ground Reference (0V)", &PinFixed<PinLogicState::Inactive>},
     {2, "PA0", "Port A Bidirectional I/O Bit 0", &PinPortABit<0>},
     {3, "PA1", "Port A Bidirectional I/O Bit 1", &PinPortABit<1>},
     {4, "PA2", "Port A Bidirectional I/O Bit 2", &PinPortABit<2>},
@@ -162,7 +166,7 @@ inline constexpr std::array<PinDescriptor, 20> kViaLeftPins = {{
     {17, "PB7", "Port B Bidirectional I/O Bit 7", &PinPortBBit<7>},
     {18, "CB1", "Control Line B1 Input", &PinCb1},
     {19, "CB2", "Control Line B2 Input/Output", &PinCb2},
-    {20, "VDD", "Positive Supply Voltage (+5V)", &PinFixed<-1>},
+    {20, "VDD", "Positive Supply Voltage (+5V)", &PinFixed<PinLogicState::Inactive>},
 }};
 
 inline constexpr std::array<PinDescriptor, 20> kViaRightPins = {{
@@ -172,7 +176,7 @@ inline constexpr std::array<PinDescriptor, 20> kViaRightPins = {{
     {37, "RS1", "Register Select Bit 1", &PinAddrBit<1>},
     {36, "RS2", "Register Select Bit 2", &PinAddrBit<2>},
     {35, "RS3", "Register Select Bit 3", &PinAddrBit<3>},
-    {34, "/RESB", "Reset Input (Active Low)", &PinFixed<1>},
+    {34, "/RESB", "Reset Input (Active Low)", &PinFixed<PinLogicState::High>},
     {33, "D0", "Data Bus Bit 0", &PinDataBit<0>},
     {32, "D1", "Data Bus Bit 1", &PinDataBit<1>},
     {31, "D2", "Data Bus Bit 2", &PinDataBit<2>},
@@ -181,7 +185,7 @@ inline constexpr std::array<PinDescriptor, 20> kViaRightPins = {{
     {28, "D5", "Data Bus Bit 5", &PinDataBit<5>},
     {27, "D6", "Data Bus Bit 6", &PinDataBit<6>},
     {26, "D7", "Data Bus Bit 7", &PinDataBit<7>},
-    {25, "PHI2", "Phase 2 Clock Input", &PinFixed<1>},
+    {25, "PHI2", "Phase 2 Clock Input", &PinFixed<PinLogicState::High>},
     {24, "CS1", "Chip Select 1 (Active High)", &PinViaCS1},
     {23, "/CS2B", "Chip Select 2 (Active Low)", &PinViaCS2B},
     {22, "/RWB", "Read / Write Input", &PinRwB},
@@ -189,17 +193,17 @@ inline constexpr std::array<PinDescriptor, 20> kViaRightPins = {{
 }};
 
 inline constexpr std::array<PinDescriptor, 14> kAciaLeftPins = {{
-    {1, "VSS", "Ground Reference (0V)", &PinFixed<-1>},
+    {1, "VSS", "Ground Reference (0V)", &PinFixed<PinLogicState::Inactive>},
     {2, "CS0", "Chip Select 0 (Active High)", &PinAciaCS0},
     {3, "/CS1B", "Chip Select 1 (Active Low)", &PinAciaCS1B},
-    {4, "/RESB", "Reset Input (Active Low)", &PinFixed<1>},
-    {5, "RxC", "Receive Baud Clock Input/Output", &PinFixed<0>},
-    {6, "XTLI", "Crystal Oscillator Input (1.8432 MHz)", &PinFixed<0>},
-    {7, "XTLO", "Crystal Oscillator Output", &PinFixed<0>},
-    {8, "/RTSB", "Request To Send Output (Active Low)", &PinFixed<1>},
-    {9, "/CTSB", "Clear To Send Input (Active Low)", &PinFixed<1>},
+    {4, "/RESB", "Reset Input (Active Low)", &PinFixed<PinLogicState::High>},
+    {5, "RxC", "Receive Baud Clock Input/Output", &PinFixed<PinLogicState::Low>},
+    {6, "XTLI", "Crystal Oscillator Input (1.8432 MHz)", &PinFixed<PinLogicState::Low>},
+    {7, "XTLO", "Crystal Oscillator Output", &PinFixed<PinLogicState::Low>},
+    {8, "/RTSB", "Request To Send Output (Active Low)", &PinFixed<PinLogicState::High>},
+    {9, "/CTSB", "Clear To Send Input (Active Low)", &PinFixed<PinLogicState::High>},
     {10, "TxD", "Transmit Serial Data Output", &PinTxd},
-    {11, "/DTRB", "Data Terminal Ready Output (Active Low)", &PinFixed<1>},
+    {11, "/DTRB", "Data Terminal Ready Output (Active Low)", &PinFixed<PinLogicState::High>},
     {12, "RxD", "Receive Serial Data Input", &PinRxd},
     {13, "RS0", "Register Select Bit 0", &PinAddrBit<0>},
     {14, "RS1", "Register Select Bit 1", &PinAddrBit<1>},
@@ -207,7 +211,7 @@ inline constexpr std::array<PinDescriptor, 14> kAciaLeftPins = {{
 
 inline constexpr std::array<PinDescriptor, 14> kAciaRightPins = {{
     {28, "/RWB", "Read / Write Input (High = Read, Low = Write)", &PinRwB},
-    {27, "PHI2", "Phase 2 Clock Input", &PinFixed<1>},
+    {27, "PHI2", "Phase 2 Clock Input", &PinFixed<PinLogicState::High>},
     {26, "/IRQB", "Interrupt Request Output (Active Low)", &PinIrqB},
     {25, "D7", "Data Bus Bit 7", &PinDataBit<7>},
     {24, "D6", "Data Bus Bit 6", &PinDataBit<6>},
@@ -217,9 +221,9 @@ inline constexpr std::array<PinDescriptor, 14> kAciaRightPins = {{
     {20, "D2", "Data Bus Bit 2", &PinDataBit<2>},
     {19, "D1", "Data Bus Bit 1", &PinDataBit<1>},
     {18, "D0", "Data Bus Bit 0", &PinDataBit<0>},
-    {17, "/DSRB", "Data Set Ready Input (Active Low)", &PinFixed<1>},
-    {16, "/DCDB", "Data Carrier Detect Input (Active Low)", &PinFixed<1>},
-    {15, "VDD", "Positive Supply Voltage (+5V)", &PinFixed<-1>},
+    {17, "/DSRB", "Data Set Ready Input (Active Low)", &PinFixed<PinLogicState::High>},
+    {16, "/DCDB", "Data Carrier Detect Input (Active Low)", &PinFixed<PinLogicState::High>},
+    {15, "VDD", "Positive Supply Voltage (+5V)", &PinFixed<PinLogicState::Inactive>},
 }};
 
 inline constexpr std::array<ICDescriptor, 3> kChips = {{
@@ -227,6 +231,18 @@ inline constexpr std::array<ICDescriptor, 3> kChips = {{
     {"W65C22 (VIA)", "W65C22", kViaLeftPins, kViaRightPins},
     {"W65C51N (ACIA)", "W65C51N", kAciaLeftPins, kAciaRightPins},
 }};
+
+ImU32 ColorForPinState(PinLogicState state) noexcept {
+    switch (state) {
+        case PinLogicState::High:
+            return IM_COL32(50, 220, 50, 255);
+        case PinLogicState::Low:
+            return IM_COL32(70, 70, 70, 255);
+        case PinLogicState::Inactive:
+            return IM_COL32(120, 120, 120, 255);
+    }
+    return IM_COL32(120, 120, 120, 255);
+}
 
 void DrawPinSide(ImDrawList* drawList,
                  std::span<const PinDescriptor> pins,
@@ -243,7 +259,7 @@ void DrawPinSide(ImDrawList* drawList,
                  ImVec2 mousePos) {
     for (size_t i = 0; i < pins.size(); ++i) {
         const auto& pin = pins[i];
-        const int state = pin.evalState(sample, busRanges);
+        const PinLogicState state = pin.evalState(sample, busRanges);
         const float py = chipY + 22.0F + static_cast<float>(i) * pinPitch;
 
         const float stubX0 = isRightSide ? (chipX + chipWidth) : (chipX - stubLen);
@@ -262,10 +278,7 @@ void DrawPinSide(ImDrawList* drawList,
         drawList->AddText(ImVec2(lblX, py - 7.0F), IM_COL32(230, 235, 245, 255), pin.label);
 
         const float ledX = isRightSide ? (lblX + lblSz.x + 8.0F + ledRadius) : (lblX - 8.0F - ledRadius);
-        const ImU32 ledCol = (state == 1)
-                                 ? IM_COL32(50, 220, 50, 255)
-                                 : (state == 0 ? IM_COL32(70, 70, 70, 255) : IM_COL32(120, 120, 120, 255));
-        drawList->AddCircleFilled(ImVec2(ledX, py), ledRadius, ledCol);
+        drawList->AddCircleFilled(ImVec2(ledX, py), ledRadius, ColorForPinState(state));
         drawList->AddCircle(ImVec2(ledX, py), ledRadius, IM_COL32(20, 20, 20, 255), 12, 1.0F);
 
         const ImVec2 hoverMin(isRightSide ? (chipX + chipWidth - 16.0F) : (ledX - 5.0F), py - pinPitch * 0.5F);
@@ -277,12 +290,16 @@ void DrawPinSide(ImDrawList* drawList,
                 ImGui::TextColored(ImVec4(0.22F, 0.74F, 0.97F, 1.0F), "Pin %d: %s", pin.number, pin.label);
                 ImGui::Separator();
                 ImGui::TextUnformatted(pin.desc);
-                if (state == 1) {
-                    ImGui::TextColored(ImVec4(0.20F, 0.86F, 0.20F, 1.0F), "Logic Level: HIGH (1)");
-                } else if (state == 0) {
-                    ImGui::TextColored(ImVec4(0.85F, 0.30F, 0.30F, 1.0F), "Logic Level: LOW (0)");
-                } else {
-                    ImGui::TextColored(ImVec4(0.60F, 0.60F, 0.60F, 1.0F), "Logic Level: INACTIVE / POWER");
+                switch (state) {
+                    case PinLogicState::High:
+                        ImGui::TextColored(ImVec4(0.20F, 0.86F, 0.20F, 1.0F), "Logic Level: HIGH (1)");
+                        break;
+                    case PinLogicState::Low:
+                        ImGui::TextColored(ImVec4(0.85F, 0.30F, 0.30F, 1.0F), "Logic Level: LOW (0)");
+                        break;
+                    case PinLogicState::Inactive:
+                        ImGui::TextColored(ImVec4(0.60F, 0.60F, 0.60F, 1.0F), "Logic Level: INACTIVE / POWER");
+                        break;
                 }
                 ImGui::EndTooltip();
             }
@@ -292,11 +309,9 @@ void DrawPinSide(ImDrawList* drawList,
 
 }  // namespace
 
-void ICPinoutViewer::Draw(int& selectedChip,
-                          const Hardware::LogicSample& sample,
+void ICPinoutViewer::Draw(const Hardware::LogicSample& sample,
                           const BusDeviceRanges& busRanges,
-                          float availWidth,
-                          float /*availHeight*/) {
+                          float availWidth) {
     std::array<const char*, kChips.size()> chipLabels{};
     float maxChipW = 0.0F;
     for (size_t i = 0; i < kChips.size(); ++i) {
@@ -305,19 +320,19 @@ void ICPinoutViewer::Draw(int& selectedChip,
     }
     const float chipComboWidth = maxChipW + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0F + 16.0F;
 
-    selectedChip = std::clamp(selectedChip, 0, static_cast<int>(kChips.size()) - 1);
+    selectedChip_ = std::clamp(selectedChip_, 0, static_cast<int>(kChips.size()) - 1);
 
     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 10.0F, ImGui::GetCursorPosY() + 4.0F));
     ImGui::TextUnformatted("Chip:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(chipComboWidth);
-    ImGui::Combo("##SelectIC", &selectedChip, chipLabels.data(), static_cast<int>(chipLabels.size()));
+    ImGui::Combo("##SelectIC", &selectedChip_, chipLabels.data(), static_cast<int>(chipLabels.size()));
 
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0F);
     ImGui::TextDisabled("Cycle: #%llu", static_cast<unsigned long long>(sample.cycle));
     ImGui::Spacing();
 
-    const ICDescriptor& chip = kChips[static_cast<size_t>(selectedChip)];
+    const ICDescriptor& chip = kChips[static_cast<size_t>(selectedChip_)];
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
     const float canvasWidth = std::max(availWidth, 260.0F);

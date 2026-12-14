@@ -3,9 +3,8 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
-#include <array>
-#include <cmath>
-#include <ctime>
+#include <chrono>
+#include <format>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -13,23 +12,11 @@
 
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
+#include "Hardware/Core/Logger.h"
 
 namespace GUI {
 
 namespace {
-
-std::string FormatTimestampFilename(const char* pattern) {
-    const time_t rawTime = time(nullptr);
-    struct tm* tmInfo = localtime(&rawTime);
-    if (tmInfo == nullptr) {
-        return {};
-    }
-    std::array<char, 64> buffer{};
-    if (strftime(buffer.data(), buffer.size(), pattern, tmInfo) == 0) {
-        return {};
-    }
-    return std::string(buffer.data());
-}
 
 bool SavePixelsAsBmpFile(std::span<const uint32_t> pixels, const std::string& path) {
     SDL_Surface* surface = SDL_CreateSurfaceFrom(
@@ -76,30 +63,6 @@ std::vector<uint8_t> EncodePixelsAsBmpBytes(std::span<const uint32_t> pixels) {
 
 }  // namespace
 
-void MemoryHeatmapExporter::BuildHeatmapPixels(std::span<const uint32_t> readCounts,
-                                                 std::span<const uint32_t> writeCounts,
-                                                 std::span<uint32_t, DebugTexture2D::kPixelCount> outPixels) {
-    const size_t count = std::min({readCounts.size(), writeCounts.size(), outPixels.size()});
-    uint32_t maxAccess = 0;
-    for (size_t i = 0; i < count; ++i) {
-        maxAccess = std::max({maxAccess, readCounts[i], writeCounts[i]});
-    }
-
-    if (maxAccess == 0) {
-        std::fill(outPixels.begin(), outPixels.end(), 0xFF000000U);
-        return;
-    }
-
-    const float invLogMax255 = 255.0F / std::log(static_cast<float>(maxAccess) + 1.0F);
-    for (size_t i = 0; i < count; ++i) {
-        const uint32_t w = writeCounts[i];
-        const uint32_t r = readCounts[i];
-        const uint8_t red = (w > 0) ? static_cast<uint8_t>(std::log(static_cast<float>(w) + 1.0F) * invLogMax255) : 0;
-        const uint8_t blue = (r > 0) ? static_cast<uint8_t>(std::log(static_cast<float>(r) + 1.0F) * invLogMax255) : 0;
-        outPixels[i] = static_cast<uint32_t>(red) | (static_cast<uint32_t>(blue) << 16U) | 0xFF000000U;
-    }
-}
-
 std::string MemoryHeatmapExporter::GenerateRawData(std::span<const uint32_t> readCounts,
                                                    std::span<const uint32_t> writeCounts) {
     std::ostringstream oss;
@@ -126,17 +89,24 @@ void MemoryHeatmapExporter::ExportRaw(std::span<const uint32_t> readCounts,
         return;
     }
 
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
     Frontend::Platform::SaveFile(
         {
             .key = "SaveProfilerRawKey",
             .title = "Save Profiler Raw Data",
             .nativeFilters = ".txt",
-            .defaultFileName = FormatTimestampFilename("65C02-SIM_PROFILER_RAW_%Y-%m-%d-%H-%M-%S."),
+            .defaultFileName = std::format("65C02-SIM_PROFILER_RAW_{:%Y-%m-%d-%H-%M-%S}", now),
         },
         [raw = std::move(raw)](const std::string& filePath) {
-            std::ofstream outFile(filePath);
-            if (outFile.is_open()) {
-                outFile << raw;
+            std::ofstream outFile(filePath, std::ios::binary | std::ios::trunc);
+            if (!outFile.is_open()) {
+                Core::Logger::Error("Failed to open profiler raw export path: {}", filePath);
+                return;
+            }
+            outFile.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+            outFile.flush();
+            if (!outFile) {
+                Core::Logger::Error("Failed while writing profiler raw export: {}", filePath);
             }
         });
 }
@@ -151,15 +121,18 @@ void MemoryHeatmapExporter::ExportBmp(std::span<const uint32_t, DebugTexture2D::
     }
 
     std::vector<uint32_t> pixelCopy(pixels.begin(), pixels.end());
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
     Frontend::Platform::SaveFile(
         {
             .key = "SaveProfilerImageKey",
             .title = "Save Profiler Heatmap",
             .nativeFilters = ".bmp",
-            .defaultFileName = FormatTimestampFilename("65C02-SIM_PROFILER_EXPORT_%Y-%m-%d-%H-%M-%S."),
+            .defaultFileName = std::format("65C02-SIM_PROFILER_EXPORT_{:%Y-%m-%d-%H-%M-%S}", now),
         },
         [pixelCopy = std::move(pixelCopy)](const std::string& imgPath) {
-            SavePixelsAsBmpFile(pixelCopy, imgPath);
+            if (!SavePixelsAsBmpFile(pixelCopy, imgPath)) {
+                Core::Logger::Error("Failed to save profiler BMP heatmap: {}", imgPath);
+            }
         });
 }
 

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <string_view>
-
 namespace Frontend::Platform {
 
 [[nodiscard]] bool SupportsLocalRecording() noexcept;
@@ -14,8 +12,5 @@ namespace Frontend::Platform {
 [[nodiscard]] bool SupportsSDKUpdates() noexcept;
 [[nodiscard]] bool SupportsLocalFilesystem() noexcept;
 [[nodiscard]] const char* DefaultGLSLVersion() noexcept;
-
-void StartTextInput() noexcept;
-void SetClipboardText(std::string_view text) noexcept;
 
 }  // namespace Frontend::Platform

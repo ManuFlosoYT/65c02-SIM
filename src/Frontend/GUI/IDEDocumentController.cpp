@@ -8,7 +8,7 @@
 #include <sstream>
 #include <unordered_map>
 
-#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/IDEState.h"
 #include "Frontend/Control/SDKManager.h"
 #include "Frontend/GUI/IDEUtils.h"
 
@@ -81,7 +81,7 @@ void IDEDocumentStore::SetEditorText(TextEditor& editor, const std::string& text
     editor.SetText(sanitized);
 }
 
-void IDEDocumentStore::InitTabs(Control::AppState& state) {
+void IDEDocumentStore::InitTabs(Control::IDEState& ide) {
     if (initialized_) {
         return;
     }
@@ -90,30 +90,29 @@ void IDEDocumentStore::InitTabs(Control::AppState& state) {
     if (tabs_.empty()) {
         IDETab defaultTab;
         defaultTab.id = nextTabId_++;
-        if (!state.ide.currentFilePath.empty()) {
-            defaultTab.filePath = state.ide.currentFilePath;
-            defaultTab.title = std::filesystem::path(state.ide.currentFilePath).filename().string();
+        if (!ide.currentFilePath.empty()) {
+            defaultTab.filePath = ide.currentFilePath;
+            defaultTab.title = std::filesystem::path(ide.currentFilePath).filename().string();
         } else {
             defaultTab.title = "Untitled";
         }
-        defaultTab.code = state.ide.code;
         defaultTab.editor.SetPalette(TextEditor::GetDarkPalette());
-        if (state.ide.mode == Control::IDEMode::ASM) {
+        if (ide.mode == Control::IDEMode::ASM) {
             defaultTab.editor.SetLanguageDefinition(GetMOSLanguageDefinition());
         } else {
             defaultTab.editor.SetLanguageDefinition(TextEditor::LanguageDefinition::CPlusPlus());
         }
-        if (!defaultTab.code.empty()) {
-            SetEditorText(defaultTab.editor, defaultTab.code);
+        if (!ide.code.empty()) {
+            SetEditorText(defaultTab.editor, ide.code);
         }
         tabs_.push_back(std::move(defaultTab));
         activeTabIndex_ = 0;
     }
 }
 
-void IDEDocumentStore::UpdateActiveTabLanguageDefinition(const Control::AppState& state) {
+void IDEDocumentStore::UpdateActiveTabLanguageDefinition(const Control::IDEState& ide) {
     if (IDETab* tab = ActiveEditableTab(); tab != nullptr) {
-        if (state.ide.mode == Control::IDEMode::ASM) {
+        if (ide.mode == Control::IDEMode::ASM) {
             tab->editor.SetLanguageDefinition(GetMOSLanguageDefinition());
         } else {
             tab->editor.SetLanguageDefinition(TextEditor::LanguageDefinition::CPlusPlus());
@@ -144,7 +143,6 @@ void IDEDocumentStore::OpenLibInTab(const std::string& lib) {
     tab.id = nextTabId_++;
     tab.title = lib;
     tab.filePath = path;
-    tab.code = content;
     tab.isReadOnly = true;
     tab.requestSelect = true;
     tab.editor.SetPalette(TextEditor::GetDarkPalette());
@@ -154,7 +152,7 @@ void IDEDocumentStore::OpenLibInTab(const std::string& lib) {
     tabs_.push_back(std::move(tab));
 }
 
-void IDEDocumentStore::InsertIncludeInActiveTab(Control::AppState& state, const std::string& lib) {
+void IDEDocumentStore::InsertIncludeInActiveTab(Control::IDEState& ide, const std::string& lib) {
     IDETab* targetTab = ActiveEditableTab();
     if (targetTab == nullptr) {
         for (auto& tab : tabs_) {
@@ -183,32 +181,34 @@ void IDEDocumentStore::InsertIncludeInActiveTab(Control::AppState& state, const 
     targetTab->editor.SetCursorPosition(TextEditor::Coordinates(0, 0));
     targetTab->editor.InsertText(includeLine);
     targetTab->editor.SetCursorPosition(TextEditor::Coordinates(curPos.mLine + 1, curPos.mColumn));
-    targetTab->code = targetTab->editor.GetText();
-    state.ide.code = targetTab->code;
+    ide.code = GetSanitizedTabCode(*targetTab);
 }
 
-std::string IDEDocumentStore::GetSanitizedTabCode(IDETab& tab) {
+std::string IDEDocumentStore::GetSanitizedTabCode(const IDETab& tab) {
     std::string code = tab.editor.GetText();
     StripSpacesFromTrailingBlankLines(code);
-    tab.code = code;
     return code;
 }
 
-void IDEDocumentStore::OpenDocument(Control::AppState& state,
+void IDEDocumentStore::OpenDocument(Control::IDEState& ide,
                                     const std::string& filePath,
                                     const std::string& content) {
+    auto isEditorEmpty = [](const TextEditor& editor) {
+        std::string text = editor.GetText();
+        GUI::StripTrailingNewline(text);
+        return text.empty();
+    };
+
     if (IDETab* active = ActiveEditableTab();
-        active != nullptr && active->filePath.empty() && active->code.empty()) {
+        active != nullptr && active->filePath.empty() && isEditorEmpty(active->editor)) {
         active->filePath = filePath;
         active->title = std::filesystem::path(filePath).filename().string();
-        active->code = content;
         SetEditorText(active->editor, content);
     } else {
         IDETab newTab;
         newTab.id = nextTabId_++;
         newTab.filePath = filePath;
         newTab.title = std::filesystem::path(filePath).filename().string();
-        newTab.code = content;
         newTab.editor.SetPalette(TextEditor::GetDarkPalette());
         SetEditorText(newTab.editor, content);
         newTab.requestSelect = true;
@@ -216,42 +216,42 @@ void IDEDocumentStore::OpenDocument(Control::AppState& state,
         activeTabIndex_ = tabs_.size() - 1;
     }
 
-    state.ide.currentFilePath = filePath;
-    state.ide.code = content;
-    state.ide.outputLog = "Opened " + filePath;
+    ide.currentFilePath = filePath;
+    ide.code = content;
+    ide.outputLog = "Opened " + filePath;
 
     if (filePath.ends_with(".c")) {
-        state.ide.mode = Control::IDEMode::C;
+        ide.mode = Control::IDEMode::C;
         tabs_.at(activeTabIndex_).editor.SetLanguageDefinition(TextEditor::LanguageDefinition::CPlusPlus());
     } else if (filePath.ends_with(".s") || filePath.ends_with(".asm")) {
-        state.ide.mode = Control::IDEMode::ASM;
+        ide.mode = Control::IDEMode::ASM;
         tabs_.at(activeTabIndex_).editor.SetLanguageDefinition(GetMOSLanguageDefinition());
     }
 }
 
-bool IDEDocumentStore::SaveActiveDocument(Control::AppState& state, const std::string& filePath) {
+bool IDEDocumentStore::SaveActiveDocument(Control::IDEState& ide, const std::string& filePath) {
     if (IDETab* tab = ActiveEditableTab(); tab != nullptr) {
         tab->filePath = filePath;
         tab->title = std::filesystem::path(filePath).filename().string();
-        state.ide.code = GetSanitizedTabCode(*tab);
+        ide.code = GetSanitizedTabCode(*tab);
     }
-    state.ide.currentFilePath = filePath;
-    std::ofstream fileOut(state.ide.currentFilePath);
+    ide.currentFilePath = filePath;
+    std::ofstream fileOut(ide.currentFilePath);
     if (fileOut) {
-        fileOut << state.ide.code;
-        state.ide.outputLog = "Saved " + state.ide.currentFilePath;
+        fileOut << ide.code;
+        ide.outputLog = "Saved " + ide.currentFilePath;
         return true;
     }
-    state.ide.outputLog = "Failed to save " + state.ide.currentFilePath;
+    ide.outputLog = "Failed to save " + ide.currentFilePath;
     return false;
 }
 
-void IDEDocumentStore::CreateNewTab(Control::AppState& state) {
+void IDEDocumentStore::CreateNewTab(Control::IDEState& ide) {
     IDETab newTab;
     newTab.id = nextTabId_++;
     newTab.title = "Untitled";
     newTab.editor.SetPalette(TextEditor::GetDarkPalette());
-    if (state.ide.mode == Control::IDEMode::ASM) {
+    if (ide.mode == Control::IDEMode::ASM) {
         newTab.editor.SetLanguageDefinition(GetMOSLanguageDefinition());
     } else {
         newTab.editor.SetLanguageDefinition(TextEditor::LanguageDefinition::CPlusPlus());
@@ -259,11 +259,11 @@ void IDEDocumentStore::CreateNewTab(Control::AppState& state) {
     newTab.requestSelect = true;
     tabs_.push_back(std::move(newTab));
     activeTabIndex_ = tabs_.size() - 1;
-    state.ide.currentFilePath.clear();
-    state.ide.code.clear();
+    ide.currentFilePath.clear();
+    ide.code.clear();
 }
 
-void IDEDocumentStore::CloseTab(size_t index, Control::AppState& state) {
+void IDEDocumentStore::CloseTab(size_t index, Control::IDEState& ide) {
     if (index >= tabs_.size()) {
         return;
     }
@@ -272,17 +272,17 @@ void IDEDocumentStore::CloseTab(size_t index, Control::AppState& state) {
         activeTabIndex_ = tabs_.empty() ? 0 : tabs_.size() - 1;
     }
     if (tabs_.empty()) {
-        state.ide.code.clear();
-        state.ide.currentFilePath.clear();
+        ide.code.clear();
+        ide.currentFilePath.clear();
     } else if (!tabs_.at(activeTabIndex_).isReadOnly) {
-        state.ide.code = tabs_.at(activeTabIndex_).code;
-        state.ide.currentFilePath = tabs_.at(activeTabIndex_).filePath;
+        ide.code = GetSanitizedTabCode(tabs_.at(activeTabIndex_));
+        ide.currentFilePath = tabs_.at(activeTabIndex_).filePath;
     } else {
-        state.ide.currentFilePath.clear();
+        ide.currentFilePath.clear();
     }
 }
 
-std::optional<size_t> IDEDocumentStore::FindTabForDiagnostic(const CompilerFrontend::Diagnostic& diag) const {
+std::optional<size_t> IDEDocumentStore::FindTabForDiagnostic(const Diagnostic& diag) const {
     const std::string diagFilename = std::filesystem::path(diag.file).filename().string();
 
     for (size_t i = 0; i < tabs_.size(); ++i) {
@@ -305,7 +305,7 @@ std::optional<size_t> IDEDocumentStore::FindTabForDiagnostic(const CompilerFront
     return std::nullopt;
 }
 
-void IDEDocumentStore::ApplyDiagnosticsToTabs(const std::vector<CompilerFrontend::Diagnostic>& diags) {
+void IDEDocumentStore::ApplyDiagnosticsToTabs(const std::vector<Diagnostic>& diags) {
     for (auto& tab : tabs_) {
         tab.editor.SetErrorMarkers({});
     }
@@ -332,7 +332,7 @@ void IDEDocumentStore::ApplyDiagnosticsToTabs(const std::vector<CompilerFrontend
     }
 }
 
-void IDEDocumentStore::JumpToDiagnostic(const CompilerFrontend::Diagnostic& diag) {
+void IDEDocumentStore::JumpToDiagnostic(const Diagnostic& diag) {
     if (diag.line <= 0) {
         return;
     }

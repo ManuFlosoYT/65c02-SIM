@@ -1,7 +1,7 @@
 #pragma once
 
-#include <array>
 #include <memory>
+#include <vector>
 
 #include "Frontend/Control/UIModalState.h"
 #include "Frontend/GUI/Debugger/IDebuggerPanel.h"
@@ -9,12 +9,6 @@
 namespace Backend {
 class IEmulatorBackend;
 }  // namespace Backend
-
-namespace Control {
-struct AppState;
-class SessionController;
-class SettingsController;
-}  // namespace Control
 
 namespace GUI {
 
@@ -30,18 +24,18 @@ public:
     DebuggerHost(DebuggerHost&&) noexcept;
     DebuggerHost& operator=(DebuggerHost&&) noexcept;
 
-    void Draw(Control::AppState& state,
-              Control::SessionController& session,
-              Control::SettingsController& settings);
+    void Draw(DebuggerContext& ctx);
+    void ResetAll();
+    void NotifyBackendChanged(Backend::IEmulatorBackend* backend);
 
 private:
     [[nodiscard]] IDebuggerPanel* FindPanel(Control::DebuggerMode mode) const noexcept;
-    void SyncBackendAndTelemetry(Control::AppState& state, const TelemetryRequirements& desired);
+    void SyncBackendAndTelemetry(Backend::IEmulatorBackend* current, const TelemetryRequirements& desired);
     void DrawSidebar(DebuggerContext& ctx, float sidebarWidth);
-    void DrawModeButtons(Control::AppState& state, float sidebarWidth);
+    void DrawModeButtons(DebuggerContext& ctx, float sidebarWidth);
     void DrawControlButtons(DebuggerContext& ctx, float sidebarWidth);
 
-    std::array<std::unique_ptr<IDebuggerPanel>, 10> panels_;
+    std::vector<std::unique_ptr<IDebuggerPanel>> panels_;
     Backend::IEmulatorBackend* lastBackend_ = nullptr;
     TelemetryRequirements activeTelemetry_{};
 };

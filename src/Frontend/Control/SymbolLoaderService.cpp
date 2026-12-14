@@ -1,31 +1,35 @@
 #include "Frontend/Control/SymbolLoaderService.h"
 
 #include <fstream>
-#include <string>
 
-#include "Frontend/Control/AppState.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Platform/PlatformUtils.h"
 
 namespace Control {
 
-void SymbolLoaderService::SyncToBackend(AppState& state) {
-    if (state.backend && state.rom.symbols.GetSymbolCount() > 0) {
-        state.backend->GetSubroutineProfiler().SetSymbolTable(&state.rom.symbols);
+void SymbolLoaderService::SyncToBackend(ROMState& rom, Backend::IEmulatorBackend* backend) {
+    if (backend != nullptr && rom.symbols.GetSymbolCount() > 0) {
+        backend->GetSubroutineProfiler().SetSymbolTable(&rom.symbols);
     }
 }
 
-bool SymbolLoaderService::LoadFromFile(AppState& state, const std::string& path) {
-    if (!state.rom.symbols.LoadFromFile(path)) {
+bool SymbolLoaderService::LoadFromFile(ROMState& rom, Backend::IEmulatorBackend* backend, const std::string& path) {
+    if (!rom.symbols.LoadFromFile(path)) {
         return false;
     }
-    SyncToBackend(state);
+    SyncToBackend(rom, backend);
     return true;
 }
 
-bool SymbolLoaderService::LoadFromMemory(AppState& state, std::string_view filename, std::span<const uint8_t> bytes) {
+bool SymbolLoaderService::LoadFromMemory(ROMState& rom,
+                                         Backend::IEmulatorBackend* backend,
+                                         std::string_view filename,
+                                         std::span<const uint8_t> bytes) {
     if (bytes.empty()) {
         return false;
     }
-    const std::string tempPath = "/tmp/" + std::string(filename);
+    const auto tempPath = Frontend::Platform::GetTempFilePath(filename);
     std::ofstream ofs(tempPath, std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
         return false;
@@ -35,7 +39,7 @@ bool SymbolLoaderService::LoadFromMemory(AppState& state, std::string_view filen
     if (!ofs) {
         return false;
     }
-    return LoadFromFile(state, tempPath);
+    return LoadFromFile(rom, backend, tempPath.string());
 }
 
 }  // namespace Control

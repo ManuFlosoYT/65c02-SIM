@@ -7,28 +7,25 @@
 #include <string>
 
 #include "Backend/IEmulatorBackend.h"
-#include "Frontend/Control/AppState.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
-#include "Hardware/Core/MemoryScanner.h"
-
-using namespace Control;
+#include "Frontend/GUI/Debugger/MemoryDataFormatter.h"
 
 namespace GUI {
 
 namespace {
 
-[[nodiscard]] std::uint16_t ReadScanValue(const Hardware::Bus& bus, std::uint16_t addr, ScanType type) noexcept {
-    const auto low = static_cast<std::uint16_t>(bus.ReadDirect(addr));
-    if (type == ScanType::U16) {
-        const auto high = static_cast<std::uint16_t>(bus.ReadDirect(static_cast<std::uint16_t>(addr + 1)));
-        return static_cast<std::uint16_t>(low | (high << 8U));
+[[nodiscard]] std::uint16_t ReadScanValue(const Hardware::Bus& bus,
+                                          std::uint16_t addr,
+                                          Control::ScanType type) noexcept {
+    if (type == Control::ScanType::U16) {
+        return MemoryDataFormatter::ReadWordLE(bus, addr);
     }
-    return low;
+    return bus.ReadDirect(addr);
 }
 
-void DrawResults(Hardware::Bus& bus, const ScannerState& scan) {
-    const bool isString = scan.query.type == ScanType::String;
-    const int digits = scan.query.type == ScanType::U16 ? 4 : 2;
+void DrawResults(Hardware::Bus& bus, const Control::ScannerState& scan) {
+    const bool isString = scan.query.type == Control::ScanType::String;
+    const int digits = scan.query.type == Control::ScanType::U16 ? 4 : 2;
     if (!ImGui::BeginTable("ScanResults", 3,
                            ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders)) {
         return;
@@ -53,7 +50,7 @@ void DrawResults(Hardware::Bus& bus, const ScannerState& scan) {
             }
             ImGui::TableSetColumnIndex(2);
             if (isString) {
-                ImGui::TextUnformatted(ReadText(bus, cand.address, scan.query.text.size()).c_str());
+                ImGui::TextUnformatted(Control::ReadText(bus, cand.address, scan.query.text.size()).c_str());
                 continue;
             }
             const std::uint16_t current = ReadScanValue(bus, cand.address, scan.query.type);
@@ -72,88 +69,93 @@ void DrawResults(Hardware::Bus& bus, const ScannerState& scan) {
 
 }  // namespace
 
+void MemoryScannerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
+    Control::ClearScan(scanner_);
+}
+
+void MemoryScannerPanel::Reset() {
+    scanner_ = Control::ScannerState{};
+}
+
 void MemoryScannerPanel::Draw(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
-    if (!state.backend) {
+    if (!ctx.backend) {
         return;
     }
-    Hardware::Bus& bus = state.backend->GetMem();
-    ScannerState& scan = state.scanner;
+    Hardware::Bus& bus = ctx.backend->GetMem();
     auto read = [&bus](std::uint16_t addr) { return bus.ReadDirect(addr); };
 
     ImGui::TextUnformatted("Memory Scanner");
     ImGui::Separator();
 
-    int type = static_cast<int>(scan.query.type);
+    int type = static_cast<int>(scanner_.query.type);
     ImGui::SetNextItemWidth(120.0F * ctx.uiScale);
     if (ImGui::Combo("Type", &type, "8-bit\0" "16-bit LE\0" "String\0")) {
-        scan.query.type = static_cast<ScanType>(type);
-        scan.candidates.clear();
-        scan.scanned = false;
-        if (scan.query.type == ScanType::U8) {
-            scan.query.value &= 0xFFU;
-        } else if (scan.query.type == ScanType::String) {
-            scan.query.filter = ScanFilter::Exact;
+        scanner_.query.type = static_cast<Control::ScanType>(type);
+        Control::ClearScan(scanner_);
+        if (scanner_.query.type == Control::ScanType::U8) {
+            scanner_.query.value &= 0xFFU;
+        } else if (scanner_.query.type == Control::ScanType::String) {
+            scanner_.query.filter = Control::ScanFilter::Exact;
         }
     }
 
     ImGui::SetNextItemWidth(90.0F * ctx.uiScale);
-    ImGui::InputScalar("Start", ImGuiDataType_U16, &scan.startAddr, nullptr, nullptr, "0x%04X",
+    ImGui::InputScalar("Start", ImGuiDataType_U16, &scanner_.startAddr, nullptr, nullptr, "0x%04X",
                        ImGuiInputTextFlags_CharsHexadecimal);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90.0F * ctx.uiScale);
-    ImGui::InputScalar("End", ImGuiDataType_U16, &scan.endAddr, nullptr, nullptr, "0x%04X",
+    ImGui::InputScalar("End", ImGuiDataType_U16, &scanner_.endAddr, nullptr, nullptr, "0x%04X",
                        ImGuiInputTextFlags_CharsHexadecimal);
 
-    const bool isString = scan.query.type == ScanType::String;
+    const bool isString = scanner_.query.type == Control::ScanType::String;
     if (isString) {
         ImGui::SetNextItemWidth(240.0F * ctx.uiScale);
-        if (ImGui::InputText("Text", scan.text, sizeof(scan.text))) {
-            scan.query.text = scan.text;
+        if (ImGui::InputText("Text", scanner_.text, sizeof(scanner_.text))) {
+            scanner_.query.text = scanner_.text;
         }
     } else {
         ImGui::SetNextItemWidth(90.0F * ctx.uiScale);
-        if (scan.query.type == ScanType::U8) {
-            auto val8 = static_cast<std::uint8_t>(scan.query.value & 0xFFU);
+        if (scanner_.query.type == Control::ScanType::U8) {
+            auto val8 = static_cast<std::uint8_t>(scanner_.query.value & 0xFFU);
             if (ImGui::InputScalar("Value", ImGuiDataType_U8, &val8, nullptr, nullptr, "%02X",
                                    ImGuiInputTextFlags_CharsHexadecimal)) {
-                scan.query.value = val8;
+                scanner_.query.value = val8;
             }
         } else {
-            ImGui::InputScalar("Value", ImGuiDataType_U16, &scan.query.value, nullptr, nullptr, "%04X",
+            ImGui::InputScalar("Value", ImGuiDataType_U16, &scanner_.query.value, nullptr, nullptr, "%04X",
                                ImGuiInputTextFlags_CharsHexadecimal);
         }
         ImGui::SameLine();
-        ImGui::Checkbox("Unknown initial value", &scan.unknown);
+        ImGui::Checkbox("Unknown initial value", &scanner_.unknown);
     }
 
     ImGui::Spacing();
     if (ImGui::Button("First Scan")) {
-        scan.candidates = FirstScan(scan.query, scan.startAddr, scan.endAddr, scan.unknown && !isString, read);
-        scan.scanned = true;
+        scanner_.candidates = Control::FirstScan(
+            scanner_.query, scanner_.startAddr, scanner_.endAddr, scanner_.unknown && !isString, read);
+        scanner_.scanned = true;
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(!scan.scanned);
+    ImGui::BeginDisabled(!scanner_.scanned);
     if (ImGui::Button("Next Scan")) {
-        NextScan(scan.candidates, scan.query, read);
+        Control::NextScan(scanner_.candidates, scanner_.query, read);
     }
     ImGui::SameLine();
     if (!isString) {
-        int filter = static_cast<int>(scan.query.filter);
+        int filter = static_cast<int>(scanner_.query.filter);
         ImGui::SetNextItemWidth(150.0F * ctx.uiScale);
         if (ImGui::Combo("##Filter", &filter, "Exact value\0" "Increased\0" "Decreased\0" "Unchanged\0")) {
-            scan.query.filter = static_cast<ScanFilter>(filter);
+            scanner_.query.filter = static_cast<Control::ScanFilter>(filter);
         }
         ImGui::SameLine();
     }
     if (ImGui::Button("Reset")) {
-        scan.candidates.clear();
-        scan.scanned = false;
+        Control::ClearScan(scanner_);
     }
     ImGui::EndDisabled();
 
-    ImGui::Text("%zu results", scan.candidates.size());
-    DrawResults(bus, scan);
+    ImGui::Text("%zu results", scanner_.candidates.size());
+    DrawResults(bus, scanner_);
 }
 
 }  // namespace GUI

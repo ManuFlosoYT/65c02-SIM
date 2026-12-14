@@ -1,10 +1,10 @@
 #include "Frontend/GUI/MIDI/MIDICompilerPipeline.h"
 #include "Frontend/GUI/MIDI/MIDIProjectSession.h"
 #include "Frontend/GUI/MIDI/MIDIAudioEngine.h"
+#include "Backend/IEmulatorBackend.h"
 #include "Frontend/Compiler/CompilerFrontend.h"
-#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SDKInstaller.h"
-#include "Frontend/Control/SessionController.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
 #include <algorithm>
@@ -42,36 +42,6 @@ std::string ReadTextFileContent(const std::string& path) {
     return {std::istreambuf_iterator<char>(inFile), std::istreambuf_iterator<char>()};
 }
 
-// shortcut: ProcessRunner lacks a cwd parameter, upgrade when Compiler/ accepts working directory
-class ScopedCurrentPath {
-public:
-    explicit ScopedCurrentPath(const std::filesystem::path& targetDir) {
-        std::error_code ec;
-        const std::filesystem::path current = std::filesystem::current_path(ec);
-        if (!ec && !targetDir.empty() && current.lexically_normal() != targetDir.lexically_normal()) {
-            previousPath_ = current;
-            std::filesystem::current_path(targetDir, ec);
-            changed_ = !ec;
-        }
-    }
-
-    ~ScopedCurrentPath() {
-        if (changed_) {
-            std::error_code ec;
-            std::filesystem::current_path(previousPath_, ec);
-        }
-    }
-
-    ScopedCurrentPath(const ScopedCurrentPath&) = delete;
-    ScopedCurrentPath& operator=(const ScopedCurrentPath&) = delete;
-    ScopedCurrentPath(ScopedCurrentPath&&) = delete;
-    ScopedCurrentPath& operator=(ScopedCurrentPath&&) = delete;
-
-private:
-    std::filesystem::path previousPath_;
-    bool changed_ = false;
-};
-
 bool IsWritableDirectory(const std::filesystem::path& dir) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -98,26 +68,15 @@ std::string PublishArtifact(const std::filesystem::path& src, const std::filesys
     return (!ec && std::filesystem::exists(dst, ec)) ? dst.string() : src.string();
 }
 
-} // namespace
+struct MIDIToolPaths {
+    std::filesystem::path toolRoot;
+    std::filesystem::path buildDir;
+    std::filesystem::path outputMidiDir;
+    std::filesystem::path audioToSidPath;
+    std::filesystem::path midiToBinPath;
+};
 
-std::string MIDICompilerPipeline::SanitizeCleanStem(const std::string& path) {
-    std::string stem = std::filesystem::path(path).stem().string();
-    std::erase(stem, ' ');
-    if (stem.empty()) {
-        stem = "ide_preview";
-    }
-    return stem;
-}
-
-bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
-    MIDIProjectSession& session,
-    Control::AppState& state,
-    bool isNtsc,
-    bool microDosSid,
-    std::vector<std::uint8_t>& outBinary,
-    std::string& outSavedPath) {
-
-    auto& project = session.GetProject();
+MIDIToolPaths ResolveToolPaths() {
     std::error_code ec;
     const std::filesystem::path cwd = std::filesystem::current_path(ec);
     const std::filesystem::path appDataDir = Frontend::Platform::GetAppDataDirectory();
@@ -128,46 +87,37 @@ bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
         localToolsExist && IsWritableDirectory("tools/sid/build") && IsWritableDirectory("output/midi");
     const bool sdkToolsExist = std::filesystem::exists(sdkDir / "tools/sid/audio_to_sid.py", ec);
 
-    std::filesystem::path toolRoot = cwd;
-    std::filesystem::path baseDir = appDataDir;
-    std::filesystem::path audioToSidPath = "tools/sid/audio_to_sid.py";
-    std::filesystem::path midiToBinPath = "sdk/scripts/midi-to-bin.sh";
+    MIDIToolPaths paths{
+        .toolRoot = cwd,
+        .buildDir = appDataDir / "tools/sid/build",
+        .outputMidiDir = appDataDir / "output/midi",
+        .audioToSidPath = "tools/sid/audio_to_sid.py",
+        .midiToBinPath = "sdk/scripts/midi-to-bin.sh",
+    };
 
     if (localWritable) {
-        baseDir = cwd;
+        paths.buildDir = cwd / "tools/sid/build";
+        paths.outputMidiDir = cwd / "output/midi";
     } else if (sdkToolsExist) {
-        toolRoot = sdkDir;
-        audioToSidPath = sdkDir / "tools/sid/audio_to_sid.py";
+        paths.toolRoot = sdkDir;
+        paths.audioToSidPath = sdkDir / "tools/sid/audio_to_sid.py";
         if (std::filesystem::exists(sdkDir / "sdk/scripts/midi-to-bin.sh", ec)) {
-            midiToBinPath = sdkDir / "sdk/scripts/midi-to-bin.sh";
+            paths.midiToBinPath = sdkDir / "sdk/scripts/midi-to-bin.sh";
         }
     } else if (localToolsExist) {
-        audioToSidPath = cwd / "tools/sid/audio_to_sid.py";
+        paths.audioToSidPath = cwd / "tools/sid/audio_to_sid.py";
         if (std::filesystem::exists(cwd / "sdk/scripts/midi-to-bin.sh", ec)) {
-            midiToBinPath = cwd / "sdk/scripts/midi-to-bin.sh";
+            paths.midiToBinPath = cwd / "sdk/scripts/midi-to-bin.sh";
         }
     }
 
-    const std::filesystem::path buildDir = baseDir / "tools/sid/build";
-    const std::filesystem::path outputMidiDir = baseDir / "output/midi";
-    std::filesystem::create_directories(buildDir, ec);
-    std::filesystem::create_directories(outputMidiDir, ec);
+    std::filesystem::create_directories(paths.buildDir, ec);
+    std::filesystem::create_directories(paths.outputMidiDir, ec);
+    return paths;
+}
 
-    std::string midPath = project.filePath;
-    if (midPath.empty()) {
-        midPath = (buildDir / "ide_preview.mid").string();
-    }
-    std::string saveErr;
-    if (!MIDIFile::SaveToFile(midPath, project, saveErr)) {
-        session.SetStatusLog("Failed to save temporary MIDI: " + saveErr);
-        return false;
-    }
-    std::error_code absEc;
-    const std::filesystem::path absMidPath = std::filesystem::absolute(midPath, absEc);
-    const std::string effectiveMidPath = (!absEc && !absMidPath.empty()) ? absMidPath.string() : midPath;
-
-    const std::string cleanName = SanitizeCleanStem(midPath);
-    const std::string chipStr = (state.backend && state.backend->GetSID().GetModel() == Hardware::SIDModel::MOS6581) ? "6581" : "8580";
+std::string BuildCommonToolArgs(const MIDIProject& project, Hardware::SIDModel chipModel, bool isNtsc) {
+    const std::string chipStr = (chipModel == Hardware::SIDModel::MOS6581) ? "6581" : "8580";
     const std::string sysStr = isNtsc ? "NTSC" : "PAL";
     const int mainTrackIdx = project.GetMainTrackIndex();
 
@@ -182,50 +132,55 @@ bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
             break;
         }
     }
+    return extraArgs;
+}
 
-    if (microDosSid) {
-        const std::filesystem::path toolSidPath = toolRoot / "output/midi" / (cleanName + ".sid");
-        const std::filesystem::path outSidPath = outputMidiDir / (cleanName + ".sid");
-        std::filesystem::remove(toolSidPath, ec);
-        std::filesystem::remove(outSidPath, ec);
-        std::string cmdOut;
-        const std::string cmd = std::format(
-            "python3 \"{}\" \"{}\" --mode max_quality --microDOS {}",
-            audioToSidPath.string(),
-            effectiveMidPath,
-            extraArgs);
-        int rc = 0;
-        {
-            const ScopedCurrentPath cwdScope(toolRoot);
-            rc = CompilerFrontend::RunCommand(cmd, cmdOut);
+int RunCommandInToolRoot(const std::filesystem::path& toolRoot, const std::string& cmd, std::string& outLog) {
+    return CompilerFrontend::RunCommand(cmd, outLog, toolRoot);
+}
+
+bool CompileMicroDosSid(MIDIProjectSession& session, const MIDIToolPaths& paths,
+                        const std::string& effectiveMidPath, const std::string& cleanName,
+                        const std::string& extraArgs, std::vector<std::uint8_t>& outBinary,
+                        std::string& outSavedPath, std::string& outLog) {
+    std::error_code ec;
+    const std::filesystem::path toolSidPath = paths.toolRoot / "output/midi" / (cleanName + ".sid");
+    const std::filesystem::path outSidPath = paths.outputMidiDir / (cleanName + ".sid");
+    std::filesystem::remove(toolSidPath, ec);
+    std::filesystem::remove(outSidPath, ec);
+
+    const std::string cmd = std::format("python3 \"{}\" \"{}\" --mode max_quality --microDOS {}",
+                                        paths.audioToSidPath.string(), effectiveMidPath, extraArgs);
+    std::string cmdOut;
+    const int rc = RunCommandInToolRoot(paths.toolRoot, cmd, cmdOut);
+    if (rc == 0 && std::filesystem::exists(toolSidPath, ec)) {
+        outBinary = ReadBinaryFileBytes(toolSidPath.string());
+        if (!outBinary.empty()) {
+            outSavedPath = PublishArtifact(toolSidPath, outSidPath);
+            session.SetStatusLog(std::format("Built MicroDOS .sid ({} bytes): {}", outBinary.size(), outSavedPath));
+            return true;
         }
-        if (rc == 0 && std::filesystem::exists(toolSidPath, ec)) {
-            outBinary = ReadBinaryFileBytes(toolSidPath.string());
-            if (!outBinary.empty()) {
-                outSavedPath = PublishArtifact(toolSidPath, outSidPath);
-                session.SetStatusLog(std::format("Built MicroDOS .sid ({} bytes): {}", outBinary.size(), outSavedPath));
-                return true;
-            }
-        }
-        session.SetStatusLog("audio_to_sid.py (--microDOS) failed. Check console/output.");
-        state.ide.outputLog = cmdOut;
-        return false;
     }
+    session.SetStatusLog("audio_to_sid.py (--microDOS) failed. Check console/output.");
+    outLog = cmdOut;
+    return false;
+}
 
-    const std::filesystem::path toolBinPath = toolRoot / "output/midi" / (cleanName + ".bin");
-    const std::filesystem::path outBinPath = outputMidiDir / (cleanName + ".bin");
+bool CompileWithMidiToBinScript(MIDIProjectSession& session, const MIDIToolPaths& paths,
+                                const std::string& effectiveMidPath, const std::string& cleanName,
+                                const std::string& extraArgs, std::vector<std::uint8_t>& outBinary,
+                                std::string& outSavedPath, std::string& outLog) {
+    std::error_code ec;
+    const std::filesystem::path toolBinPath = paths.toolRoot / "output/midi" / (cleanName + ".bin");
+    const std::filesystem::path outBinPath = paths.outputMidiDir / (cleanName + ".bin");
     std::filesystem::remove(toolBinPath, ec);
     std::filesystem::remove(outBinPath, ec);
 
-    std::string scriptOut;
     const std::string scriptCmd =
-        std::format("bash \"{}\" \"{}\" {}", midiToBinPath.string(), effectiveMidPath, extraArgs);
-    int scriptRc = 0;
-    {
-        const ScopedCurrentPath cwdScope(toolRoot);
-        scriptRc = CompilerFrontend::RunCommand(scriptCmd, scriptOut);
-    }
-    state.ide.outputLog = scriptOut;
+        std::format("bash \"{}\" \"{}\" {}", paths.midiToBinPath.string(), effectiveMidPath, extraArgs);
+    std::string scriptOut;
+    const int scriptRc = RunCommandInToolRoot(paths.toolRoot, scriptCmd, scriptOut);
+    outLog = scriptOut;
 
     if (scriptRc == 0 && std::filesystem::exists(toolBinPath, ec)) {
         outBinary = ReadBinaryFileBytes(toolBinPath.string());
@@ -235,26 +190,27 @@ bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
             return true;
         }
     }
+    return false;
+}
 
+bool CompileWithFallbackModes(MIDIProjectSession& session, const MIDIToolPaths& paths,
+                              const std::string& effectiveMidPath, const std::string& cleanName,
+                              const std::string& extraArgs, std::vector<std::uint8_t>& outBinary,
+                              std::string& outSavedPath, std::string& outLog) {
     static constexpr std::array<const char*, 5> FALLBACK_MODES = {
         "max_quality", "quality", "balanced", "compressed", "max_compression"
     };
-    const std::filesystem::path asmPath = toolRoot / "tools/sid/build" / (cleanName + ".s");
+    std::error_code ec;
+    const std::filesystem::path asmPath = paths.toolRoot / "tools/sid/build" / (cleanName + ".s");
+    const std::filesystem::path outBinPath = paths.outputMidiDir / (cleanName + ".bin");
+
     for (const char* mode : FALLBACK_MODES) {
         std::filesystem::remove(asmPath, ec);
+        const std::string pyCmd = std::format("python3 \"{}\" \"{}\" --mode {} {}",
+                                              paths.audioToSidPath.string(), effectiveMidPath, mode, extraArgs);
         std::string pyOut;
-        const std::string pyCmd = std::format(
-            "python3 \"{}\" \"{}\" --mode {} {}",
-            audioToSidPath.string(),
-            effectiveMidPath,
-            mode,
-            extraArgs);
-        int pyRc = 0;
-        {
-            const ScopedCurrentPath cwdScope(toolRoot);
-            pyRc = CompilerFrontend::RunCommand(pyCmd, pyOut);
-        }
-        state.ide.outputLog += pyOut;
+        const int pyRc = RunCommandInToolRoot(paths.toolRoot, pyCmd, pyOut);
+        outLog += pyOut;
         if (pyRc != 0 || !std::filesystem::exists(asmPath, ec)) {
             continue;
         }
@@ -263,7 +219,7 @@ bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
             continue;
         }
         auto buildRes = CompilerFrontend::Compile(CompilerFrontend::BuildType::Assembly, asmCode, cleanName + ".s");
-        state.ide.outputLog += buildRes.log;
+        outLog += buildRes.log;
         if (buildRes.success && !buildRes.binary.empty()) {
             outBinary = std::move(buildRes.binary);
             std::ofstream binOut(outBinPath, std::ios::binary);
@@ -277,38 +233,101 @@ bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
             return true;
         }
     }
+    return false;
+}
+
+} // namespace
+
+std::string MIDICompilerPipeline::SanitizeCleanStem(const std::string& path) {
+    std::string stem = std::filesystem::path(path).stem().string();
+    std::erase(stem, ' ');
+    if (stem.empty()) {
+        stem = "ide_preview";
+    }
+    return stem;
+}
+
+bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
+    MIDIProjectSession& session,
+    Hardware::SIDModel chipModel,
+    bool isNtsc,
+    bool microDosSid,
+    std::vector<std::uint8_t>& outBinary,
+    std::string& outSavedPath,
+    std::string& outLog) {
+
+    const auto& project = session.GetProject();
+    const MIDIToolPaths paths = ResolveToolPaths();
+
+    std::string midPath = project.filePath;
+    if (midPath.empty()) {
+        midPath = (paths.buildDir / "ide_preview.mid").string();
+    }
+    std::string saveErr;
+    if (!MIDIFile::SaveToFile(midPath, project, saveErr)) {
+        session.SetStatusLog("Failed to save temporary MIDI: " + saveErr);
+        return false;
+    }
+
+    std::error_code absEc;
+    const std::filesystem::path absMidPath = std::filesystem::absolute(midPath, absEc);
+    const std::string effectiveMidPath = (!absEc && !absMidPath.empty()) ? absMidPath.string() : midPath;
+    const std::string cleanName = SanitizeCleanStem(midPath);
+    const std::string extraArgs = BuildCommonToolArgs(project, chipModel, isNtsc);
+
+    if (microDosSid) {
+        return CompileMicroDosSid(session, paths, effectiveMidPath, cleanName, extraArgs, outBinary, outSavedPath,
+                                  outLog);
+    }
+
+    if (CompileWithMidiToBinScript(session, paths, effectiveMidPath, cleanName, extraArgs, outBinary, outSavedPath,
+                                   outLog)) {
+        return true;
+    }
+
+    if (CompileWithFallbackModes(session, paths, effectiveMidPath, cleanName, extraArgs, outBinary, outSavedPath,
+                                 outLog)) {
+        return true;
+    }
 
     session.SetStatusLog("Failed to compile MIDI to 65C02 ROM.");
     return false;
 }
 
-bool MIDICompilerPipeline::HandleCompileAndRunROM(
+MIDICompileRunResult MIDICompilerPipeline::HandleCompileAndRunROM(
     MIDIProjectSession& session,
     MIDIAudioEngine& audioEngine,
-    Control::SessionController& appSession) {
+    Control::RomCartridgeController& romCartridge,
+    Backend::IEmulatorBackend* backend) {
 
-    Control::AppState& state = appSession.State();
-    audioEngine.Stop(state.backend.get());
+    MIDICompileRunResult result;
+    audioEngine.Stop(backend);
+
+    const Hardware::SIDModel chipModel =
+        (backend != nullptr) ? backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
+
     std::vector<std::uint8_t> binary;
     std::string binPath;
-    if (!CompileMIDIProjectToBinary(session, state, audioEngine.IsNTSC(), false, binary, binPath)) {
-        return false;
+    if (!CompileMIDIProjectToBinary(session, chipModel, audioEngine.IsNTSC(), false, binary, binPath,
+                                    result.outputLog)) {
+        return result;
     }
 
     const std::string romName = std::filesystem::path(binPath).filename().string();
-    if (!appSession.LoadRomOrCartridge(romName, binary, false, false)) {
+    if (!romCartridge.LoadRomOrCartridge(romName, binary, false, false)) {
         session.SetStatusLog("Emulator load failed for " + romName);
-        return false;
+        return result;
     }
 
-    if (state.backend) {
-        state.backend->GetSID().EnableSound(true);
-        state.backend->SetSIDEnabled(true);
-        state.backend->Resume();
+    if (backend != nullptr) {
+        backend->GetSID().EnableSound(true);
+        backend->SetSIDEnabled(true);
+        backend->Resume();
     }
-    state.ide.open = false;
+    result.success = true;
+    result.closeIde = true;
     session.SetStatusLog("Loaded & running on 65C02 Emulator: " + romName);
-    return true;
+    return result;
 }
 
 } // namespace GUI::MIDI

@@ -1,13 +1,14 @@
 #include "Frontend/web/SharedUrlLoader.h"
 
 #include <cstring>
-#include <miniz.h>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "Frontend/Control/AppState.h"
-#include "Frontend/Control/SessionController.h"
+#include "Frontend/Control/RomCartridgeController.h"
+#include "Frontend/Control/SharePayloadCodec.h"
+#include "Frontend/Control/StorageScriptController.h"
 #include "Frontend/web/BrowserFileBridge.h"
 #include "Hardware/Core/Logger.h"
 
@@ -15,18 +16,23 @@ namespace Frontend {
 
 namespace {
 Control::AppState* g_appState = nullptr;
-Control::SessionController* g_session = nullptr;
+Control::RomCartridgeController* g_romController = nullptr;
+Control::StorageScriptController* g_storageController = nullptr;
 }  // namespace
 
-void SharedUrlLoader::Init(Control::AppState* state, Control::SessionController* session) {
+void SharedUrlLoader::Init(Control::AppState* state,
+                           Control::RomCartridgeController* romController,
+                           Control::StorageScriptController* storageController) {
     g_appState = state;
-    g_session = session;
+    g_romController = romController;
+    g_storageController = storageController;
     CheckUrlParameters();
 }
 
 void SharedUrlLoader::Reset() {
     g_appState = nullptr;
-    g_session = nullptr;
+    g_romController = nullptr;
+    g_storageController = nullptr;
 }
 
 void SharedUrlLoader::CheckUrlParameters() {
@@ -34,34 +40,19 @@ void SharedUrlLoader::CheckUrlParameters() {
 }
 
 bool SharedUrlLoader::LoadPayload(const uint8_t* data, size_t size) {
-    if (g_appState == nullptr || g_session == nullptr || data == nullptr || size == 0) {
+    if (g_appState == nullptr || g_romController == nullptr || g_storageController == nullptr ||
+        data == nullptr || size == 0) {
         return false;
     }
 
-    std::vector<uint8_t> uncompressed;
-    const uint8_t* payloadData = data;
-    size_t payloadSize = size;
-
-    if (size > 4) {
-        const uint32_t origSize = static_cast<uint32_t>(data[0]) |
-                                  (static_cast<uint32_t>(data[1]) << 8) |
-                                  (static_cast<uint32_t>(data[2]) << 16) |
-                                  (static_cast<uint32_t>(data[3]) << 24);
-        if (origSize > 0 && origSize <= 8U * 1024U * 1024U) {
-            uncompressed.resize(origSize);
-            mz_ulong destLen = origSize;
-            if (mz_uncompress(uncompressed.data(), &destLen, data + 4, static_cast<mz_ulong>(size - 4)) == MZ_OK &&
-                destLen == origSize) {
-                payloadData = uncompressed.data();
-                payloadSize = uncompressed.size();
-            }
-        }
-    }
+    const std::vector<uint8_t> decoded =
+        Control::SharePayloadCodec::DecodeZlibWithSizeHeader(std::span<const uint8_t>(data, size));
+    const uint8_t* payloadData = decoded.data();
+    const size_t payloadSize = decoded.size();
 
     if (payloadSize >= 4 && payloadData[0] == 'P' && payloadData[1] == 'K' &&
         payloadData[2] == 0x03 && payloadData[3] == 0x04) {
-        std::vector<uint8_t> cartBytes(payloadData, payloadData + payloadSize);
-        if (g_session->LoadRomOrCartridge("shared_demo.65c", cartBytes, false, false)) {
+        if (g_romController->LoadRomOrCartridge("shared_demo.65c", decoded, false, false)) {
             if (g_appState->backend) {
                 const auto& cart = g_appState->backend->GetCartridge();
                 if (!cart.metadata.name.empty()) {
@@ -77,7 +68,7 @@ bool SharedUrlLoader::LoadPayload(const uint8_t* data, size_t size) {
     }
 
     if (payloadSize >= 11 && std::memcmp(payloadData, "SIM65C02SST", 11) == 0) {
-        if (g_session->LoadSavestateFromMemory(std::span<const uint8_t>(payloadData, payloadSize))) {
+        if (g_storageController->LoadSavestateFromMemory(std::span<const uint8_t>(payloadData, payloadSize))) {
             Core::Logger::Info("Loaded shared savestate.");
             BrowserFileBridge::ShowToast("Loaded state from URL!");
             return true;
@@ -85,8 +76,7 @@ bool SharedUrlLoader::LoadPayload(const uint8_t* data, size_t size) {
         return false;
     }
 
-    std::vector<uint8_t> romBytes(payloadData, payloadData + payloadSize);
-    if (g_session->LoadRomOrCartridge("shared_demo.bin", romBytes, false, false)) {
+    if (g_romController->LoadRomOrCartridge("shared_demo.bin", decoded, false, false)) {
         if (g_appState->backend) {
             g_appState->backend->Resume();
         }

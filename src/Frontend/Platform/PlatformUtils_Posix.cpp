@@ -65,6 +65,15 @@ std::filesystem::path GetAppDataDirectory() {
     return ResolveXdgAppDirectory("XDG_DATA_HOME", std::filesystem::path(".local") / "share");
 }
 
+std::filesystem::path GetTempFilePath(std::string_view filename) {
+    std::error_code ec;
+    auto tempDir = std::filesystem::temp_directory_path(ec);
+    if (ec || tempDir.empty()) {
+        tempDir = "/tmp";
+    }
+    return tempDir / filename;
+}
+
 char GetEnvPathDelimiter() {
     return ':';
 }

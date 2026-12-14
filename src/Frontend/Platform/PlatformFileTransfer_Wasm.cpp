@@ -1,22 +1,30 @@
 #include "Frontend/Platform/PlatformFileTransfer.h"
-#include "Frontend/web/BrowserFileBridge.h"
 
+#include <deque>
 #include <span>
 #include <utility>
+
+#include "Frontend/web/BrowserFileBridge.h"
+#include "Frontend/web/WasmBridgeInternal.h"
 
 namespace Frontend::Platform {
 
 namespace {
 
-OpenFileCallback& ActiveWasmCallback() {
-    static OpenFileCallback cb;
-    return cb;
+std::deque<OpenFileCallback>& PendingWasmCallbacks() {
+    static std::deque<OpenFileCallback> queue;
+    return queue;
 }
 
 }  // namespace
 
 void DispatchWasmFilePicked(const char* filename, const uint8_t* data, int size) {
-    OpenFileCallback cb = std::exchange(ActiveWasmCallback(), nullptr);
+    auto& queue = PendingWasmCallbacks();
+    if (queue.empty()) {
+        return;
+    }
+    OpenFileCallback cb = std::move(queue.front());
+    queue.pop_front();
     if (!cb) {
         return;
     }
@@ -30,7 +38,7 @@ void DispatchWasmFilePicked(const char* filename, const uint8_t* data, int size)
 }
 
 void OpenFile(const FileDialogRequest& req, OpenFileCallback onPicked) {
-    ActiveWasmCallback() = std::move(onPicked);
+    PendingWasmCallbacks().push_back(std::move(onPicked));
     const std::string accept = req.webAccept.empty() ? req.nativeFilters : req.webAccept;
     Frontend::BrowserFileBridge::OpenFilePicker(accept.c_str());
 }
@@ -45,7 +53,7 @@ void DownloadBytes(std::string_view filename, std::span<const uint8_t> data) {
 }
 
 void FetchUrlFile(std::string_view url, std::string_view filename, OpenFileCallback onFetched) {
-    ActiveWasmCallback() = std::move(onFetched);
+    PendingWasmCallbacks().push_back(std::move(onFetched));
     std::string urlStr(url);
     std::string fileStr(filename);
     Frontend::BrowserFileBridge::FetchFile(urlStr.c_str(), fileStr.c_str());
@@ -59,7 +67,7 @@ void ShowNotification(std::string_view message) {
 void PollPendingDialogs() {}
 
 void ClearPendingCallbacks() {
-    ActiveWasmCallback() = nullptr;
+    PendingWasmCallbacks().clear();
 }
 
 bool IsAnyDialogOpen() noexcept {

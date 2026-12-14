@@ -17,9 +17,11 @@ static std::string ReadFile(const std::string& path) {
     return contents.str();
 }
 
-int ProcessRunner::RunCommand(const std::string& cmd, std::string& output) {
+int ProcessRunner::RunCommand(const std::string& cmd,
+                              std::string& output,
+                              const std::filesystem::path& workingDir) {
     std::string tempLog = CompilerVFS::GetTempDir() + "/temp.log";
-    int result = PlatformRunCommand(cmd, tempLog);
+    int result = PlatformRunCommand(cmd, tempLog, workingDir);
     output = ReadFile(tempLog);
     return result;
 }

@@ -14,49 +14,42 @@ bool FFmpegEncoder::IsAvailable() noexcept {
     return Frontend::FFmpegRuntime::IsAvailable();
 }
 
-bool FFmpegEncoder::Initialize(const std::string& filename,
-                               int rawW, int rawH,
-                               int processedW, int processedH,
-                               const AudioParams& audioParams,
-                               Control::RecordingType type,
-                               Control::VideoFormat format,
-                               Control::AudioFormat audioFormat,
-                               bool recordRaw,
-                               bool recordProcessed) {
+bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
     if (!Frontend::FFmpegRuntime::EnsureLoaded()) {
         return false;
     }
     const auto& av = Frontend::FFmpegRuntime::GetApi();
 
-    this->rawWidth = rawW;
-    this->rawHeight = rawH;
-    this->processedWidth = processedW;
-    this->processedHeight = processedH;
-    this->audioFormat = audioFormat;
-    this->shouldRecordRaw = recordRaw;
-    this->shouldRecordProcessed = recordProcessed;
+    this->rawWidth = config.rawWidth;
+    this->rawHeight = config.rawHeight;
+    this->processedWidth = config.processedWidth;
+    this->processedHeight = config.processedHeight;
+    this->audioFormat = config.audioFormat;
+    this->shouldRecordRaw = config.recordRaw;
+    this->shouldRecordProcessed = config.recordProcessed;
     this->nextAudioPts = 0;
 
     const char* formatName = nullptr;
-    if (type == Control::RecordingType::Audio) {
-        if (audioFormat == Control::AudioFormat::FLAC) {
+    if (config.type == Control::RecordingType::Audio) {
+        if (config.audioFormat == Control::AudioFormat::FLAC) {
             formatName = "flac";
-        } else if (audioFormat == Control::AudioFormat::OPUS) {
+        } else if (config.audioFormat == Control::AudioFormat::OPUS) {
             formatName = "opus";
         }
     } else {
-        formatName = (format == Control::VideoFormat::MP4) ? "mp4" : "matroska";
+        formatName = (config.format == Control::VideoFormat::MP4) ? "mp4" : "matroska";
     }
-    av.avformat_alloc_output_context2(&fmtCtx, nullptr, formatName, filename.c_str());
-    if (fmtCtx == nullptr && type == Control::RecordingType::Audio && audioFormat == Control::AudioFormat::OPUS) {
-        av.avformat_alloc_output_context2(&fmtCtx, nullptr, "ogg", filename.c_str());
+    av.avformat_alloc_output_context2(&fmtCtx, nullptr, formatName, config.filename.c_str());
+    if (fmtCtx == nullptr && config.type == Control::RecordingType::Audio &&
+        config.audioFormat == Control::AudioFormat::OPUS) {
+        av.avformat_alloc_output_context2(&fmtCtx, nullptr, "ogg", config.filename.c_str());
     }
     if (fmtCtx == nullptr) {
         Core::Logger::Error("MediaExporter: Failed to allocate format context for {}", formatName != nullptr ? formatName : "unknown");
         return false;
     }
 
-    if (type != Control::RecordingType::Audio) {
+    if (config.type != Control::RecordingType::Audio) {
         if (shouldRecordRaw) {
             if (!SetupVideoStream(&videoStreamRaw, &videoCodecCtxRaw, rawWidth, rawHeight, "Raw Video", true)) {
                 return false;
@@ -64,19 +57,19 @@ bool FFmpegEncoder::Initialize(const std::string& filename,
         }
 
         if (shouldRecordProcessed) {
-            std::string trackName = (type == Control::RecordingType::SIDWindow) ? "SID Viewer" : "Processed Video";
+            std::string trackName = (config.type == Control::RecordingType::SIDWindow) ? "SID Viewer" : "Processed Video";
             if (!SetupVideoStream(&videoStreamProcessed, &videoCodecCtxProcessed, processedWidth, processedHeight, trackName, !shouldRecordRaw)) {
                 return false;
             }
         }
     }
 
-    if (!SetupAudioStream(audioParams)) {
+    if (!SetupAudioStream(AudioParams{config.sampleRate, config.channels, config.bitDepth})) {
         return false;
     }
 
     if (((fmtCtx->oformat->flags & AVFMT_NOFILE) == 0) &&
-        (av.avio_open(&fmtCtx->pb, filename.c_str(), AVIO_FLAG_WRITE) < 0)) {
+        (av.avio_open(&fmtCtx->pb, config.filename.c_str(), AVIO_FLAG_WRITE) < 0)) {
         Core::Logger::Error("MediaExporter: Could not open output file");
         return false;
     }
@@ -87,7 +80,7 @@ bool FFmpegEncoder::Initialize(const std::string& filename,
     }
     headerWritten = true;
 
-    if (type != Control::RecordingType::Audio) {
+    if (config.type != Control::RecordingType::Audio) {
         if (shouldRecordRaw) {
             SetupSwsContext(&swsCtxRaw, rawWidth, rawHeight, videoCodecCtxRaw);
             frameRaw = av.av_frame_alloc();
@@ -260,7 +253,7 @@ void FFmpegEncoder::ProcessVideoFrame(const VideoFrameData& vData) {
         const std::array<int, 1> rawStride = {vData.rawW * 4};
         av.sws_scale(swsCtxRaw, rawSrc.data(), rawStride.data(), 0, vData.rawH, frameRaw->data, frameRaw->linesize);
         frameRaw->pts = vData.pts;
-        EncodeVideoFrame(frameRaw, videoCodecCtxRaw, videoStreamRaw);
+        SendAndDrainPackets(frameRaw, videoCodecCtxRaw, videoStreamRaw);
     }
 
     if (shouldRecordProcessed && frameProcessed != nullptr) {
@@ -282,7 +275,7 @@ void FFmpegEncoder::ProcessVideoFrame(const VideoFrameData& vData) {
         av.sws_scale(swsCtxProcessed, procSrc.data(), procStride.data(), 0, vData.processedH, frameProcessed->data,
                      frameProcessed->linesize);
         frameProcessed->pts = vData.pts;
-        EncodeVideoFrame(frameProcessed, videoCodecCtxProcessed, videoStreamProcessed);
+        SendAndDrainPackets(frameProcessed, videoCodecCtxProcessed, videoStreamProcessed);
     }
 }
 
@@ -335,11 +328,11 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
         av.av_audio_fifo_read(audioFifo, &audioDst, frameSize);
         audioFrame->pts = nextAudioPts;
         nextAudioPts += frameSize;
-        EncodeAudioFrame(audioFrame);
+        SendAndDrainPackets(audioFrame, audioCodecCtx, audioStream);
     }
 }
 
-void FFmpegEncoder::EncodeVideoFrame(AVFrame* frame, AVCodecContext* codecCtx, AVStream* stream) {
+void FFmpegEncoder::SendAndDrainPackets(AVFrame* frame, AVCodecContext* codecCtx, AVStream* stream) {
     const auto& av = Frontend::FFmpegRuntime::GetApi();
     if (pkt != nullptr && av.avcodec_send_frame(codecCtx, frame) >= 0) {
         while (av.avcodec_receive_packet(codecCtx, pkt) >= 0) {
@@ -351,26 +344,14 @@ void FFmpegEncoder::EncodeVideoFrame(AVFrame* frame, AVCodecContext* codecCtx, A
     }
 }
 
-void FFmpegEncoder::EncodeAudioFrame(AVFrame* frame) {
-    const auto& av = Frontend::FFmpegRuntime::GetApi();
-    if (pkt != nullptr && av.avcodec_send_frame(audioCodecCtx, frame) >= 0) {
-        while (av.avcodec_receive_packet(audioCodecCtx, pkt) >= 0) {
-            av.av_packet_rescale_ts(pkt, audioCodecCtx->time_base, audioStream->time_base);
-            pkt->stream_index = audioStream->index;
-            av.av_interleaved_write_frame(fmtCtx, pkt);
-            av.av_packet_unref(pkt);
-        }
-    }
-}
-
 void FFmpegEncoder::Finalize() {
     const auto& av = Frontend::FFmpegRuntime::GetApi();
     if (fmtCtx != nullptr) {
         if (videoCodecCtxRaw != nullptr) {
-            EncodeVideoFrame(nullptr, videoCodecCtxRaw, videoStreamRaw);
+            SendAndDrainPackets(nullptr, videoCodecCtxRaw, videoStreamRaw);
         }
         if (videoCodecCtxProcessed != nullptr) {
-            EncodeVideoFrame(nullptr, videoCodecCtxProcessed, videoStreamProcessed);
+            SendAndDrainPackets(nullptr, videoCodecCtxProcessed, videoStreamProcessed);
         }
 
         if (audioCodecCtx != nullptr) {
@@ -398,12 +379,12 @@ void FFmpegEncoder::Finalize() {
                         av.av_audio_fifo_read(audioFifo, &audioDst, toRead);
                         padFrame->pts = nextAudioPts;
                         nextAudioPts += frameSize;
-                        EncodeAudioFrame(padFrame);
+                        SendAndDrainPackets(padFrame, audioCodecCtx, audioStream);
                     }
                     av.av_frame_free(&padFrame);
                 }
             }
-            EncodeAudioFrame(nullptr);
+            SendAndDrainPackets(nullptr, audioCodecCtx, audioStream);
         }
 
         if (headerWritten) {

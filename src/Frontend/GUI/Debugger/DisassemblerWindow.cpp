@@ -7,11 +7,10 @@
 #include <string>
 #include <string_view>
 
-#include "Frontend/Control/AppState.h"
-#include "Frontend/Control/SymbolLoaderService.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
-#include "Frontend/Platform/PlatformCapabilities.h"
-#include "Frontend/Platform/PlatformFileTransfer.h"
+#include "Frontend/GUI/Debugger/SymbolPickerWidget.h"
 #include "Hardware/CPU/Disassembler.h"
 
 namespace GUI {
@@ -52,22 +51,22 @@ namespace {
     }
 }
 
-void ResolveSymbolsForInstruction(const Control::AppState& state,
+void ResolveSymbolsForInstruction(const Control::SymbolTable& symbols,
                                   uint16_t currentAddr,
                                   const Hardware::DisassembledInstruction& inst,
                                   std::string& labelText,
                                   std::string& opText,
                                   std::string& sourceText) {
-    if (!state.rom.symbols.IsLoaded()) {
+    if (!symbols.IsLoaded()) {
         return;
     }
 
-    if (const auto* sym = state.rom.symbols.GetSymbolAtAddress(currentAddr)) {
+    if (const auto* sym = symbols.GetSymbolAtAddress(currentAddr)) {
         labelText = sym->name;
     }
 
-    if (const auto* line = state.rom.symbols.GetLineForAddress(currentAddr)) {
-        if (const auto* file = state.rom.symbols.GetFile(line->fileId)) {
+    if (const auto* line = symbols.GetLineForAddress(currentAddr)) {
+        if (const auto* file = symbols.GetFile(line->fileId)) {
             sourceText = std::format("{}:{}", file->name, line->line);
         }
     }
@@ -75,7 +74,7 @@ void ResolveSymbolsForInstruction(const Control::AppState& state,
     if (!inst.hasOperand || inst.mode == Hardware::AddressingMode::Immediate) {
         return;
     }
-    if (const auto* opSym = state.rom.symbols.GetSymbolAtAddress(inst.operandValue)) {
+    if (const auto* opSym = symbols.GetSymbolAtAddress(inst.operandValue)) {
         opText = FormatSymbolizedOperand(inst, opSym->name, opText);
     }
 }
@@ -83,41 +82,19 @@ void ResolveSymbolsForInstruction(const Control::AppState& state,
 }  // namespace
 
 void DisassemblerPanel::Draw(DebuggerContext& ctx) {
-    Control::AppState& state = ctx.state;
-    if (!state.backend) {
+    if (!ctx.backend) {
         return;
     }
 
-    const bool symbolsSupported = Frontend::Platform::SupportsDebugSymbols();
-    ImGui::BeginDisabled(!symbolsSupported);
-    if (ImGui::Button("Load Symbols (.dbg / .elf)")) {
-        Frontend::Platform::OpenFile(
-            {
-                .key = "LoadDbgDlgKey",
-                .title = "Load Debug Symbols",
-                .nativeFilters = ".dbg,.elf",
-                .webAccept = ".dbg,.elf",
-            },
-            [&state](const Frontend::Platform::PickedFile& picked) {
-                if (picked.isInMemory) {
-                    Control::SymbolLoaderService::LoadFromMemory(state, picked.pathOrName, picked.bytes);
-                } else {
-                    Control::SymbolLoaderService::LoadFromFile(state, picked.pathOrName);
-                }
-            });
-    }
-    ImGui::EndDisabled();
-    if (!symbolsSupported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Debug symbols are not supported in the web build.");
-    }
+    SymbolPickerWidget::DrawLoadButton("LoadDbgDlgKey", ctx.rom, ctx.backend);
 
     ImGui::SameLine();
     ImGui::Checkbox("Hybrid C/ASM", &showHybrid_);
 
-    if (state.rom.symbols.IsLoaded()) {
+    if (ctx.rom.symbols.IsLoaded()) {
         ImGui::SameLine();
         const std::string loadedText = std::format(
-            "Loaded {} symbols and {} labels", state.rom.symbols.GetSymbolCount(), state.rom.symbols.GetLabelCount());
+            "Loaded {} symbols and {} labels", ctx.rom.symbols.GetSymbolCount(), ctx.rom.symbols.GetLabelCount());
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextUnformatted(loadedText.c_str());
         ImGui::PopStyleColor();
@@ -138,7 +115,7 @@ void DisassemblerPanel::Draw(DebuggerContext& ctx) {
         ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
 
-        const uint16_t progCounter = state.backend->GetCPU().PC;
+        const uint16_t progCounter = ctx.backend->GetCPU().PC;
         // Heuristic reverse scan to find instruction boundary
         uint16_t currentAddr = (progCounter > 32) ? progCounter - 32 : 0;
 
@@ -147,28 +124,28 @@ void DisassemblerPanel::Draw(DebuggerContext& ctx) {
 
         for (int i = 0; i < 50; i++) {
             const Hardware::DisassembledInstruction instr =
-                Hardware::Disassembler::Disassemble(state.backend->GetMem(), currentAddr);
+                Hardware::Disassembler::Disassemble(ctx.backend->GetMem(), currentAddr);
 
             std::string labelText;
             std::string sourceText;
             std::string opText = instr.operands;
 
-            ResolveSymbolsForInstruction(state, currentAddr, instr, labelText, opText, sourceText);
+            ResolveSymbolsForInstruction(ctx.rom.symbols, currentAddr, instr, labelText, opText, sourceText);
 
-            if (showHybrid_ && state.rom.symbols.IsLoaded()) {
-                if (const auto* line = state.rom.symbols.GetLineForAddress(currentAddr)) {
+            if (showHybrid_ && ctx.rom.symbols.IsLoaded()) {
+                if (const auto* line = ctx.rom.symbols.GetLineForAddress(currentAddr)) {
                     if (line->line > 0 &&
                         (line->line != static_cast<unsigned int>(lastLineNumber) || line->fileId != lastFileId)) {
                         lastLineNumber = static_cast<int>(line->line);
                         lastFileId = line->fileId;
 
-                        std::string srcCode = state.rom.symbols.GetSourceLine(line->fileId, line->line);
+                        std::string srcCode = ctx.rom.symbols.GetSourceLine(line->fileId, line->line);
                         const size_t startPos = srcCode.find_first_not_of(" \t\r\n");
                         if (startPos != std::string::npos) {
                             srcCode = srcCode.substr(startPos);
                         }
 
-                        const auto* file = state.rom.symbols.GetFile(line->fileId);
+                        const auto* file = ctx.rom.symbols.GetFile(line->fileId);
                         const std::string fname = file ? std::filesystem::path(file->name).filename().string() : "";
 
                         ImGui::TableNextRow();

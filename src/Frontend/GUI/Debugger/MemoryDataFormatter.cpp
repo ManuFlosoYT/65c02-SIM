@@ -66,9 +66,7 @@ std::string MemoryDataFormatter::FormatAsCArray(const Hardware::Bus& bus,
             snippet << static_cast<int>(val);
         } else {
             const auto addr = static_cast<Hardware::Word>(startAddr + (i * 2));
-            const uint8_t low = bus.ReadDirect(addr);
-            const uint8_t high = bus.ReadDirect(static_cast<Hardware::Word>(addr + 1));
-            const auto val = static_cast<int16_t>(low | (high << 8));
+            const auto val = static_cast<int16_t>(ReadWordLE(bus, addr));
             snippet << static_cast<int>(val);
         }
     }

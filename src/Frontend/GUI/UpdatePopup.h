@@ -1,11 +1,11 @@
 #pragma once
 
 namespace Control {
-struct AppState;
+struct UpdateState;
 }  // namespace Control
 
 namespace GUI {
 
-void DrawUpdatePopup(Control::AppState& state);
+void DrawUpdatePopup(Control::UpdateState& update);
 
 }  // namespace GUI

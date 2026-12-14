@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "Backend/IEmulatorBackend.h"
-#include "Frontend/Control/AppState.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
 #include "Hardware/Core/BreakpointManager.h"
 
@@ -21,6 +20,39 @@ constexpr std::array<const char*, 6> kOpNames = {"==", "!=", "<", "<=", ">", ">=
 constexpr std::array<const char*, 5> kRegNames = {"A", "X", "Y", "SP", "PC"};
 constexpr std::array<const char*, 7> kFlagNames = {"C", "Z", "I", "D", "B", "V", "N"};
 constexpr std::array<const char*, 2> kLogicOps = {"AND", "OR"};
+
+static_assert(kTypeNames.size() == static_cast<size_t>(Hardware::BreakpointType::Expression) + 1);
+static_assert(kOpNames.size() == static_cast<size_t>(Hardware::CompareOp::GreaterEqual) + 1);
+static_assert(kRegNames.size() == static_cast<size_t>(Hardware::RegisterId::PC) + 1);
+static_assert(kFlagNames.size() == static_cast<size_t>(Hardware::FlagId::N) + 1);
+static_assert(kLogicOps.size() == static_cast<size_t>(Hardware::LogicOp::Or) + 1);
+
+struct QuickBreakpointPreset {
+    const char* label;
+    bool newRow;
+    Hardware::BreakpointType type;
+    Hardware::RegisterId reg = Hardware::RegisterId::A;
+    Hardware::FlagId flag = Hardware::FlagId::Z;
+    Hardware::CompareOp op = Hardware::CompareOp::Equal;
+    bool setValue = false;
+    uint16_t value = 0;
+    bool clearExpr = false;
+};
+
+constexpr std::array<QuickBreakpointPreset, 9> kQuickPresets = {{
+    {"PC == addr", true, Hardware::BreakpointType::PCAddress},
+    {"A == val", false, Hardware::BreakpointType::RegisterCondition, Hardware::RegisterId::A},
+    {"X == val", false, Hardware::BreakpointType::RegisterCondition, Hardware::RegisterId::X},
+    {"Y == val", false, Hardware::BreakpointType::RegisterCondition, Hardware::RegisterId::Y},
+    {"[addr] == val", true, Hardware::BreakpointType::MemoryCondition},
+    {"Write @ addr", false, Hardware::BreakpointType::MemoryWatchpoint},
+    {"Z flag set", false, Hardware::BreakpointType::FlagCondition, Hardware::RegisterId::A, Hardware::FlagId::Z, Hardware::CompareOp::Equal, true, 1},
+    {"C flag set", false, Hardware::BreakpointType::FlagCondition, Hardware::RegisterId::A, Hardware::FlagId::C, Hardware::CompareOp::Equal, true, 1},
+    {"Expression", false, Hardware::BreakpointType::Expression, Hardware::RegisterId::A, Hardware::FlagId::Z, Hardware::CompareOp::Equal, false, 0, true},
+}};
+
+static_assert(kQuickPresets.size() == 9);
+static_assert(kQuickPresets[0].newRow);
 
 void DrawBreakpointList(Hardware::BreakpointManager& manager, const std::vector<Hardware::Breakpoint>& bpList) {
     if (bpList.empty()) {
@@ -94,6 +126,11 @@ void BreakpointPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
     lastManager_ = nullptr;
     lastVersion_ = UINT64_MAX;
     bpSnapshot_.clear();
+}
+
+void BreakpointPanel::Reset() {
+    OnBackendChanged(nullptr);
+    form_ = FormState{};
 }
 
 Hardware::BreakCondition BreakpointPanel::BuildConditionFromForm() const {
@@ -213,64 +250,24 @@ void BreakpointPanel::DrawHelperSection(float scale) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0F * scale, 3.0F * scale));
 
-    if (ImGui::Button("PC == addr")) {
-        form_.type = Hardware::BreakpointType::PCAddress;
-        form_.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("A == val")) {
-        form_.type = Hardware::BreakpointType::RegisterCondition;
-        form_.reg = Hardware::RegisterId::A;
-        form_.op = Hardware::CompareOp::Equal;
-        form_.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("X == val")) {
-        form_.type = Hardware::BreakpointType::RegisterCondition;
-        form_.reg = Hardware::RegisterId::X;
-        form_.op = Hardware::CompareOp::Equal;
-        form_.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Y == val")) {
-        form_.type = Hardware::BreakpointType::RegisterCondition;
-        form_.reg = Hardware::RegisterId::Y;
-        form_.op = Hardware::CompareOp::Equal;
-        form_.conditions.clear();
-    }
-
-    if (ImGui::Button("[addr] == val")) {
-        form_.type = Hardware::BreakpointType::MemoryCondition;
-        form_.op = Hardware::CompareOp::Equal;
-        form_.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Write @ addr")) {
-        form_.type = Hardware::BreakpointType::MemoryWatchpoint;
-        form_.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Z flag set")) {
-        form_.type = Hardware::BreakpointType::FlagCondition;
-        form_.flag = Hardware::FlagId::Z;
-        form_.op = Hardware::CompareOp::Equal;
-        form_.value = 1;
-        form_.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("C flag set")) {
-        form_.type = Hardware::BreakpointType::FlagCondition;
-        form_.flag = Hardware::FlagId::C;
-        form_.op = Hardware::CompareOp::Equal;
-        form_.value = 1;
-        form_.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Expression")) {
-        form_.type = Hardware::BreakpointType::Expression;
-        form_.conditions.clear();
-        form_.exprBuf.fill(0);
-        form_.exprError.clear();
+    for (const auto& preset : kQuickPresets) {
+        if (!preset.newRow) {
+            ImGui::SameLine();
+        }
+        if (ImGui::Button(preset.label)) {
+            form_.type = preset.type;
+            form_.reg = preset.reg;
+            form_.flag = preset.flag;
+            form_.op = preset.op;
+            if (preset.setValue) {
+                form_.value = preset.value;
+            }
+            form_.conditions.clear();
+            if (preset.clearExpr) {
+                form_.exprBuf.fill(0);
+                form_.exprError.clear();
+            }
+        }
     }
 
     ImGui::PopStyleVar();
@@ -302,11 +299,11 @@ void BreakpointPanel::DrawConditionList() {
 }
 
 void BreakpointPanel::Draw(DebuggerContext& ctx) {
-    if (!ctx.state.backend) {
+    if (!ctx.backend) {
         return;
     }
 
-    auto& manager = ctx.state.backend->GetBreakpointManager();
+    auto& manager = ctx.backend->GetBreakpointManager();
     const uint64_t currentVersion = manager.GetVersion();
     if (&manager != lastManager_ || currentVersion != lastVersion_) {
         bpSnapshot_ = manager.GetBreakpointsSnapshot();

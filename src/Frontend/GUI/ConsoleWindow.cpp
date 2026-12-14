@@ -3,22 +3,21 @@
 #include <imgui.h>
 
 #include <array>
-#include <bit>
 #include <cfloat>
-#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
-#include <vector>
 
-#include "Frontend/Control/AppState.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Control/GLRenderTargets.h"
+#include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SDKManager.h"
-#include "Frontend/Control/SessionController.h"
-#include "Frontend/GUI/SDKBrowserPopup.h"
+#include "Frontend/Control/UIModalState.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
+#include "Frontend/Platform/PlatformInput.h"
 #include "Frontend/Platform/PlatformUtils.h"
 #include "Hardware/Core/Console.h"
-#include "Hardware/Core/Logger.h"
 
 using namespace Control;
 using namespace Core;
@@ -27,11 +26,11 @@ namespace GUI {
 
 namespace {
 
-void DrawLoadFileButton(AppState& state, SessionController& session, bool cartLoaded) {
-    const bool isLoaded = state.rom.loaded || cartLoaded;
+void DrawLoadFileButton(const ROMState& rom, RomCartridgeController& romCartridge, bool cartLoaded) {
+    const bool isLoaded = rom.loaded || cartLoaded;
     if (ImGui::Button(isLoaded ? "Eject File" : "Load File")) {
         if (isLoaded) {
-            session.EjectCurrentRom();
+            romCartridge.EjectCurrentRom();
         } else {
             Frontend::Platform::FileDialogRequest req{
                 .key = "ChooseFileDlgKey",
@@ -40,8 +39,8 @@ void DrawLoadFileButton(AppState& state, SessionController& session, bool cartLo
                 .webAccept = ".bin,.65c,.c65",
                 .defaultPath = ".",
             };
-            Frontend::Platform::OpenFile(req, [&session](const Frontend::Platform::PickedFile& picked) {
-                session.LoadRomOrCartridge(
+            Frontend::Platform::OpenFile(req, [&romCartridge](const Frontend::Platform::PickedFile& picked) {
+                romCartridge.LoadRomOrCartridge(
                     picked.pathOrName, picked.bytes, /*showLoadedPopup=*/true, /*showErrorPopup=*/true);
             });
         }
@@ -50,7 +49,7 @@ void DrawLoadFileButton(AppState& state, SessionController& session, bool cartLo
         ImGui::BeginTooltip();
         if (cartLoaded) {
             ImGui::TextUnformatted("Eject currently loaded cartridge");
-        } else if (state.rom.loaded) {
+        } else if (rom.loaded) {
             ImGui::TextUnformatted("Eject currently loaded ROM");
         } else {
             ImGui::TextUnformatted("Open file dialog to load a 65C02 binary ROM (.bin) or Cartridge (.65c)");
@@ -59,32 +58,23 @@ void DrawLoadFileButton(AppState& state, SessionController& session, bool cartLo
     }
 }
 
-void DrawSDKButton(AppState& state) {
+void DrawSDKButton(SDKState& sdk) {
     if (ImGui::Button("SDK ROMs")) {
         if (Frontend::Platform::SupportsLocalFilesystem()) {
-            if (state.sdk.roms.empty() && state.sdk.midis.empty() && state.sdk.vrams.empty()) {
-                SDKManager::ScanExtractedSDK(state);
+            if (sdk.roms.empty() && sdk.midis.empty() && sdk.vrams.empty()) {
+                SDKManager::ScanExtractedSDK(sdk);
             }
-            state.sdk.showPopup = true;
-        } else if (!state.sdk.loaded) {
+            sdk.showPopup = true;
+        } else if (!sdk.loaded) {
             Frontend::Platform::FetchUrlFile(
                 "roms/roms.json", "roms.json",
-                [&state](const Frontend::Platform::PickedFile& picked) {
-                    try {
-                        const std::string jsonStr(
-                            std::bit_cast<const char*>(picked.bytes.data()), picked.bytes.size());
-                        auto j = nlohmann::json::parse(jsonStr);
-                        state.sdk.roms = j.at("roms").get<std::vector<std::string>>();
-                        state.sdk.midis = j.at("midis").get<std::vector<std::string>>();
-                        state.sdk.vrams = j.at("vrams").get<std::vector<std::string>>();
-                        state.sdk.loaded = true;
-                        state.sdk.showPopup = true;
-                    } catch (...) {
-                        Core::Logger::Error("Failed to parse roms.json");
+                [&sdk](const Frontend::Platform::PickedFile& picked) {
+                    if (SDKManager::LoadWebCatalogJson(sdk, picked.bytes)) {
+                        sdk.showPopup = true;
                     }
                 });
         } else {
-            state.sdk.showPopup = true;
+            sdk.showPopup = true;
         }
     }
     if (ImGui::IsItemHovered()) {
@@ -94,8 +84,8 @@ void DrawSDKButton(AppState& state) {
     }
 }
 
-void DrawIDEButton(const AppState& state, bool cartLoaded, const std::function<void()>& onOpenIDE) {
-    ImGui::BeginDisabled(cartLoaded || state.rom.loaded);
+void DrawIDEButton(const ROMState& rom, bool cartLoaded, const std::function<void()>& onOpenIDE) {
+    ImGui::BeginDisabled(cartLoaded || rom.loaded);
     if (ImGui::Button("Open IDE")) {
         if (onOpenIDE) {
             onOpenIDE();
@@ -104,7 +94,7 @@ void DrawIDEButton(const AppState& state, bool cartLoaded, const std::function<v
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
-        if (cartLoaded || state.rom.loaded) {
+        if (cartLoaded || rom.loaded) {
             ImGui::TextUnformatted("Eject cartridge/ROM first to use the IDE");
         } else {
             ImGui::TextUnformatted("Open integrated C/Assembly code editor and compiler");
@@ -134,19 +124,22 @@ struct WrappingRow {
 
 }  // namespace
 
-void ConsolePanel::DrawButtonBar(AppState& state,
-                                 SessionController& session,
+void ConsolePanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
+                                 const ROMState& rom,
+                                 SDKState& sdk,
+                                 const RenderState& render,
+                                 RomCartridgeController& romCartridge,
                                  const std::function<void()>& onOpenIDE,
                                  bool forceTouchControls) {
-    const bool cartLoaded = state.backend ? state.backend->GetCartridge().loaded : false;
-    const char* loadLabel = (state.rom.loaded || cartLoaded) ? "Eject File" : "Load File";
+    const bool cartLoaded = backend != nullptr ? backend->GetCartridge().loaded : false;
+    const char* loadLabel = (rom.loaded || cartLoaded) ? "Eject File" : "Load File";
     WrappingRow row;
 
     row.PlaceNext(EstimateButtonWidth(loadLabel));
-    DrawLoadFileButton(state, session, cartLoaded);
+    DrawLoadFileButton(rom, romCartridge, cartLoaded);
 
     row.PlaceNext(EstimateButtonWidth("SDK ROMs"));
-    DrawSDKButton(state);
+    DrawSDKButton(sdk);
 
     row.PlaceNext(EstimateButtonWidth("Copy Output"));
     if (ImGui::Button("Copy Output")) {
@@ -160,7 +153,7 @@ void ConsolePanel::DrawButtonBar(AppState& state,
 
     row.PlaceNext(EstimateButtonWidth("Paste"));
     if (ImGui::Button("Paste")) {
-        PasteClipboardToBackend(state);
+        PasteClipboardToBackend(backend);
     }
     if (ImGui::IsItemHovered()) {
         ImGui::BeginTooltip();
@@ -170,7 +163,7 @@ void ConsolePanel::DrawButtonBar(AppState& state,
 
     if (Frontend::Platform::SupportsIDE()) {
         row.PlaceNext(EstimateButtonWidth("Open IDE"));
-        DrawIDEButton(state, cartLoaded, onOpenIDE);
+        DrawIDEButton(rom, cartLoaded, onOpenIDE);
     }
 
     const bool showTouchControls = Frontend::Platform::IsTouchDevice() || forceTouchControls;
@@ -181,8 +174,6 @@ void ConsolePanel::DrawButtonBar(AppState& state,
             ImGui::SetWindowFocus("Console");
         }
     }
-
-    DrawSDKBrowserPopup(state, session);
 
     if (showTouchControls) {
         struct QuickKey {
@@ -201,15 +192,15 @@ void ConsolePanel::DrawButtonBar(AppState& state,
         }};
 
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                            ImVec2(4.0F * state.render.uiScale, 4.0F * state.render.uiScale));
+                            ImVec2(4.0F * render.uiScale, 4.0F * render.uiScale));
         WrappingRow quickRow;
         for (const auto& qk : quickKeys) {
             quickRow.PlaceNext(EstimateButtonWidth(qk.label));
-            if (ImGui::Button(qk.label) && state.backend != nullptr) {
+            if (ImGui::Button(qk.label) && backend != nullptr) {
                 if (qk.seq.size() == 1) {
-                    state.backend->InjectKey(qk.seq[0]);
+                    backend->InjectKey(qk.seq[0]);
                 } else {
-                    state.backend->InjectText(qk.seq);
+                    backend->InjectText(qk.seq);
                 }
             }
         }
@@ -219,7 +210,7 @@ void ConsolePanel::DrawButtonBar(AppState& state,
     ImGui::Separator();
 }
 
-void ConsolePanel::DrawCopyOutputModal(const AppState& state) {
+void ConsolePanel::DrawCopyOutputModal(float uiScale) {
     const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowSize(ImVec2(displaySize.x * 0.75F, displaySize.y * 0.75F), ImGuiCond_Always);
     ImGui::SetNextWindowPos(ImVec2(displaySize.x * 0.5F, displaySize.y * 0.5F), ImGuiCond_Always, ImVec2(0.5F, 0.5F));
@@ -238,7 +229,11 @@ void ConsolePanel::DrawCopyOutputModal(const AppState& state) {
                                   ImVec2(-FLT_MIN, ImGui::GetContentRegionAvail().y - buttonRowHeight),
                                   ImGuiInputTextFlags_ReadOnly);
 
-        if (ImGui::Button("Close", ImVec2(120.0F * state.render.uiScale, 0))) {
+        if (ImGui::Button("Copy to Clipboard", ImVec2(160.0F * uiScale, 0))) {
+            Frontend::Platform::SetClipboardText(viewState_.copyBuffer);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Close", ImVec2(120.0F * uiScale, 0))) {
             viewState_.copyBuffer.clear();
             ImGui::CloseCurrentPopup();
         }
@@ -246,17 +241,20 @@ void ConsolePanel::DrawCopyOutputModal(const AppState& state) {
     }
 }
 
-void ConsolePanel::Draw(AppState& state,
-                        SessionController& session,
+void ConsolePanel::Draw(Backend::IEmulatorBackend* backend,
+                        const ROMState& rom,
+                        SDKState& sdk,
+                        const RenderState& render,
+                        RomCartridgeController& romCartridge,
                         const std::function<void()>& onOpenIDE,
                         const WindowSlot& slot) {
     ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
     ImGui::Begin("Console", nullptr, slot.flags);
 
-    DrawButtonBar(state, session, onOpenIDE, slot.showTouchControls);
-    DrawConsoleView(state, viewState_);
-    DrawCopyOutputModal(state);
+    DrawButtonBar(backend, rom, sdk, render, romCartridge, onOpenIDE, slot.showTouchControls);
+    DrawConsoleView(backend, render.uiScale, viewState_);
+    DrawCopyOutputModal(render.uiScale);
 
     ImGui::End();
 }

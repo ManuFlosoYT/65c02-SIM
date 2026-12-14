@@ -1,51 +1,61 @@
 #include "Frontend/Control/CartridgeUtils.h"
 
-#include "Frontend/Control/AppState.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Control/GLRenderTargets.h"
 #include "Frontend/Control/SymbolLoaderService.h"
 #include "Hardware/Core/CartridgeLoader.h"
 #include "Hardware/Core/Console.h"
 
 namespace Control {
 
-void ApplyCartridgeConfig(AppState& state, const Core::Cartridge& cart) {
+bool SaveDirtyCartridgeSDIfNeeded(Backend::IEmulatorBackend& backend) {
+    const auto& cart = backend.GetCartridge();
+    if (!cart.loaded || cart.sdCardPath.empty() || !backend.GetSDCard().IsMounted() ||
+        !backend.GetSDCard().IsModified()) {
+        return false;
+    }
+    Core::CartridgeLoader::SaveSDToZip(cart);
+    backend.GetSDCard().SetModified(false);
+    return true;
+}
+
+void ApplyCartridgeConfig(Backend::IEmulatorBackend& backend,
+                          ROMState& rom,
+                          EmulationState& emulation,
+                          RenderState& render,
+                          const Core::Cartridge& cart) {
     ::Console::Clear();
-    if (!state.backend) {
-        return;
-    }
-    if (state.backend->GetCartridge().loaded && !state.backend->GetCartridge().sdCardPath.empty() &&
-        state.backend->GetSDCard().IsModified()) {
-        Core::CartridgeLoader::SaveSDToZip(state.backend->GetCartridge());
-        state.backend->GetSDCard().SetModified(false);
-    }
+    SaveDirtyCartridgeSDIfNeeded(backend);
 
-    state.backend->SetCartridge(cart);
+    backend.SetCartridge(cart);
 
-    state.emulation.gpuEnabled = cart.config.gpuEnabled.value_or(false);
-    state.emulation.instructionsPerFrame = cart.config.targetIPS.value_or(1000000);
-    state.emulation.cycleAccurate = cart.config.cycleAccurate.value_or(true);
-    state.emulation.sdEnabled = cart.config.sdEnabled.value_or(false);
-    state.emulation.espEnabled = cart.config.espEnabled.value_or(false);
-    state.backend->GetSID().EnableSound(cart.config.sidEnabled.value_or(true));
-    state.backend->GetSID().SetModel(cart.config.sidModel.value_or(Hardware::SIDModel::MOS8580));
+    emulation.gpuEnabled = cart.config.gpuEnabled.value_or(false);
+    emulation.instructionsPerFrame = cart.config.targetIPS.value_or(1000000);
+    emulation.cycleAccurate = cart.config.cycleAccurate.value_or(true);
+    emulation.sdEnabled = cart.config.sdEnabled.value_or(false);
+    emulation.espEnabled = cart.config.espEnabled.value_or(false);
+    backend.GetSID().EnableSound(cart.config.sidEnabled.value_or(true));
+    backend.GetSID().SetModel(cart.config.sidModel.value_or(Hardware::SIDModel::MOS8580));
 
-    state.backend->SetTargetIPS(state.emulation.instructionsPerFrame);
-    state.backend->SetGPUEnabled(state.emulation.gpuEnabled);
-    state.backend->SetSDEnabled(state.emulation.sdEnabled);
-    state.backend->SetESPEnabled(state.emulation.espEnabled);
-    state.backend->SetCycleAccurate(state.emulation.cycleAccurate);
-    state.backend->ClearProfiler();
+    backend.SetTargetIPS(emulation.instructionsPerFrame);
+    backend.SetGPUEnabled(emulation.gpuEnabled);
+    backend.SetSDEnabled(emulation.sdEnabled);
+    backend.SetESPEnabled(emulation.espEnabled);
+    backend.SetCycleAccurate(emulation.cycleAccurate);
+    backend.ClearProfiler();
 
     if (!cart.sdCardPath.empty()) {
-        state.backend->GetSDCard().Mount(cart.sdCardPath);
+        backend.GetSDCard().Mount(cart.sdCardPath);
     }
 
-    if (!cart.vramData.empty() && state.emulation.gpuEnabled) {
-        state.render.vramNeedsRefresh = true;
+    if (!cart.vramData.empty() && emulation.gpuEnabled) {
+        render.vramNeedsRefresh = true;
     }
 
-    state.rom.symbols.Clear();
+    rom.symbols.Clear();
     if (!cart.dbgFilePath.empty()) {
-        SymbolLoaderService::LoadFromFile(state, cart.dbgFilePath);
+        SymbolLoaderService::LoadFromFile(rom, &backend, cart.dbgFilePath);
     }
 }
 

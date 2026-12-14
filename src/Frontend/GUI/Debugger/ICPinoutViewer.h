@@ -13,13 +13,22 @@ struct BusDeviceRanges {
     uint16_t aciaEnd = 0x5003;
 };
 
+enum class PinLogicState : std::int8_t {
+    Inactive = -1,
+    Low = 0,
+    High = 1
+};
+
 class ICPinoutViewer {
 public:
-    static void Draw(int& selectedChip,
-                     const Hardware::LogicSample& sample,
-                     const BusDeviceRanges& busRanges,
-                     float availWidth,
-                     float availHeight);
+    void Draw(const Hardware::LogicSample& sample,
+              const BusDeviceRanges& busRanges,
+              float availWidth);
+
+    void Reset() noexcept { selectedChip_ = 0; }
+
+private:
+    int selectedChip_ = 0;
 };
 
 }  // namespace GUI

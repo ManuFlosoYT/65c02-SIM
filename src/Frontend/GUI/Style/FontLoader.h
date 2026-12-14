@@ -8,5 +8,3 @@ public:
 };
 
 }  // namespace GUI
-
-using GUI::FontLoader;

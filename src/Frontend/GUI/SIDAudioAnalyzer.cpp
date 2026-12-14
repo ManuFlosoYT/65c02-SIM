@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "Frontend/Control/EmulationState.h"
 #include "Hardware/Audio/SIDWaveTables.h"
 
 namespace GUI {
@@ -177,7 +178,7 @@ void SIDAudioAnalyzer::ComputeVoiceShares(const Hardware::SID& sid,
             continue;
         }
 
-        constexpr float binHz = 48000.0F / 128.0F;
+        constexpr float binHz = static_cast<float>(Control::kDefaultSidSampleRate) / 128.0F;
         const float pulseDuty = std::clamp(static_cast<float>(voice.pulseWidth & 0x0FFF) / 4095.0F, 0.05F, 0.95F);
         const int maxHarmonic = std::min(64, static_cast<int>(16000.0F / freqHz));
 

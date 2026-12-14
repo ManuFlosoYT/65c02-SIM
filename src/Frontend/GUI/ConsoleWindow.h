@@ -5,26 +5,38 @@
 #include "Frontend/GUI/ConsoleView.h"
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
 
+namespace Backend {
+class IEmulatorBackend;
+}  // namespace Backend
+
 namespace Control {
-struct AppState;
-class SessionController;
+struct RenderState;
+struct ROMState;
+struct SDKState;
+class RomCartridgeController;
 }  // namespace Control
 
 namespace GUI {
 
 class ConsolePanel {
 public:
-    void Draw(Control::AppState& state,
-              Control::SessionController& session,
+    void Draw(Backend::IEmulatorBackend* backend,
+              const Control::ROMState& rom,
+              Control::SDKState& sdk,
+              const Control::RenderState& render,
+              Control::RomCartridgeController& romCartridge,
               const std::function<void()>& onOpenIDE,
               const WindowSlot& slot);
 
 private:
-    void DrawButtonBar(Control::AppState& state,
-                       Control::SessionController& session,
+    void DrawButtonBar(Backend::IEmulatorBackend* backend,
+                       const Control::ROMState& rom,
+                       Control::SDKState& sdk,
+                       const Control::RenderState& render,
+                       Control::RomCartridgeController& romCartridge,
                        const std::function<void()>& onOpenIDE,
                        bool forceTouchControls);
-    void DrawCopyOutputModal(const Control::AppState& state);
+    void DrawCopyOutputModal(float uiScale);
 
     ConsoleViewState viewState_;
 };

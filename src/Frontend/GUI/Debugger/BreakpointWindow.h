@@ -3,7 +3,6 @@
 #include <array>
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "Frontend/GUI/Debugger/IDebuggerPanel.h"
@@ -18,8 +17,9 @@ namespace GUI {
 class BreakpointPanel final : public IDebuggerPanel {
 public:
     [[nodiscard]] Control::DebuggerMode Mode() const noexcept override { return Control::DebuggerMode::Breakpoints; }
-    [[nodiscard]] std::string_view Title() const noexcept override { return "Breakpoints"; }
+    [[nodiscard]] const char* Title() const noexcept override { return "Breakpoints"; }
     void OnBackendChanged(Backend::IEmulatorBackend* backend) override;
+    void Reset() override;
     void Draw(DebuggerContext& ctx) override;
 
 private:

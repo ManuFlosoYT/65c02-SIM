@@ -7,10 +7,10 @@
 #include <string>
 #include <vector>
 
-#include "Frontend/Compiler/CompilerFrontend.h"
+#include "Frontend/Compiler/CompilerTypes.h"
 
 namespace Control {
-struct AppState;
+struct IDEState;
 }
 
 namespace GUI {
@@ -19,7 +19,6 @@ struct IDETab {
     uint32_t id = 0;
     std::string title = "Untitled";
     std::string filePath;
-    std::string code;
     TextEditor editor;
     bool isReadOnly = false;
     bool requestSelect = false;
@@ -37,21 +36,21 @@ public:
     [[nodiscard]] bool CanSaveActiveTab() const noexcept;
     [[nodiscard]] bool CanCompileActiveTab() const noexcept;
 
-    void InitTabs(Control::AppState& state);
-    void UpdateActiveTabLanguageDefinition(const Control::AppState& state);
+    void InitTabs(Control::IDEState& ide);
+    void UpdateActiveTabLanguageDefinition(const Control::IDEState& ide);
     void OpenLibInTab(const std::string& lib);
-    void InsertIncludeInActiveTab(Control::AppState& state, const std::string& lib);
+    void InsertIncludeInActiveTab(Control::IDEState& ide, const std::string& lib);
 
-    void OpenDocument(Control::AppState& state, const std::string& filePath, const std::string& content);
-    bool SaveActiveDocument(Control::AppState& state, const std::string& filePath);
-    void CreateNewTab(Control::AppState& state);
-    void CloseTab(size_t index, Control::AppState& state);
+    void OpenDocument(Control::IDEState& ide, const std::string& filePath, const std::string& content);
+    bool SaveActiveDocument(Control::IDEState& ide, const std::string& filePath);
+    void CreateNewTab(Control::IDEState& ide);
+    void CloseTab(size_t index, Control::IDEState& ide);
 
-    [[nodiscard]] std::optional<size_t> FindTabForDiagnostic(const CompilerFrontend::Diagnostic& diag) const;
-    void ApplyDiagnosticsToTabs(const std::vector<CompilerFrontend::Diagnostic>& diags);
-    void JumpToDiagnostic(const CompilerFrontend::Diagnostic& diag);
+    [[nodiscard]] std::optional<size_t> FindTabForDiagnostic(const Diagnostic& diag) const;
+    void ApplyDiagnosticsToTabs(const std::vector<Diagnostic>& diags);
+    void JumpToDiagnostic(const Diagnostic& diag);
 
-    static std::string GetSanitizedTabCode(IDETab& tab);
+    static std::string GetSanitizedTabCode(const IDETab& tab);
     static TextEditor::LanguageDefinition GetMOSLanguageDefinition();
     static void SetEditorText(TextEditor& editor, const std::string& text);
 

@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <string>
 
-#include "Frontend/Control/AppState.h"
-#include "Frontend/Control/RecordingController.h"
-#include "Frontend/Control/SessionController.h"
-#include "Frontend/Control/SettingsController.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Control/IDEState.h"
+#include "Frontend/Control/UIModalState.h"
 #include "Frontend/GUI/ConsoleWindow.h"
 #include "Frontend/GUI/ControlWindow.h"
 #include "Frontend/GUI/Debugger/DebuggerHost.h"
@@ -15,21 +15,22 @@
 #include "Frontend/GUI/MIDI/MIDIWorkspaceWindow.h"
 #include "Frontend/GUI/SIDViewerWindow.h"
 #include "Frontend/GUI/ScriptConsoleWindow.h"
+#include "Frontend/GUI/UIModules.h"
 #include "Frontend/GUI/Video/VRAMViewerWindow.h"
 
 namespace GUI {
 
 namespace {
 
-bool IsMidiWorkspaceActive(const Control::AppState& state) noexcept {
-    return state.ide.open && state.ide.mode == Control::IDEMode::MIDI;
+bool IsMidiWorkspaceActive(const WorkspaceContext& ctx) noexcept {
+    return ctx.ide.open && ctx.ide.mode == Control::IDEMode::MIDI;
 }
 
-bool IsMidiAudioActive(const Control::AppState& state, const WorkspacePanels& panels) noexcept {
-    return IsMidiWorkspaceActive(state) && panels.midiPanel.IsAudioActive();
+bool IsMidiAudioActive(const WorkspaceContext& ctx, const WorkspacePanels& panels) noexcept {
+    return IsMidiWorkspaceActive(ctx) && panels.midi.IsAudioActive();
 }
 
-void DrawMidiWorkspace(Control::AppState& state,
+void DrawMidiWorkspace(WorkspaceContext& ctx,
                        WorkspacePanels& panels,
                        const LayoutMetrics& metrics,
                        ImGuiWindowFlags baseFlags) {
@@ -37,23 +38,19 @@ void DrawMidiWorkspace(Control::AppState& state,
         ImVec2(metrics.workPos.x + (metrics.workSize.x * 0.47F), metrics.workPos.y),
         ImVec2(metrics.workSize.x * 0.53F, metrics.topSectionHeight),
         baseFlags, false, false};
-    panels.sidPanel.Draw(state, panels.midiPanel.IsAudioActive(), sidSlot);
-    panels.midiPanel.Draw(
-        state, panels.session, metrics.workPos, metrics.workSize, metrics.topSectionHeight, baseFlags);
+    panels.sidPanel.Draw(ctx.backend, ctx.emulation, ctx.render, panels.midi.IsAudioActive(), sidSlot);
+    panels.midi.Draw(ctx.backend, ctx.ide, metrics.uiScale, ctx.romCartridge,
+                     metrics.workPos, metrics.workSize, metrics.topSectionHeight, baseFlags);
+    panels.debuggerHost.Draw(ctx.debuggerCtx);
 }
 
-auto MakeOpenIdeCallback(Control::AppState& state) {
-    return [&state]() {
-        state.ide.open = !state.ide.open;
-        if (state.ide.code.empty()) {
-            state.ide.code = "// Write your C or Assembly here!\n";
-        }
-    };
+auto MakeOpenIdeCallback(WorkspaceContext& ctx, WorkspacePanels& panels) {
+    return [&ctx, &panels]() { panels.ide.ToggleOpen(ctx.ide); };
 }
 
-auto MakeOpenMidiFileCallback(Control::AppState& state, WorkspacePanels& panels) {
-    return [&state, &panels](const std::string& filePath) {
-        panels.midiPanel.OpenFile(state, filePath);
+auto MakeOpenMidiFileCallback(WorkspaceContext& ctx, WorkspacePanels& panels) {
+    return [&ctx, &panels](const std::string& filePath) {
+        panels.midi.OpenFile(ctx.backend, ctx.ide, filePath);
     };
 }
 
@@ -96,12 +93,14 @@ public:
         return {workPos, workSize, topSectionHeight, uiScale};
     }
 
-    void DrawWorkspace(Control::AppState& state,
+    void DrawWorkspace(WorkspaceContext& ctx,
                        WorkspacePanels& panels,
                        const LayoutMetrics& metrics,
                        ImGuiWindowFlags baseFlags) const override {
-        if (IsMidiWorkspaceActive(state)) {
-            DrawMidiWorkspace(state, panels, metrics, baseFlags);
+        panels.vramPanel.UpdateVideoFrame(ctx.backend, ctx.emulation, ctx.crt, ctx.render, panels.videoSurface);
+
+        if (IsMidiWorkspaceActive(ctx)) {
+            DrawMidiWorkspace(ctx, panels, metrics, baseFlags);
             return;
         }
 
@@ -111,33 +110,39 @@ public:
         const float sidWidth = metrics.workSize.x - mainColWidth;
         const float leftHalfWidth = metrics.workSize.x * 0.5F;
         const float bottomHeight = metrics.workSize.y - metrics.topSectionHeight;
-        const bool midiAudioActive = IsMidiAudioActive(state, panels);
+        const bool midiAudioActive = IsMidiAudioActive(ctx, panels);
 
         panels.controlPanel.Draw(
-            state, panels.session, panels.settings, panels.recording, panels.debuggerHost,
+            ctx.backend, ctx.rom, ctx.emulation, ctx.script, ctx.romCartridge, ctx.recording, ctx.render,
             {metrics.workPos, ImVec2(mainColWidth, controlHeight),
              baseFlags | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse,
              true, false});
-        DrawLCDWindow(
-            state.backend ? state.backend->GetLCD().GetSnapshot() : Hardware::LCD::LCDSnapshot{},
+        if (panels.controlPanel.ConsumeOpenSettingsRequest()) {
+            ctx.debugger.open = true;
+        }
+
+        panels.lcdPanel.Draw(
+            ctx.backend != nullptr ? ctx.backend->GetLCD().GetSnapshot() : Hardware::LCD::LCDSnapshot{},
             metrics.uiScale,
             {ImVec2(metrics.workPos.x, metrics.workPos.y + controlHeight),
              ImVec2(mainColWidth, lcdHeight), baseFlags, false, false});
         panels.sidPanel.Draw(
-            state, midiAudioActive,
+            ctx.backend, ctx.emulation, ctx.render, midiAudioActive,
             {ImVec2(metrics.workPos.x + mainColWidth, metrics.workPos.y),
              ImVec2(sidWidth, metrics.topSectionHeight), baseFlags, false, false});
         panels.consolePanel.Draw(
-            state, panels.session, MakeOpenIdeCallback(state),
+            ctx.backend, ctx.rom, ctx.sdk, ctx.render, ctx.romCartridge, MakeOpenIdeCallback(ctx, panels),
             {ImVec2(metrics.workPos.x, metrics.workPos.y + metrics.topSectionHeight),
-             ImVec2(state.emulation.gpuEnabled ? leftHalfWidth : metrics.workSize.x, bottomHeight),
+             ImVec2(ctx.emulation.gpuEnabled ? leftHalfWidth : metrics.workSize.x, bottomHeight),
              baseFlags, false, false});
-        DrawScriptConsoleWindow(state.backend.get(), state.script, metrics.uiScale);
+        panels.scriptConsolePanel.Draw(ctx.backend, ctx.script, metrics.uiScale);
         panels.vramPanel.Draw(
-            state,
+            ctx.backend, ctx.rom, ctx.emulation, ctx.render, panels.videoSurface,
             {ImVec2(metrics.workPos.x + leftHalfWidth, metrics.workPos.y + metrics.topSectionHeight),
              ImVec2(metrics.workSize.x - leftHalfWidth, bottomHeight), baseFlags, false, false});
-        panels.idePanel.Draw(state, panels.session, MakeOpenMidiFileCallback(state, panels));
+        panels.ide.Draw(ctx.backend, ctx.ide, ctx.rom, ctx.emulation, metrics.uiScale,
+                        ctx.romCartridge, ctx.storage, MakeOpenMidiFileCallback(ctx, panels));
+        panels.debuggerHost.Draw(ctx.debuggerCtx);
     }
 };
 
@@ -166,17 +171,20 @@ public:
         return {workPos, workSize, topSectionHeight, uiScale};
     }
 
-    void DrawWorkspace(Control::AppState& state,
+    void DrawWorkspace(WorkspaceContext& ctx,
                        WorkspacePanels& panels,
                        const LayoutMetrics& metrics,
                        ImGuiWindowFlags baseFlags) const override {
-        if (IsMidiWorkspaceActive(state)) {
-            DrawMidiWorkspace(state, panels, metrics, baseFlags);
+        // Keep VRAM & CRT up to date even when the VRAM tab is hidden so recording never freezes.
+        panels.vramPanel.UpdateVideoFrame(ctx.backend, ctx.emulation, ctx.crt, ctx.render, panels.videoSurface);
+
+        if (IsMidiWorkspaceActive(ctx)) {
+            DrawMidiWorkspace(ctx, panels, metrics, baseFlags);
             return;
         }
 
-        if (!state.emulation.gpuEnabled && state.render.activeMobileTab == Control::CompactTab::VRAM) {
-            state.render.activeMobileTab = Control::CompactTab::Console;
+        if (!ctx.emulation.gpuEnabled && ctx.render.activeMobileTab == Control::CompactTab::VRAM) {
+            ctx.render.activeMobileTab = Control::CompactTab::Console;
         }
 
         const float navHeight =
@@ -190,26 +198,29 @@ public:
         if (ImGui::Begin("##MobileNavBar", nullptr, navFlags)) {
             if (ImGui::BeginTabBar("##MobileTabs")) {
                 if (ImGui::BeginTabItem("Console")) {
-                    state.render.activeMobileTab = Control::CompactTab::Console;
+                    ctx.render.activeMobileTab = Control::CompactTab::Console;
                     ImGui::EndTabItem();
                 }
-                if (state.emulation.gpuEnabled) {
+                if (ctx.emulation.gpuEnabled) {
                     if (ImGui::BeginTabItem("VRAM")) {
-                        state.render.activeMobileTab = Control::CompactTab::VRAM;
+                        ctx.render.activeMobileTab = Control::CompactTab::VRAM;
                         ImGui::EndTabItem();
                     }
                 }
                 if (ImGui::BeginTabItem("Control")) {
-                    state.render.activeMobileTab = Control::CompactTab::Control;
+                    ctx.render.activeMobileTab = Control::CompactTab::Control;
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("LCD")) {
-                    state.render.activeMobileTab = Control::CompactTab::LCD;
+                    ctx.render.activeMobileTab = Control::CompactTab::LCD;
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("SID")) {
-                    state.render.activeMobileTab = Control::CompactTab::SID;
+                    ctx.render.activeMobileTab = Control::CompactTab::SID;
                     ImGui::EndTabItem();
+                }
+                if (ImGui::TabItemButton("Debug", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) {
+                    ctx.debugger.open = !ctx.debugger.open;
                 }
                 ImGui::EndTabBar();
             }
@@ -220,36 +231,44 @@ public:
             ImVec2(metrics.workPos.x, metrics.workPos.y + navHeight),
             ImVec2(metrics.workSize.x, std::max(1.0F, metrics.workSize.y - navHeight)),
             baseFlags, false, true};
-        const bool midiAudioActive = IsMidiAudioActive(state, panels);
+        const bool midiAudioActive = IsMidiAudioActive(ctx, panels);
 
-        switch (state.render.activeMobileTab) {
+        switch (ctx.render.activeMobileTab) {
             case Control::CompactTab::Console:
-                panels.consolePanel.Draw(state, panels.session, MakeOpenIdeCallback(state), contentSlot);
+                panels.consolePanel.Draw(ctx.backend, ctx.rom, ctx.sdk, ctx.render, ctx.romCartridge,
+                                         MakeOpenIdeCallback(ctx, panels), contentSlot);
                 break;
             case Control::CompactTab::VRAM:
-                if (state.emulation.gpuEnabled) {
-                    panels.vramPanel.Draw(state, contentSlot);
+                if (ctx.emulation.gpuEnabled) {
+                    panels.vramPanel.Draw(ctx.backend, ctx.rom, ctx.emulation, ctx.render,
+                                          panels.videoSurface, contentSlot);
                 }
                 break;
             case Control::CompactTab::Control:
-                panels.controlPanel.Draw(
-                    state, panels.session, panels.settings, panels.recording, panels.debuggerHost, contentSlot);
+                panels.controlPanel.Draw(ctx.backend, ctx.rom, ctx.emulation, ctx.script, ctx.romCartridge,
+                                         ctx.recording, ctx.render, contentSlot);
+                if (panels.controlPanel.ConsumeOpenSettingsRequest()) {
+                    ctx.debugger.open = true;
+                }
                 break;
             case Control::CompactTab::LCD:
-                DrawLCDWindow(
-                    state.backend ? state.backend->GetLCD().GetSnapshot() : Hardware::LCD::LCDSnapshot{},
+                panels.lcdPanel.Draw(
+                    ctx.backend != nullptr ? ctx.backend->GetLCD().GetSnapshot() : Hardware::LCD::LCDSnapshot{},
                     metrics.uiScale, contentSlot);
                 break;
             case Control::CompactTab::SID:
-                panels.sidPanel.Draw(state, midiAudioActive, contentSlot);
+                panels.sidPanel.Draw(ctx.backend, ctx.emulation, ctx.render, midiAudioActive, contentSlot);
                 break;
             default:
-                panels.consolePanel.Draw(state, panels.session, MakeOpenIdeCallback(state), contentSlot);
+                panels.consolePanel.Draw(ctx.backend, ctx.rom, ctx.sdk, ctx.render, ctx.romCartridge,
+                                         MakeOpenIdeCallback(ctx, panels), contentSlot);
                 break;
         }
 
-        DrawScriptConsoleWindow(state.backend.get(), state.script, metrics.uiScale);
-        panels.idePanel.Draw(state, panels.session, MakeOpenMidiFileCallback(state, panels));
+        panels.scriptConsolePanel.Draw(ctx.backend, ctx.script, metrics.uiScale);
+        panels.ide.Draw(ctx.backend, ctx.ide, ctx.rom, ctx.emulation, metrics.uiScale,
+                        ctx.romCartridge, ctx.storage, MakeOpenMidiFileCallback(ctx, panels));
+        panels.debuggerHost.Draw(ctx.debuggerCtx);
     }
 };
 

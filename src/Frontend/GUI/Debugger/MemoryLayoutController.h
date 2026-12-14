@@ -12,7 +12,7 @@ class IEmulatorBackend;
 }  // namespace Backend
 
 namespace Control {
-struct AppState;
+struct EmulationState;
 }  // namespace Control
 
 namespace Hardware {
@@ -28,10 +28,10 @@ public:
     [[nodiscard]] static ManagedDeviceKind ClassifyDevice(
         const Backend::IEmulatorBackend& backend, const Hardware::IBusDevice* device) noexcept;
 
-    static void SetDeviceEnabled(Control::AppState& state, Hardware::DeviceRegistration& reg, bool enabled);
-
     [[nodiscard]] static std::expected<void, std::string> ApplyDeviceLayout(
-        Backend::IEmulatorBackend& backend, std::span<const Hardware::DeviceRegistration> editDevices);
+        Backend::IEmulatorBackend& backend,
+        Control::EmulationState& emulation,
+        std::span<const Hardware::DeviceRegistration> editDevices);
 };
 
 }  // namespace GUI

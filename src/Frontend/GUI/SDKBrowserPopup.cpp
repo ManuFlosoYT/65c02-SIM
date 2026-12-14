@@ -1,13 +1,14 @@
 #include "Frontend/GUI/SDKBrowserPopup.h"
 
 #include <imgui.h>
+
 #include <algorithm>
 #include <string>
 #include <vector>
 
-#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SDKInstaller.h"
-#include "Frontend/Control/SessionController.h"
+#include "Frontend/Control/UIModalState.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Hardware/Core/Logger.h"
@@ -16,7 +17,7 @@ namespace GUI {
 
 namespace {
 
-void DrawSDKColumn(Control::SessionController& session,
+void DrawSDKColumn(Control::RomCartridgeController& romCartridge,
                    const std::vector<std::string>& files,
                    const std::string& subfolder) {
     for (const auto& file : files) {
@@ -24,11 +25,11 @@ void DrawSDKColumn(Control::SessionController& session,
         if (displayName.ends_with(".65c") || displayName.ends_with(".c65")) {
             displayName.resize(displayName.size() - 4);
         }
-        std::string label = displayName + "##" + file;
+        const std::string label = displayName + "##" + file;
         if (ImGui::Selectable(label.c_str())) {
             if (Frontend::Platform::SupportsLocalFilesystem()) {
                 const std::string path = (Control::SDKInstaller::GetSDKDir() / subfolder / file).string();
-                if (!session.LoadRomOrCartridge(path, {}, /*showLoadedPopup=*/true, /*showErrorPopup=*/true)) {
+                if (!romCartridge.LoadRomOrCartridge(path, {}, /*showLoadedPopup=*/true, /*showErrorPopup=*/true)) {
                     Core::Logger::Error("SDK: Failed to load SDK cartridge {}", file);
                 }
             } else {
@@ -40,8 +41,8 @@ void DrawSDKColumn(Control::SessionController& session,
                 url += file;
                 Frontend::Platform::FetchUrlFile(
                     url, file,
-                    [&session](const Frontend::Platform::PickedFile& picked) {
-                        session.LoadRomOrCartridge(
+                    [&romCartridge](const Frontend::Platform::PickedFile& picked) {
+                        romCartridge.LoadRomOrCartridge(
                             picked.pathOrName, picked.bytes, /*showLoadedPopup=*/true, /*showErrorPopup=*/true);
                     });
             }
@@ -52,10 +53,10 @@ void DrawSDKColumn(Control::SessionController& session,
 
 }  // namespace
 
-void DrawSDKBrowserPopup(Control::AppState& state, Control::SessionController& session) {
-    if (state.sdk.showPopup) {
+void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController& romCartridge) {
+    if (sdk.showPopup) {
         ImGui::OpenPopup("SDK ROMs");
-        state.sdk.showPopup = false;
+        sdk.showPopup = false;
     }
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -71,7 +72,7 @@ void DrawSDKBrowserPopup(Control::AppState& state, Control::SessionController& s
         bool canScrollDown = false;
 
         if (ImGui::BeginChild("SDKListRegion", ImVec2(0, -footerHeight), ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
-            if (state.sdk.roms.empty() && state.sdk.midis.empty() && state.sdk.vrams.empty()) {
+            if (sdk.roms.empty() && sdk.midis.empty() && sdk.vrams.empty()) {
                 if (Frontend::Platform::SupportsLocalFilesystem()) {
                     ImGui::TextUnformatted("No SDK resources found in 'SDK/' directory.");
                     ImGui::TextUnformatted("Ensure SDK.zip was present at build time.");
@@ -89,11 +90,11 @@ void DrawSDKBrowserPopup(Control::AppState& state, Control::SessionController& s
                 ImGui::NextColumn();
                 ImGui::Separator();
 
-                DrawSDKColumn(session, state.sdk.roms, "cartridge");
+                DrawSDKColumn(romCartridge, sdk.roms, "cartridge");
                 ImGui::NextColumn();
-                DrawSDKColumn(session, state.sdk.midis, "midi");
+                DrawSDKColumn(romCartridge, sdk.midis, "midi");
                 ImGui::NextColumn();
-                DrawSDKColumn(session, state.sdk.vrams, "vram");
+                DrawSDKColumn(romCartridge, sdk.vrams, "vram");
                 ImGui::NextColumn();
 
                 ImGui::Columns(1);

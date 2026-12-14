@@ -3,7 +3,6 @@
 #include <array>
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "Frontend/GUI/Debugger/IDebuggerPanel.h"
@@ -15,8 +14,9 @@ namespace GUI {
 class MemoryLayoutPanel final : public IDebuggerPanel {
 public:
     [[nodiscard]] Control::DebuggerMode Mode() const noexcept override { return Control::DebuggerMode::MemoryLayout; }
-    [[nodiscard]] std::string_view Title() const noexcept override { return "Memory Layout"; }
+    [[nodiscard]] const char* Title() const noexcept override { return "Memory Layout"; }
     void OnBackendChanged(Backend::IEmulatorBackend* backend) override;
+    void Reset() override;
     void Draw(DebuggerContext& ctx) override;
 
 private:

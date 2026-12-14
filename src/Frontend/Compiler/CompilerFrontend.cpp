@@ -31,8 +31,10 @@ static void WriteTextFile(const std::string& path, const std::string& txt) {
     }
 }
 
-int CompilerFrontend::RunCommand(const std::string& cmd, std::string& output) {
-    return ProcessRunner::RunCommand(cmd, output);
+int CompilerFrontend::RunCommand(const std::string& cmd,
+                                 std::string& output,
+                                 const std::filesystem::path& workingDir) {
+    return ProcessRunner::RunCommand(cmd, output, workingDir);
 }
 
 bool CompilerFrontend::LoadELF(Control::SymbolTable& table, const std::string& elfPath) {
@@ -41,14 +43,6 @@ bool CompilerFrontend::LoadELF(Control::SymbolTable& table, const std::string& e
 
 std::vector<CompilerFrontend::Diagnostic> CompilerFrontend::ParseDiagnostics(const std::string& log) {
     return CompilerDiagnosticParser::ParseDiagnostics(log);
-}
-
-std::string CompilerFrontend::GenerateLinkerScript(const std::string& code) {
-    return LinkerScriptGenerator::GenerateLinkerScript(code);
-}
-
-std::string CompilerFrontend::GenerateAppLinkerScript() {
-    return LinkerScriptGenerator::GenerateAppLinkerScript();
 }
 
 CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const std::string& code,

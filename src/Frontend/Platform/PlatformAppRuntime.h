@@ -4,11 +4,7 @@
 #include <string_view>
 
 struct SDL_Window;
-
-namespace Control {
-struct AppState;
-class SessionController;
-}  // namespace Control
+union SDL_Event;
 
 namespace Frontend::Platform {
 
@@ -16,14 +12,13 @@ struct MainLoopCallbacks {
     std::function<void()> tickFrame;
     std::function<bool()> isEmulationActive;
     std::function<bool()> shouldExit;
+    std::function<void(const SDL_Event&)> onEvent;
     std::function<void()> onWindowCloseRequested;
+    std::function<void()> onAbortImGuiFrame;
     std::function<void(std::string_view)> onUnhandledException;
     std::function<void()> onShutdown;
 };
 
-void ConfigureHeadlessServices();
-void ConfigurePlatformServices(Control::AppState& state, Control::SessionController& session);
 void RunMainLoop(SDL_Window* window, MainLoopCallbacks callbacks);
-void ShutdownPlatformServices();
 
 }  // namespace Frontend::Platform

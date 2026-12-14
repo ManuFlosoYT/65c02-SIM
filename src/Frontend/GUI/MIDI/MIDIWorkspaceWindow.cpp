@@ -13,12 +13,13 @@
 #include <utility>
 #include <vector>
 
-#include "Frontend/Control/AppState.h"
-#include "Frontend/Control/SessionController.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/IDEState.h"
+#include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/GUI/MIDI/MIDICompilerPipeline.h"
 #include "Frontend/GUI/MIDI/MIDIFile.h"
 #include "Frontend/GUI/MIDI/MIDISoundBank.h"
-#include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
+#include "Frontend/GUI/MIDI/PianoRollRenderer.h"
 #include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 
@@ -40,8 +41,8 @@ void ShowTextTooltip(std::string_view text) {
     }
 }
 
-[[nodiscard]] Hardware::SIDModel GetChipModel(const Control::AppState& state) {
-    return state.backend ? state.backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
+[[nodiscard]] Hardware::SIDModel GetChipModel(const Backend::IEmulatorBackend* backend) {
+    return backend != nullptr ? backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
 }
 
 [[nodiscard]] const char* GetRoleBadgeText(MIDI::MIDITrackRole role) {
@@ -59,15 +60,6 @@ void ShowTextTooltip(std::string_view text) {
     }
 }
 
-[[nodiscard]] MIDI::MIDITrackRole ResolveTrackEffectiveRole(const MIDI::MIDIProject& project,
-                                                            const MIDI::MIDITrack& track) {
-    int mainCh = -1;
-    int bassCh = -1;
-    MIDI::MIDIVoiceAllocator::DetectProjectChannels(project, mainCh, bassCh);
-    const auto roleHint = track.isMainTrack ? MIDI::MIDITrackRole::Melody : track.role;
-    return MIDI::MIDIVoiceAllocator::ResolveTrackRole(roleHint, track.channel, mainCh, bassCh);
-}
-
 }  // namespace
 
 MIDIWorkspacePanel::MIDIWorkspacePanel() {
@@ -76,22 +68,23 @@ MIDIWorkspacePanel::MIDIWorkspacePanel() {
     });
 }
 
-void MIDIWorkspacePanel::EnsureInitialized(Control::AppState& state) {
+void MIDIWorkspacePanel::EnsureInitialized(Backend::IEmulatorBackend* backend) {
     if (initialized_) {
         return;
     }
     MIDI::MIDISoundBank::EnsureLoaded();
-    session_.InitDefaultProject(GetChipModel(state));
+    session_.InitDefaultProject(GetChipModel(backend));
     initialized_ = true;
 }
 
-void MIDIWorkspacePanel::OpenFile(Control::AppState& state, const std::string& filePath) {
-    EnsureInitialized(state);
-    audioEngine_.Stop(state.backend.get());
+void MIDIWorkspacePanel::OpenFile(Backend::IEmulatorBackend* backend, Control::IDEState& ide,
+                                  const std::string& filePath) {
+    EnsureInitialized(backend);
+    audioEngine_.Stop(backend);
 
-    if (session_.LoadFromFile(filePath, GetChipModel(state))) {
+    if (session_.LoadFromFile(filePath, GetChipModel(backend))) {
         pianoRollController_.ResetInitialScroll();
-        state.ide.currentFilePath = filePath;
+        ide.currentFilePath = filePath;
     }
 }
 
@@ -99,26 +92,26 @@ bool MIDIWorkspacePanel::IsAudioActive() const noexcept {
     return audioEngine_.IsActive();
 }
 
-void MIDIWorkspacePanel::DrawTopRowModeAndFileBar(Control::AppState& state) {
+void MIDIWorkspacePanel::DrawTopRowModeAndFileBar(Backend::IEmulatorBackend* backend, Control::IDEState& ide) {
     DrawColoredText(Theme::AccentPrimary, "MODE:");
     ImGui::SameLine();
-    if (ImGui::RadioButton("C", state.ide.mode == Control::IDEMode::C)) {
-        audioEngine_.Stop(state.backend.get());
-        state.ide.mode = Control::IDEMode::C;
+    if (ImGui::RadioButton("C", ide.mode == Control::IDEMode::C)) {
+        audioEngine_.Stop(backend);
+        ide.mode = Control::IDEMode::C;
     }
     ImGui::SameLine();
-    if (ImGui::RadioButton("ASM", state.ide.mode == Control::IDEMode::ASM)) {
-        audioEngine_.Stop(state.backend.get());
-        state.ide.mode = Control::IDEMode::ASM;
+    if (ImGui::RadioButton("ASM", ide.mode == Control::IDEMode::ASM)) {
+        audioEngine_.Stop(backend);
+        ide.mode = Control::IDEMode::ASM;
     }
     ImGui::SameLine();
-    if (ImGui::RadioButton("MicroDOS (C)", state.ide.mode == Control::IDEMode::MicroDOS)) {
-        audioEngine_.Stop(state.backend.get());
-        state.ide.mode = Control::IDEMode::MicroDOS;
+    if (ImGui::RadioButton("MicroDOS (C)", ide.mode == Control::IDEMode::MicroDOS)) {
+        audioEngine_.Stop(backend);
+        ide.mode = Control::IDEMode::MicroDOS;
     }
     ImGui::SameLine();
-    if (ImGui::RadioButton("MIDI", state.ide.mode == Control::IDEMode::MIDI)) {
-        state.ide.mode = Control::IDEMode::MIDI;
+    if (ImGui::RadioButton("MIDI", ide.mode == Control::IDEMode::MIDI)) {
+        ide.mode = Control::IDEMode::MIDI;
     }
 
     ImGui::SameLine();
@@ -126,23 +119,23 @@ void MIDIWorkspacePanel::DrawTopRowModeAndFileBar(Control::AppState& state) {
     ImGui::SameLine();
 
     if (ImGui::SmallButton("New")) {
-        audioEngine_.Stop(state.backend.get());
-        session_.InitDefaultProject(GetChipModel(state));
+        audioEngine_.Stop(backend);
+        session_.InitDefaultProject(GetChipModel(backend));
     }
     ShowTextTooltip("Create a new default 3-track SID MIDI project (Lead, Bass, Drums)");
 
     ImGui::SameLine();
     if (ImGui::SmallButton("Open .mid")) {
-        presetRepository_.RequestOpenMidi([this, &state](const Frontend::Platform::PickedFile& picked) {
+        presetRepository_.RequestOpenMidi([this, backend, &ide](const Frontend::Platform::PickedFile& picked) {
             if (picked.isInMemory || !picked.bytes.empty()) {
-                EnsureInitialized(state);
-                audioEngine_.Stop(state.backend.get());
-                if (session_.LoadFromBytes(picked.bytes, picked.pathOrName, GetChipModel(state))) {
+                EnsureInitialized(backend);
+                audioEngine_.Stop(backend);
+                if (session_.LoadFromBytes(picked.bytes, picked.pathOrName, GetChipModel(backend))) {
                     pianoRollController_.ResetInitialScroll();
-                    state.ide.currentFilePath = picked.pathOrName;
+                    ide.currentFilePath = picked.pathOrName;
                 }
             } else if (!picked.pathOrName.empty()) {
-                OpenFile(state, picked.pathOrName);
+                OpenFile(backend, ide, picked.pathOrName);
             }
         });
     }
@@ -162,7 +155,7 @@ void MIDIWorkspacePanel::DrawTopRowModeAndFileBar(Control::AppState& state) {
             for (const auto& path : presetFiles) {
                 const std::string filename = std::filesystem::path(path).filename().string();
                 if (ImGui::Selectable(filename.c_str())) {
-                    OpenFile(state, path);
+                    OpenFile(backend, ide, path);
                     ImGui::CloseCurrentPopup();
                 }
             }
@@ -197,27 +190,28 @@ void MIDIWorkspacePanel::DrawTopRowModeAndFileBar(Control::AppState& state) {
     ImGui::PushStyleColor(ImGuiCol_Button, Theme::RecIdle);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::RecActive);
     if (ImGui::SmallButton("Close IDE")) {
-        audioEngine_.Stop(state.backend.get());
-        state.ide.open = false;
+        audioEngine_.Stop(backend);
+        ide.open = false;
     }
     ImGui::PopStyleColor(2);
 }
 
-void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Control::AppState& state,
-                                                               Control::SessionController& session) {
+void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Backend::IEmulatorBackend* backend,
+                                                               Control::IDEState& ide, float uiScale,
+                                                               Control::RomCartridgeController& romCartridge) {
     auto& project = session_.GetProject();
     const bool isPlaying = audioEngine_.IsPlaying();
     if (isPlaying) {
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentActive);
         ImGui::PushStyleColor(ImGuiCol_Text, ImColor(Theme::LcdPetroleumBg).Value);
         if (ImGui::SmallButton("|| Pause")) {
-            audioEngine_.Pause(state.backend.get());
+            audioEngine_.Pause(backend);
         }
         ImGui::PopStyleColor(2);
     } else {
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::RunBg);
         if (ImGui::SmallButton("> Play")) {
-            audioEngine_.Play(state.backend.get(), project);
+            audioEngine_.Play(backend, project);
         }
         ImGui::PopStyleColor();
     }
@@ -225,7 +219,7 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Control::AppState&
 
     ImGui::SameLine();
     if (ImGui::SmallButton("[] Stop")) {
-        audioEngine_.Stop(state.backend.get());
+        audioEngine_.Stop(backend);
     }
 
     ImGui::SameLine();
@@ -235,14 +229,14 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Control::AppState&
     }
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(58.0F * state.render.uiScale);
+    ImGui::SetNextItemWidth(58.0F * uiScale);
     auto bpmFloat = static_cast<float>(project.bpm);
     if (ImGui::DragFloat("BPM", &bpmFloat, 0.5F, 20.0F, 300.0F, "%.0f")) {
         project.bpm = static_cast<double>(std::clamp(bpmFloat, 20.0F, 300.0F));
     }
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(64.0F * state.render.uiScale);
+    ImGui::SetNextItemWidth(64.0F * uiScale);
     static constexpr std::array<const char*, 5> SNAP_LABELS = {"1/4", "1/8", "1/16", "1/32", "Free"};
     static constexpr std::array<double, 5> SNAP_VALUES = {1.0, 0.5, 0.25, 0.125, 0.0};
     int currentSnapIdx = 2;
@@ -258,13 +252,13 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Control::AppState&
     }
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(74.0F * state.render.uiScale);
-    int chipIdx = (GetChipModel(state) == Hardware::SIDModel::MOS6581) ? 0 : 1;
+    ImGui::SetNextItemWidth(74.0F * uiScale);
+    int chipIdx = (GetChipModel(backend) == Hardware::SIDModel::MOS6581) ? 0 : 1;
     static constexpr std::array<const char*, 2> CHIP_LABELS = {"6581", "8580"};
     if (ImGui::Combo("##ChipModel", &chipIdx, CHIP_LABELS.data(), static_cast<int>(CHIP_LABELS.size()))) {
         const auto newModel = (chipIdx == 0) ? Hardware::SIDModel::MOS6581 : Hardware::SIDModel::MOS8580;
-        if (state.backend) {
-            state.backend->GetSID().SetModel(newModel);
+        if (backend != nullptr) {
+            backend->GetSID().SetModel(newModel);
         }
         session_.RecomputeAllocation(newModel);
     }
@@ -282,19 +276,27 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Control::AppState&
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentActive);
         ImGui::PushStyleColor(ImGuiCol_Text, ImColor(Theme::LcdPetroleumBg).Value);
         if (ImGui::SmallButton("Compile & Run ROM")) {
-            MIDI::MIDICompilerPipeline::HandleCompileAndRunROM(session_, audioEngine_, session);
+            const auto runResult = MIDI::MIDICompilerPipeline::HandleCompileAndRunROM(
+                session_, audioEngine_, romCartridge, backend);
+            if (!runResult.outputLog.empty()) {
+                ide.outputLog = runResult.outputLog;
+            }
+            if (runResult.closeIde) {
+                ide.open = false;
+            }
         }
         ImGui::PopStyleColor(2);
         ShowTextTooltip("Convert MIDI via audio_to_sid.py + midi-to-bin.sh (--main-track) and run on 65C02 Simulator");
 
         ImGui::SameLine();
         if (ImGui::SmallButton("Export .bin/.sid")) {
-            presetRepository_.RequestExportCompiledPath([this, &state](const std::string& targetPath) {
+            presetRepository_.RequestExportCompiledPath([this, backend, &ide](const std::string& targetPath) {
                 const bool wantSid = targetPath.ends_with(".sid");
                 std::vector<std::uint8_t> compiledBytes;
                 std::string builtPath;
                 if (MIDI::MIDICompilerPipeline::CompileMIDIProjectToBinary(
-                        session_, state, audioEngine_.IsNTSC(), wantSid, compiledBytes, builtPath)) {
+                        session_, GetChipModel(backend), audioEngine_.IsNTSC(), wantSid, compiledBytes, builtPath,
+                        ide.outputLog)) {
                     std::string err;
                     if (presetRepository_.WriteBinaryFile(targetPath, compiledBytes, err)) {
                         session_.SetStatusLog(std::format("Exported {} bytes to {}", compiledBytes.size(), targetPath));
@@ -308,14 +310,14 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Control::AppState&
     }
 }
 
-void MIDIWorkspacePanel::DrawTrackListPanel(Control::AppState& state, float width, float height) {
+void MIDIWorkspacePanel::DrawTrackListPanel(Backend::IEmulatorBackend* backend, float width, float height) {
     if (!ImGui::BeginChild("##MIDITrackList", ImVec2(width, height), true)) {
         ImGui::EndChild();
         return;
     }
 
     auto& project = session_.GetProject();
-    const Hardware::SIDModel chipModel = GetChipModel(state);
+    const Hardware::SIDModel chipModel = GetChipModel(backend);
 
     DrawColoredText(Theme::AccentPrimary, "TRACKS & MAIN ROLE");
     ImGui::SameLine();
@@ -344,10 +346,6 @@ void MIDIWorkspacePanel::DrawTrackListPanel(Control::AppState& state, float widt
     ImGui::EndDisabled();
 
     ImGui::Separator();
-
-    int mainCh = -1;
-    int bassCh = -1;
-    MIDI::MIDIVoiceAllocator::DetectProjectChannels(project, mainCh, bassCh);
 
     for (std::size_t idx = 0; idx < project.tracks.size(); ++idx) {
         auto& track = project.tracks.at(idx);
@@ -398,8 +396,7 @@ void MIDIWorkspacePanel::DrawTrackListPanel(Control::AppState& state, float widt
         ShowTextTooltip("Solo Track");
 
         ImGui::SameLine(0.0F, 5.0F);
-        const auto effRole = MIDI::MIDIVoiceAllocator::ResolveTrackRole(
-            track.isMainTrack ? MIDI::MIDITrackRole::Melody : track.role, track.channel, mainCh, bassCh);
+        const auto effRole = session_.GetEffectiveTrackRole(idx);
         const std::string label =
             std::format("{} [Ch{}|{}] ({})", track.name, track.channel + 1, GetRoleBadgeText(effRole), track.notes.size());
         const bool isSelected = (session_.GetSelectedTrackIndex() == idx);
@@ -413,7 +410,8 @@ void MIDIWorkspacePanel::DrawTrackListPanel(Control::AppState& state, float widt
     ImGui::EndChild();
 }
 
-void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float width, float height) {
+void MIDIWorkspacePanel::DrawTrackInspectorPanel(Backend::IEmulatorBackend* backend, float uiScale, float width,
+                                                 float height) {
     if (!ImGui::BeginChild("##MIDITrackInspector", ImVec2(width, height), true)) {
         ImGui::EndChild();
         return;
@@ -431,7 +429,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
 
     const std::size_t selectedIdx = session_.GetSelectedTrackIndex();
     auto& track = project.tracks.at(selectedIdx);
-    const Hardware::SIDModel chipModel = GetChipModel(state);
+    const Hardware::SIDModel chipModel = GetChipModel(backend);
 
     if (lastSyncedTrackIdx_ != selectedIdx || lastSyncedRevision_ != session_.GetProjectRevision()) {
         trackNameBuf_.fill('\0');
@@ -444,13 +442,13 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
     DrawColoredText(Theme::AccentPrimary, "TRACK & SID INSTRUMENT BANK");
     ImGui::Separator();
 
-    ImGui::SetNextItemWidth(130.0F * state.render.uiScale);
+    ImGui::SetNextItemWidth(130.0F * uiScale);
     if (ImGui::InputText("Name", trackNameBuf_.data(), trackNameBuf_.size())) {
         track.name = trackNameBuf_.data();
     }
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(65.0F * state.render.uiScale);
+    ImGui::SetNextItemWidth(65.0F * uiScale);
     int chanOneBased = track.channel + 1;
     if (ImGui::SliderInt("Ch", &chanOneBased, 1, 16)) {
         track.channel = std::clamp(chanOneBased - 1, 0, 15);
@@ -463,7 +461,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
     ShowTextTooltip("MIDI Channel (1..16). Channel 10 is GM Percussion / SID Drum Kit.");
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(120.0F * state.render.uiScale);
+    ImGui::SetNextItemWidth(120.0F * uiScale);
     static constexpr std::array<const char*, 5> ROLE_ITEMS = {
         "Auto", "* Main Melody", "Bass", "Harmony", "Percussion (Ch10)"
     };
@@ -490,11 +488,11 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
     const auto& presets = MIDI::MIDISoundBank::GetMelodicPresets();
     const auto& drumKits = MIDI::MIDISoundBank::GetPercussionKits();
     const auto& waveOpts = MIDI::MIDISoundBank::GetWaveformOptions();
-    const auto effRole = ResolveTrackEffectiveRole(project, track);
+    const auto effRole = session_.GetEffectiveTrackRole(selectedIdx);
 
     if (track.channel != 9) {
         const std::string currentPresetLabel = MIDI::MIDISoundBank::GetProgramName(track.program);
-        ImGui::SetNextItemWidth(220.0F * state.render.uiScale);
+        ImGui::SetNextItemWidth(220.0F * uiScale);
         if (ImGui::BeginCombo("SID Preset", currentPresetLabel.c_str())) {
             for (const auto& preset : presets) {
                 const bool selected = (track.program >= preset.programStart && track.program <= preset.programEnd);
@@ -504,7 +502,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
                 if (ImGui::Selectable(itemLabel.c_str(), selected)) {
                     session_.PushUndoState();
                     track.program = preset.representativeProgram;
-                    audioEngine_.TriggerAuditionNote(state.backend.get(), track.channel, track.program, 60, 108,
+                    audioEngine_.TriggerAuditionNote(backend, track.channel, track.program, 60, 108,
                                                      track.customWaveOverride, effRole);
                 }
             }
@@ -525,7 +523,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
                 ImGui::SameLine(0.0F, 4.0F);
             }
             if (ImGui::SmallButton(DRUM_BUTTONS.at(dIdx).first)) {
-                audioEngine_.TriggerAuditionNote(state.backend.get(), 9, 0, DRUM_BUTTONS.at(dIdx).second, 115,
+                audioEngine_.TriggerAuditionNote(backend, 9, 0, DRUM_BUTTONS.at(dIdx).second, 115,
                                                  track.customWaveOverride, MIDI::MIDITrackRole::Percussion);
             }
         }
@@ -541,7 +539,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
             break;
         }
     }
-    ImGui::SetNextItemWidth(220.0F * state.render.uiScale);
+    ImGui::SetNextItemWidth(220.0F * uiScale);
     if (ImGui::BeginCombo("Waveform", currentWaveLabel.c_str())) {
         for (const auto& opt : waveOpts) {
             const bool selected = (opt.waveMask == track.customWaveOverride);
@@ -549,7 +547,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
                 session_.PushUndoState();
                 track.customWaveOverride = opt.waveMask;
                 const int previewPitch = (track.channel == 9) ? 38 : 60;
-                audioEngine_.TriggerAuditionNote(state.backend.get(), track.channel, track.program, previewPitch, 108,
+                audioEngine_.TriggerAuditionNote(backend, track.channel, track.program, previewPitch, 108,
                                                  track.customWaveOverride, effRole);
             }
         }
@@ -560,7 +558,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
     ImGui::SameLine();
     if (ImGui::SmallButton("Audition Patch")) {
         const int previewPitch = (track.channel == 9) ? 36 : 60;
-        audioEngine_.TriggerAuditionNote(state.backend.get(), track.channel, track.program, previewPitch, 110,
+        audioEngine_.TriggerAuditionNote(backend, track.channel, track.program, previewPitch, 110,
                                          track.customWaveOverride, effRole);
     }
 
@@ -568,16 +566,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
     const auto patch = MIDI::MIDISoundBank::GetInstrumentParams(
         track.program, track.channel, inspectPitch, 100, chipModel, track.customWaveOverride);
 
-    const std::uint8_t attack = (patch.attackDecay >> 4U) & 0x0FU;
-    const std::uint8_t decay = patch.attackDecay & 0x0FU;
-    const std::uint8_t sustain = (patch.effectiveSustainRelease >> 4U) & 0x0FU;
-    const std::uint8_t release = patch.effectiveSustainRelease & 0x0FU;
-    const float dutyPct = (static_cast<float>(patch.pulseWidth & 0x0FFFU) / 4095.0F) * 100.0F;
-
-    const std::string waveBadge = MIDI::MIDISoundBank::FormatWaveformMask(patch.waveMask);
-    const std::string patchLine = std::format("Wave: [{}]  ADSR: {:X}/{:X}/{:X}/{:X}  PW: 0x{:03X} ({:.1f}%)",
-                                              waveBadge, attack, decay, sustain, release, patch.pulseWidth, dutyPct);
-    DrawColoredText(Theme::AccentActive, patchLine);
+    DrawColoredText(Theme::AccentActive, MIDI::MIDISoundBank::FormatPatchSummary(patch));
 
     const auto features = MIDI::MIDISoundBank::FormatFeatureList(patch.features);
     if (!features.empty()) {
@@ -591,14 +580,14 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Control::AppState& state, float
     ImGui::EndChild();
 }
 
-void MIDIWorkspacePanel::DrawPianoRollToolbar(Control::AppState& state) {
+void MIDIWorkspacePanel::DrawPianoRollToolbar(Backend::IEmulatorBackend* backend, float uiScale) {
     auto& project = session_.GetProject();
     if (!project.tracks.empty()) {
         if (session_.GetSelectedTrackIndex() >= project.tracks.size()) {
             session_.SetSelectedTrackIndex(0);
         }
         const auto& curTrack = project.tracks.at(session_.GetSelectedTrackIndex());
-        ImGui::SetNextItemWidth(165.0F * state.render.uiScale);
+        ImGui::SetNextItemWidth(165.0F * uiScale);
         if (ImGui::BeginCombo("##ActiveTrackCombo", curTrack.name.c_str())) {
             for (std::size_t idx = 0; idx < project.tracks.size(); ++idx) {
                 const auto& trk = project.tracks.at(idx);
@@ -612,10 +601,16 @@ void MIDIWorkspacePanel::DrawPianoRollToolbar(Control::AppState& state) {
     }
 
     ImGui::SameLine();
-    ImGui::Checkbox("Ghost Notes", &pianoRollController_.ShowGhostNotes());
+    bool showGhostNotes = pianoRollController_.GetShowGhostNotes();
+    if (ImGui::Checkbox("Ghost Notes", &showGhostNotes)) {
+        pianoRollController_.SetShowGhostNotes(showGhostNotes);
+    }
 
     ImGui::SameLine();
-    ImGui::Checkbox("Color by SID Voice (V1/V2/V3)", &pianoRollController_.ColorBySidVoice());
+    bool colorBySidVoice = pianoRollController_.GetColorBySidVoice();
+    if (ImGui::Checkbox("Color by SID Voice (V1/V2/V3)", &colorBySidVoice)) {
+        pianoRollController_.SetColorBySidVoice(colorBySidVoice);
+    }
 
     ImGui::SameLine();
     ImGui::TextUnformatted("Zoom H:");
@@ -641,32 +636,17 @@ void MIDIWorkspacePanel::DrawPianoRollToolbar(Control::AppState& state) {
 
     ImGui::SameLine();
     if (ImGui::SmallButton("Clear Track") && session_.GetSelectedTrackIndex() < project.tracks.size()) {
-        session_.ClearTrackNotes(session_.GetSelectedTrackIndex(), GetChipModel(state));
+        session_.ClearTrackNotes(session_.GetSelectedTrackIndex(), GetChipModel(backend));
     }
 
-    int activeAtPlayhead = 0;
-    int culledAtPlayhead = 0;
-    const double ph = audioEngine_.GetPlayheadBeats();
-    for (const auto& trk : project.tracks) {
-        if (trk.muted) {
-            continue;
-        }
-        for (const auto& note : trk.notes) {
-            if (ph >= note.startBeat && ph < (note.startBeat + note.durationBeats)) {
-                ++activeAtPlayhead;
-                if (note.assignedSidVoice < 0) {
-                    ++culledAtPlayhead;
-                }
-            }
-        }
-    }
+    const auto voiceStats = session_.GetPlayheadVoiceStats(audioEngine_.GetPlayheadBeats());
 
     ImGui::SameLine();
-    const std::string polyBadge = std::format("SID Voices: {}/3", std::min(3, activeAtPlayhead));
-    DrawColoredText(culledAtPlayhead > 0 ? Theme::RecActive : Theme::AccentActive, polyBadge);
-    if (culledAtPlayhead > 0) {
+    const std::string polyBadge = std::format("SID Voices: {}/3", std::min(3, voiceStats.activeVoices));
+    DrawColoredText(voiceStats.culledVoices > 0 ? Theme::RecActive : Theme::AccentActive, polyBadge);
+    if (voiceStats.culledVoices > 0) {
         ImGui::SameLine();
-        DrawColoredText(Theme::RecActive, std::format("({} culled)", culledAtPlayhead));
+        DrawColoredText(Theme::RecActive, std::format("({} culled)", voiceStats.culledVoices));
     }
 
     ImGui::SameLine();
@@ -675,7 +655,7 @@ void MIDIWorkspacePanel::DrawPianoRollToolbar(Control::AppState& state) {
     DrawColoredText(Theme::TextSecondary, session_.GetStatusLog());
 }
 
-void MIDIWorkspacePanel::DrawInteractivePianoRollAndVelocity(Control::AppState& state) {
+void MIDIWorkspacePanel::DrawInteractivePianoRollAndVelocity(Backend::IEmulatorBackend* backend) {
     auto& project = session_.GetProject();
     if (project.tracks.empty()) {
         return;
@@ -701,25 +681,34 @@ void MIDIWorkspacePanel::DrawInteractivePianoRollAndVelocity(Control::AppState& 
                                ImGuiButtonFlags_MouseButtonMiddle);
     const bool canvasHovered = ImGui::IsItemHovered();
 
+    const MIDI::PianoRollAudioCallbacks audioCallbacks{
+        .setPlayheadBeats = [this](double beats) { audioEngine_.SetPlayheadBeats(beats); },
+        .triggerAuditionNote = [this, backend](int channel, int program, int pitch, int velocity,
+                                               std::uint8_t customWaveOverride, MIDI::MIDITrackRole role) {
+            audioEngine_.TriggerAuditionNote(backend, channel, program, pitch, velocity, customWaveOverride, role);
+        },
+        .releaseAuditionNote = [this, backend]() { audioEngine_.ReleaseAuditionNote(backend); },
+    };
+
     pianoRollController_.HandleWheelAndPan(layout, canvasHovered, ImGui::GetIO());
-    pianoRollController_.HandleInteraction(layout, session_, audioEngine_, state.backend.get(), canvasHovered);
-    pianoRollRenderer_.Render(ImGui::GetWindowDrawList(), pianoRollController_, layout, project,
-                              session_.GetSelectedTrackIndex(), audioEngine_.GetPlayheadBeats());
+    pianoRollController_.HandleInteraction(layout, session_, GetChipModel(backend), audioCallbacks, canvasHovered);
+    MIDI::RenderPianoRoll(ImGui::GetWindowDrawList(), pianoRollController_, layout, session_,
+                          audioEngine_.GetPlayheadBeats());
 }
 
-void MIDIWorkspacePanel::HandleKeyboardShortcuts(Control::AppState& state) {
+void MIDIWorkspacePanel::HandleKeyboardShortcuts(Backend::IEmulatorBackend* backend) {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) {
         return;
     }
 
-    const Hardware::SIDModel chipModel = GetChipModel(state);
+    const Hardware::SIDModel chipModel = GetChipModel(backend);
 
     if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
         if (audioEngine_.IsPlaying()) {
-            audioEngine_.Pause(state.backend.get());
+            audioEngine_.Pause(backend);
         } else {
-            audioEngine_.Play(state.backend.get(), session_.GetProject());
+            audioEngine_.Play(backend, session_.GetProject());
         }
     }
 
@@ -741,28 +730,29 @@ void MIDIWorkspacePanel::HandleKeyboardShortcuts(Control::AppState& state) {
     }
 }
 
-void MIDIWorkspacePanel::Draw(Control::AppState& state, Control::SessionController& session, ImVec2 workPos,
-                                ImVec2 workSize, float topSectionHeight, ImGuiWindowFlags windowFlags) {
-    EnsureInitialized(state);
+void MIDIWorkspacePanel::Draw(Backend::IEmulatorBackend* backend, Control::IDEState& ide, float uiScale,
+                              Control::RomCartridgeController& romCartridge, ImVec2 workPos, ImVec2 workSize,
+                              float topSectionHeight, ImGuiWindowFlags flags) {
+    EnsureInitialized(backend);
 
-    audioEngine_.Update(state.backend.get(), session_.GetProject(), ImGui::GetIO().DeltaTime);
-    HandleKeyboardShortcuts(state);
+    audioEngine_.Update(backend, session_.GetProject(), ImGui::GetIO().DeltaTime);
+    HandleKeyboardShortcuts(backend);
 
     const float leftWidth = workSize.x * 0.47F;
     ImGui::SetNextWindowPos(workPos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(leftWidth, topSectionHeight), ImGuiCond_Always);
-    if (ImGui::Begin("65C02 MIDI Studio — Tracks & Instruments", nullptr, windowFlags | ImGuiWindowFlags_NoMove)) {
-        DrawTopRowModeAndFileBar(state);
+    if (ImGui::Begin("65C02 MIDI Studio — Tracks & Instruments", nullptr, flags | ImGuiWindowFlags_NoMove)) {
+        DrawTopRowModeAndFileBar(backend, ide);
         ImGui::Separator();
-        DrawSecondRowTransportAndPipelineBar(state, session);
+        DrawSecondRowTransportAndPipelineBar(backend, ide, uiScale, romCartridge);
         ImGui::Separator();
 
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const float trackListW = avail.x * 0.44F;
         const float inspectorW = avail.x - trackListW - ImGui::GetStyle().ItemSpacing.x;
-        DrawTrackListPanel(state, trackListW, avail.y);
+        DrawTrackListPanel(backend, trackListW, avail.y);
         ImGui::SameLine();
-        DrawTrackInspectorPanel(state, inspectorW, avail.y);
+        DrawTrackInspectorPanel(backend, uiScale, inspectorW, avail.y);
     }
     ImGui::End();
 
@@ -770,10 +760,10 @@ void MIDIWorkspacePanel::Draw(Control::AppState& state, Control::SessionControll
     const float bottomH = workSize.y - topSectionHeight;
     ImGui::SetNextWindowPos(ImVec2(workPos.x, bottomY), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(workSize.x, bottomH), ImGuiCond_Always);
-    if (ImGui::Begin("Piano Roll & Velocity Editor", nullptr, windowFlags | ImGuiWindowFlags_NoMove)) {
-        DrawPianoRollToolbar(state);
+    if (ImGui::Begin("Piano Roll & Velocity Editor", nullptr, flags | ImGuiWindowFlags_NoMove)) {
+        DrawPianoRollToolbar(backend, uiScale);
         ImGui::Separator();
-        DrawInteractivePianoRollAndVelocity(state);
+        DrawInteractivePianoRollAndVelocity(backend);
     }
     ImGui::End();
 }

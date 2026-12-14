@@ -10,11 +10,14 @@
 #include "Frontend/GUI/MIDI/MIDIPresetRepository.h"
 #include "Frontend/GUI/MIDI/MIDIProjectSession.h"
 #include "Frontend/GUI/MIDI/PianoRollController.h"
-#include "Frontend/GUI/MIDI/PianoRollRenderer.h"
+
+namespace Backend {
+class IEmulatorBackend;
+}
 
 namespace Control {
-struct AppState;
-class SessionController;
+struct IDEState;
+class RomCartridgeController;
 }
 
 namespace GUI {
@@ -23,28 +26,29 @@ class MIDIWorkspacePanel {
 public:
     MIDIWorkspacePanel();
 
-    void Draw(Control::AppState& state, Control::SessionController& session, ImVec2 workPos, ImVec2 workSize,
-              float topSectionHeight, ImGuiWindowFlags windowFlags);
+    void Draw(Backend::IEmulatorBackend* backend, Control::IDEState& ide, float uiScale,
+              Control::RomCartridgeController& romCartridge, ImVec2 workPos, ImVec2 workSize,
+              float topSectionHeight, ImGuiWindowFlags flags);
 
-    void OpenFile(Control::AppState& state, const std::string& filePath);
+    void OpenFile(Backend::IEmulatorBackend* backend, Control::IDEState& ide, const std::string& filePath);
 
     [[nodiscard]] bool IsAudioActive() const noexcept;
 
 private:
-    void EnsureInitialized(Control::AppState& state);
-    void DrawTopRowModeAndFileBar(Control::AppState& state);
-    void DrawSecondRowTransportAndPipelineBar(Control::AppState& state, Control::SessionController& session);
-    void DrawTrackListPanel(Control::AppState& state, float width, float height);
-    void DrawTrackInspectorPanel(Control::AppState& state, float width, float height);
-    void DrawPianoRollToolbar(Control::AppState& state);
-    void DrawInteractivePianoRollAndVelocity(Control::AppState& state);
-    void HandleKeyboardShortcuts(Control::AppState& state);
+    void EnsureInitialized(Backend::IEmulatorBackend* backend);
+    void DrawTopRowModeAndFileBar(Backend::IEmulatorBackend* backend, Control::IDEState& ide);
+    void DrawSecondRowTransportAndPipelineBar(Backend::IEmulatorBackend* backend, Control::IDEState& ide,
+                                              float uiScale, Control::RomCartridgeController& romCartridge);
+    void DrawTrackListPanel(Backend::IEmulatorBackend* backend, float width, float height);
+    void DrawTrackInspectorPanel(Backend::IEmulatorBackend* backend, float uiScale, float width, float height);
+    void DrawPianoRollToolbar(Backend::IEmulatorBackend* backend, float uiScale);
+    void DrawInteractivePianoRollAndVelocity(Backend::IEmulatorBackend* backend);
+    void HandleKeyboardShortcuts(Backend::IEmulatorBackend* backend);
 
     bool initialized_ = false;
     MIDI::MIDIProjectSession session_;
     MIDI::MIDIAudioEngine audioEngine_;
     MIDI::PianoRollController pianoRollController_;
-    MIDI::PianoRollRenderer pianoRollRenderer_;
     MIDI::MIDIPresetRepository presetRepository_;
 
     std::array<char, 128> trackNameBuf_{};

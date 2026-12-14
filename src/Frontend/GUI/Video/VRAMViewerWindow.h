@@ -3,32 +3,48 @@
 #include <cstdint>
 
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
-#include "Frontend/GUI/Video/CRTFilter.h"
-#include "Hardware/Core/Bus.h"
 
 namespace Backend {
 class IEmulatorBackend;
 }  // namespace Backend
 
 namespace Control {
-struct AppState;
+struct CRTParams;
+struct EmulationState;
+struct RenderState;
+struct ROMState;
 }  // namespace Control
 
 namespace GUI {
 
+class VideoRenderSurface;
+
 class VRAMViewerPanel {
 public:
-    ~VRAMViewerPanel();
+    void UpdateVideoFrame(Backend::IEmulatorBackend* backend,
+                          const Control::EmulationState& emulation,
+                          const Control::CRTParams& crt,
+                          Control::RenderState& render,
+                          VideoRenderSurface& surface);
 
-    void Draw(Control::AppState& state, const WindowSlot& slot);
-    void ForceRefresh(Control::AppState& state);
+    void Draw(Backend::IEmulatorBackend* backend,
+              const Control::ROMState& rom,
+              const Control::EmulationState& emulation,
+              Control::RenderState& render,
+              VideoRenderSurface& surface,
+              const WindowSlot& slot);
 
 private:
-    void EnsureGPUResources(Control::AppState& state);
-    void ReleaseGPUResources(Control::AppState& state);
-    void DrawControls(Control::AppState& state);
+    void DrawControls(Backend::IEmulatorBackend* backend,
+                      const Control::ROMState& rom,
+                      const Control::EmulationState& emulation,
+                      Control::RenderState& render,
+                      VideoRenderSurface& surface);
+    void ExportVRAMBMP(const VideoRenderSurface& surface);
 
-    CRTFilter crtFilter_;
+    Backend::IEmulatorBackend* latestBackend_ = nullptr;
+    bool rasterBeamEnabled_ = false;
+    bool anyCrtFilters_ = false;
 
     int selectedPixelX_ = -1;
     int selectedPixelY_ = -1;

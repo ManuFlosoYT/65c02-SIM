@@ -69,6 +69,14 @@ struct WaveformOption {
     std::uint8_t waveMask = 0;
 };
 
+struct DecodedPatchInfo {
+    std::uint8_t attack = 0;
+    std::uint8_t decay = 0;
+    std::uint8_t sustain = 0;
+    std::uint8_t release = 0;
+    float pulseDutyPct = 0.0F;
+};
+
 class MIDISoundBank {
    public:
     static void EnsureLoaded();
@@ -86,6 +94,8 @@ class MIDISoundBank {
     static std::string GetPercussionNoteName(int note);
     static std::string FormatWaveformMask(std::uint8_t waveMask);
     static std::vector<std::string> FormatFeatureList(std::uint32_t features);
+    [[nodiscard]] static DecodedPatchInfo DecodePatchInfo(const SIDPatchParams& patch) noexcept;
+    [[nodiscard]] static std::string FormatPatchSummary(const SIDPatchParams& patch);
 };
 
 }  // namespace GUI::MIDI

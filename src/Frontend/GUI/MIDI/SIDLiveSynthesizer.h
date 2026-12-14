@@ -92,6 +92,20 @@ class SIDLiveSynthesizer {
     void DisengageModulation(Hardware::SID& sid, int slaveIdx);
     void UpdateFilterRouting(Hardware::SID& sid);
 
+    void ConfigureVoiceModulation(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx, int channel,
+                                  int program, int note, std::uint32_t features,
+                                  std::uint8_t customWaveOverride);
+    void ProgramVoiceOscillatorAndEnv(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx, int note,
+                                      const SIDPatchParams& params, std::uint8_t effectiveSr,
+                                      std::uint8_t effWave, bool wantsTest);
+    void ConfigureVoiceFilter(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx, int velocity,
+                              std::uint32_t features);
+
+    bool AdvanceReleasedVoice(Hardware::SID& sid, ActiveSIDVoice& v, double stepSec);
+    void StepVoicePitchAndModulation(Hardware::SID& sid, ActiveSIDVoice& v, double stepSec,
+                                     int mainChannel);
+    void StepFilterEnvelopeAndLFO(Hardware::SID& sid);
+
     std::array<ActiveSIDVoice, 3> voices_{{{.index = 0}, {.index = 1}, {.index = 2}}};
     std::array<int, 25> sidRegCache_{
         {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};

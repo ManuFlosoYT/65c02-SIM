@@ -1,59 +1,48 @@
 #include "Frontend/GUI/PopupManager.h"
 
 #include <imgui.h>
+
 #include <format>
 #include <string>
 
-#include "Frontend/Control/AppState.h"
-#include "Frontend/Control/SessionController.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/RomCartridgeController.h"
+#include "Frontend/Control/StorageScriptController.h"
+#include "Frontend/Control/UIModalState.h"
+#include "Frontend/GUI/BackendErrorPopup.h"
+#include "Frontend/GUI/SDKBrowserPopup.h"
+#include "Frontend/GUI/SDKUpdatePopup.h"
+#include "Frontend/GUI/UpdatePopup.h"
+#include "Frontend/Platform/PlatformCapabilities.h"
 #include "Hardware/Core/Emulator/SavestateManager.h"
 
 namespace GUI::PopupManager {
 
 namespace {
 
-void DrawROMAndStatePopups(Control::AppState& state) {
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+constexpr ImGuiWindowFlags kAutoResizeModalFlags =
+    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
 
-    if (state.popups.showErrorLoadingRom &&
-        (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("ErrorLoadingROM"))) {
-        ImGui::OpenPopup("ErrorLoadingROM");
-        state.popups.showErrorLoadingRom = false;
-    }
-
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("ErrorLoadingROM", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        ImGui::TextUnformatted("Error loading ROM. Please check the file.");
+void DrawSimpleOkModal(const char* popupId, bool& triggerFlag, const char* message) {
+    OpenModalIfIdle(popupId, triggerFlag);
+    DrawCenteredModal(popupId, kAutoResizeModalFlags, [message]() {
+        ImGui::TextUnformatted(message);
         if (ImGui::Button("OK", ImVec2(120, 0))) {
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
+}
 
-    if (state.popups.showErrorSavingState &&
-        (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("ErrorSavingState"))) {
-        ImGui::OpenPopup("ErrorSavingState");
-        state.popups.showErrorSavingState = false;
-    }
+void DrawROMAndStatePopups(const Backend::IEmulatorBackend* backend, Control::PopupState& popups) {
+    DrawSimpleOkModal("ErrorLoadingROM", popups.showErrorLoadingRom,
+                      "Error loading ROM. Please check the file.");
+    DrawSimpleOkModal("ErrorSavingState", popups.showErrorSavingState,
+                      "Error saving state. Please check your permissions.");
 
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("ErrorSavingState", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        ImGui::TextUnformatted("Error saving state. Please check your permissions.");
-        if (ImGui::Button("OK", ImVec2(120, 0))) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-
-    if (state.popups.showSavestateFeedback &&
-        (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("SavestateFeedback"))) {
-        ImGui::OpenPopup("SavestateFeedback");
-        state.popups.showSavestateFeedback = false;
-    }
-
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("SavestateFeedback", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        auto result = state.backend ? state.backend->GetLastLoadResult() : Core::SavestateLoadResult::GenericError;
+    OpenModalIfIdle("SavestateFeedback", popups.showSavestateFeedback);
+    DrawCenteredModal("SavestateFeedback", kAutoResizeModalFlags, [backend]() {
+        const auto result =
+            backend != nullptr ? backend->GetLastLoadResult() : Core::SavestateLoadResult::GenericError;
         if (result == Core::SavestateLoadResult::VersionMismatch || result == Core::SavestateLoadResult::HashMismatch) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 1.0F, 0.0F, 1.0F));
             ImGui::TextUnformatted("Warning: Savestate compatibility issue");
@@ -61,7 +50,7 @@ void DrawROMAndStatePopups(Control::AppState& state) {
             if (result == Core::SavestateLoadResult::VersionMismatch) {
                 ImGui::TextUnformatted("Version mismatch detected:");
                 ImGui::Bullet();
-                std::string savedVer = state.backend ? state.backend->GetLastLoadVersion() : "unknown";
+                const std::string savedVer = backend != nullptr ? backend->GetLastLoadVersion() : "unknown";
                 ImGui::TextUnformatted(std::format("Saved: {}", savedVer).c_str());
                 ImGui::Bullet();
                 ImGui::TextUnformatted(std::format("Current: {}", PROJECT_VERSION).c_str());
@@ -83,40 +72,25 @@ void DrawROMAndStatePopups(Control::AppState& state) {
         }
 
         ImGui::Spacing();
-        ImGui::SetNextWindowSize(ImVec2(120.0F * state.render.uiScale, 0));
         if (ImGui::Button("OK", ImVec2(120, 0))) {
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
 }
 
-void DrawSDCardPopups(Control::AppState& state, Control::SessionController& session) {
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-
-    if (state.popups.sdCardDisabled && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("SD Card Disabled"))) {
-        ImGui::OpenPopup("SD Card Disabled");
-        state.popups.sdCardDisabled = false;
-    }
-
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("SD Card Disabled", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+void DrawSDCardPopups(Control::PopupState& popups, Control::StorageScriptController& storage) {
+    OpenModalIfIdle("SD Card Disabled", popups.sdCardDisabled);
+    DrawCenteredModal("SD Card Disabled", kAutoResizeModalFlags, []() {
         ImGui::TextUnformatted("The SD Card device is currently disabled in the Memory Layout.");
         ImGui::TextUnformatted("Please enable it in the Memory Layout (Debugger -> Memory Layout) to use it.");
         ImGui::Spacing();
         if (ImGui::Button("OK", ImVec2(120, 0))) {
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
 
-    if (state.popups.sdCardWebWarning && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("SD Card Web Warning"))) {
-        ImGui::OpenPopup("SD Card Web Warning");
-        state.popups.sdCardWebWarning = false;
-    }
-
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("SD Card Web Warning", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+    OpenModalIfIdle("SD Card Web Warning", popups.sdCardWebWarning);
+    DrawCenteredModal("SD Card Web Warning", kAutoResizeModalFlags, []() {
         ImGui::TextUnformatted("SD Card Mounted (Web Port)");
         ImGui::Separator();
         ImGui::TextUnformatted("Due to browser security limitations, changes made to the SD card");
@@ -128,54 +102,42 @@ void DrawSDCardPopups(Control::AppState& state, Control::SessionController& sess
         if (ImGui::Button("I Understand", ImVec2(120, 0))) {
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
 
-    if (state.popups.sdCardMountSentinelWarning && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("SD Folder Deletion Warning"))) {
-        ImGui::OpenPopup("SD Folder Deletion Warning");
-        state.popups.sdCardMountSentinelWarning = false;
-    }
-
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("SD Folder Deletion Warning", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+    OpenModalIfIdle("SD Folder Deletion Warning", popups.sdCardMountSentinelWarning);
+    DrawCenteredModal("SD Folder Deletion Warning", kAutoResizeModalFlags, [&popups, &storage]() {
         ImGui::TextUnformatted("The sentinel file '.65C02_SIM_mount' was not found in:");
-        ImGui::TextUnformatted(state.popups.sdCardPendingMountFolder.c_str());
+        ImGui::TextUnformatted(popups.sdCardPendingMountFolder.c_str());
         ImGui::Spacing();
         ImGui::TextUnformatted("Without this file, file deletions on the host will be restricted to prevent accidental data loss.");
         ImGui::Spacing();
         if (ImGui::Button("Create .65C02_SIM_mount & Allow Deletion")) {
-            session.ConfirmMountFolder(true);
+            storage.ConfirmMountFolder(true);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Mount with Deletions Restricted")) {
-            session.ConfirmMountFolder(false);
+            storage.ConfirmMountFolder(false);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) {
-            state.popups.sdCardPendingMountFolder.clear();
+            popups.sdCardPendingMountFolder.clear();
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
 }
 
-void DrawCartridgePopups(Control::AppState& state, Control::SessionController& session) {
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    if (state.popups.showCartridgeLoaded && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("Cartridge Loaded"))) {
-        ImGui::OpenPopup("Cartridge Loaded");
-        state.popups.showCartridgeLoaded = false;
-    }
-
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-
-    if (ImGui::BeginPopupModal("Cartridge Loaded", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        if (state.backend && state.backend->GetCartridge().loaded) {
-            const auto& cart = state.backend->GetCartridge();
-            std::string nameLine = "Name: " + cart.metadata.name;
-            std::string authorLine = "Author: " + cart.metadata.author;
-            std::string versionLine = "Version: " + cart.metadata.version;
+void DrawCartridgePopups(const Backend::IEmulatorBackend* backend,
+                         Control::PopupState& popups,
+                         Control::RomCartridgeController& romCartridge) {
+    OpenModalIfIdle("Cartridge Loaded", popups.showCartridgeLoaded);
+    DrawCenteredModal("Cartridge Loaded", kAutoResizeModalFlags, [backend]() {
+        if (backend != nullptr && backend->GetCartridge().loaded) {
+            const auto& cart = backend->GetCartridge();
+            const std::string nameLine = "Name: " + cart.metadata.name;
+            const std::string authorLine = "Author: " + cart.metadata.author;
+            const std::string versionLine = "Version: " + cart.metadata.version;
             ImGui::TextUnformatted(nameLine.c_str());
             ImGui::TextUnformatted(authorLine.c_str());
             ImGui::TextUnformatted(versionLine.c_str());
@@ -186,47 +148,41 @@ void DrawCartridgePopups(Control::AppState& state, Control::SessionController& s
         if (ImGui::Button("OK", ImVec2(120, 0))) {
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
 
-    if (state.popups.showCartridgeSavePrompt && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("Save SD Card Changes?###CartridgeSDSavePrompt"))) {
-        ImGui::OpenPopup("Save SD Card Changes?###CartridgeSDSavePrompt");
-        state.popups.showCartridgeSavePrompt = false;
-    }
-
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("Save SD Card Changes?###CartridgeSDSavePrompt", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+    OpenModalIfIdle("Save SD Card Changes?###CartridgeSDSavePrompt", popups.showCartridgeSavePrompt);
+    DrawCenteredModal("Save SD Card Changes?###CartridgeSDSavePrompt", kAutoResizeModalFlags, [&popups, &romCartridge]() {
         ImGui::TextUnformatted("The SD card data in the cartridge has been modified.");
         ImGui::TextUnformatted("Do you want to save changes back to the cartridge (.65c)?");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        float availWidth = ImGui::GetContentRegionAvail().x;
-        float spacing = ImGui::GetStyle().ItemSpacing.x;
-        float btnWidth = (availWidth - spacing * 2.0F) / 3.0F;
+        const float availWidth = ImGui::GetContentRegionAvail().x;
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float btnWidth = (availWidth - spacing * 2.0F) / 3.0F;
 
         if (ImGui::Button("Save", ImVec2(btnWidth, 0))) {
-            session.ConfirmCartridgeAction(true);
+            romCartridge.ConfirmCartridgeAction(true);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Don't Save", ImVec2(btnWidth, 0))) {
-            session.ConfirmCartridgeAction(false);
+            romCartridge.ConfirmCartridgeAction(false);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(btnWidth, 0))) {
-            state.popups.pendingCartridgeAction = Control::PendingCartridgeAction::None;
+            popups.pendingCartridgeAction = Control::PendingCartridgeAction::None;
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
 }
 
-void DrawBackendFrozenPopup(Control::AppState& state, Control::SessionController& session) {
-    if (!state.popups.backendFrozen) {
+void DrawBackendFrozenPopup(Control::PopupState& popups,
+                            Control::RomCartridgeController& romCartridge,
+                            float uiScale) {
+    if (!popups.backendFrozen) {
         return;
     }
 
@@ -235,10 +191,7 @@ void DrawBackendFrozenPopup(Control::AppState& state, Control::SessionController
         ImGui::OpenPopup(popupId);
     }
 
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-
-    if (ImGui::BeginPopupModal(popupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+    DrawCenteredModal(popupId, kAutoResizeModalFlags, [&popups, &romCartridge, uiScale]() {
         ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "The emulator backend has frozen.");
         ImGui::Spacing();
         ImGui::TextUnformatted("The emulator should be running, but no cycles have been emitted for 5 seconds.");
@@ -247,28 +200,32 @@ void DrawBackendFrozenPopup(Control::AppState& state, Control::SessionController
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (ImGui::Button("Restart Backend", ImVec2(140.0F * state.render.uiScale, 0.0F))) {
-            state.popups.ResetWatchdog();
-            session.ExecuteReset();
+        if (ImGui::Button("Restart Backend", ImVec2(140.0F * uiScale, 0.0F))) {
+            popups.ResetWatchdog();
+            romCartridge.ExecuteReset();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Ignore", ImVec2(120.0F * state.render.uiScale, 0.0F))) {
-            state.popups.ResetWatchdog();
+        if (ImGui::Button("Ignore", ImVec2(120.0F * uiScale, 0.0F))) {
+            popups.ResetWatchdog();
             ImGui::CloseCurrentPopup();
         }
-
-        ImGui::EndPopup();
-    }
+    });
 }
 
 }  // namespace
 
-void Draw(Control::AppState& state, Control::SessionController& session) {
-    DrawROMAndStatePopups(state);
-    DrawSDCardPopups(state, session);
-    DrawCartridgePopups(state, session);
-    DrawBackendFrozenPopup(state, session);
+void DrawModals(ModalContext& ctx) {
+    DrawROMAndStatePopups(ctx.backend, ctx.popups);
+    DrawSDCardPopups(ctx.popups, ctx.storage);
+    DrawCartridgePopups(ctx.backend, ctx.popups, ctx.romCartridge);
+    DrawBackendFrozenPopup(ctx.popups, ctx.romCartridge, ctx.uiScale);
+    DrawBackendErrorPopup(ctx.backendError, ctx.lifecycle, ctx.cachedSidSampleRate, ctx.uiScale, ctx.requestExit);
+    DrawUpdatePopup(ctx.update);
+    if (Frontend::Platform::SupportsSDKUpdates()) {
+        DrawSDKUpdatePopup(ctx.sdk);
+    }
+    DrawSDKBrowserPopup(ctx.sdk, ctx.romCartridge);
 }
 
 }  // namespace GUI::PopupManager

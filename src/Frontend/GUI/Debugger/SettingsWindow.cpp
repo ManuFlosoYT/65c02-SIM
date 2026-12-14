@@ -4,33 +4,30 @@
 
 #include <array>
 #include <chrono>
-#include <ctime>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <sstream>
+#include <format>
 #include <string>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
-#include "Frontend/Control/AppState.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/CRTParams.h"
+#include "Frontend/Control/CartridgeExporter.h"
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/Control/SDUtils.h"
-#include "Frontend/Control/SessionController.h"
 #include "Frontend/Control/SettingsController.h"
+#include "Frontend/Control/StorageScriptController.h"
+#include "Frontend/Control/UIModalState.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
+#include "Frontend/Platform/PlatformInput.h"
 #include "Frontend/Platform/PlatformUtils.h"
 #include "Hardware/Core/Logger.h"
 
-using namespace Control;
-using namespace Hardware;
-
 namespace GUI {
 
-void SettingsPanel::ExportCartridgeToUrl(const SettingsController& settings, const std::string& manifestStr) {
-    if (auto url = settings.BuildCartridgeShareUrl(manifestStr)) {
+void SettingsPanel::ExportCartridgeToUrl(DebuggerContext& ctx, const std::string& manifestStr) {
+    if (auto url = Control::CartridgeExporter::BuildCartridgeShareUrl(ctx.backend, ctx.rom, manifestStr)) {
         Frontend::Platform::SetClipboardText(*url);
         Frontend::Platform::OpenURL(*url);
         Core::Logger::Info("URL copied to clipboard: {}", *url);
@@ -40,12 +37,11 @@ void SettingsPanel::ExportCartridgeToUrl(const SettingsController& settings, con
 }
 
 void SettingsPanel::DrawEmulationSettings(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
     ImGui::SeparatorText("Emulation");
-    const bool cycleOverridden = state.backend->GetCartridge().config.cycleAccurate.has_value();
+    const bool cycleOverridden = ctx.backend->GetCartridge().config.cycleAccurate.has_value();
     ImGui::BeginDisabled(cycleOverridden);
-    if (ImGui::Checkbox("Cycle-Accurate", &state.emulation.cycleAccurate)) {
-        state.backend->SetCycleAccurate(state.emulation.cycleAccurate);
+    if (ImGui::Checkbox("Cycle-Accurate", &ctx.emulation.cycleAccurate)) {
+        ctx.settings.SetCycleAccurate(ctx.emulation.cycleAccurate);
     }
     ImGui::EndDisabled();
     if (cycleOverridden && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -55,7 +51,7 @@ void SettingsPanel::DrawEmulationSettings(DebuggerContext& ctx) {
         }
     }
 
-    ImGui::Checkbox("Force load savestate", &state.emulation.forceLoadSaveState);
+    ImGui::Checkbox("Force load savestate", &ctx.emulation.forceLoadSaveState);
     if (!Frontend::Platform::SupportsAutoReload()) {
         bool dummyAutoReload = false;
         ImGui::BeginDisabled(true);
@@ -67,38 +63,34 @@ void SettingsPanel::DrawEmulationSettings(DebuggerContext& ctx) {
                 ImGui::EndTooltip();
             }
         }
-    } else if (ImGui::Checkbox("Auto-Reload Bin", &state.emulation.autoReload)) {
-        state.backend->SetAutoReload(state.emulation.autoReload);
+    } else if (ImGui::Checkbox("Auto-Reload Bin", &ctx.emulation.autoReload)) {
+        ctx.settings.SetAutoReload(ctx.emulation.autoReload);
     }
 
-    if (ImGui::Checkbox("Random SD Read Latency", &state.emulation.sdLatencyEnabled)) {
-        ctx.settings.MutateSDCardSafely([&state](SDCard& sd) {
-            sd.SetReadLatencyEnabled(state.emulation.sdLatencyEnabled);
-        });
+    if (ImGui::Checkbox("Random SD Read Latency", &ctx.emulation.sdLatencyEnabled)) {
+        ctx.settings.SetSDLatencyEnabled(ctx.emulation.sdLatencyEnabled);
     }
-    if (ImGui::Checkbox("Random RAM at Power-On", &state.emulation.ramPowerOnPattern)) {
-        state.backend->GetRAM().SetPowerOnPattern(state.emulation.ramPowerOnPattern);
+    if (ImGui::Checkbox("Random RAM at Power-On", &ctx.emulation.ramPowerOnPattern)) {
+        ctx.settings.SetRamPowerOnPattern(ctx.emulation.ramPowerOnPattern);
     }
     ImGui::SetItemTooltip("Fills RAM with random bytes on next Reset to catch uninitialized variables.");
-    ImGui::Checkbox("Phase Trigger (Wave Stabilization)", &state.emulation.sidPhaseTrigger);
+    ImGui::Checkbox("Phase Trigger (Wave Stabilization)", &ctx.emulation.sidPhaseTrigger);
     ImGui::SetItemTooltip("Locks voice preview waveform to phase reset/zero-crossing to keep waves static for observing Pulse Width (PW) changes.");
-    ImGui::Checkbox("SID ADSR Bug Warning", &state.emulation.sidADSRWarning);
+    ImGui::Checkbox("SID ADSR Bug Warning", &ctx.emulation.sidADSRWarning);
     ImGui::SetItemTooltip("Displays a warning indicator in the SID Viewer when rapid Gate transitions cause an ADSR delay bug.");
-    ImGui::Checkbox("VRAM Pixel Inspector", &state.emulation.vramPixelInspector);
+    ImGui::Checkbox("VRAM Pixel Inspector", &ctx.emulation.vramPixelInspector);
     ImGui::SetItemTooltip("Enables tooltip inspection and pixel locking on click in the VRAM Viewer.");
 }
 
 void SettingsPanel::DrawScriptingSettings(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
     ImGui::SeparatorText("Scripting");
 
-    if (state.script.loaded) {
+    if (ctx.script.loaded) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0F, 1.0F, 0.0F, 1.0F));
         ImGui::TextUnformatted("Script Loaded & Running");
         ImGui::PopStyleColor();
         if (ImGui::Button("Stop Script", ImVec2(-FLT_MIN, 0))) {
-            state.backend->GetScriptEngine().Stop();
-            state.script.loaded = false;
+            ctx.storage.StopScript();
         }
     } else {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.0F, 0.0F, 1.0F));
@@ -115,11 +107,11 @@ void SettingsPanel::DrawScriptingSettings(DebuggerContext& ctx) {
                     .nativeFilters = ".s65",
                     .webAccept = ".s65",
                 },
-                [&session = ctx.session](const Frontend::Platform::PickedFile& picked) {
+                [&storage = ctx.storage](const Frontend::Platform::PickedFile& picked) {
                     if (picked.isInMemory) {
-                        session.LoadScriptFromMemory(picked.pathOrName, picked.bytes);
+                        storage.LoadScriptFromMemory(picked.pathOrName, picked.bytes);
                     } else {
-                        session.LoadScript(picked.pathOrName);
+                        storage.LoadScript(picked.pathOrName);
                     }
                 });
         }
@@ -134,28 +126,27 @@ void SettingsPanel::DrawScriptingSettings(DebuggerContext& ctx) {
 }
 
 void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
     ImGui::SeparatorText("Storage (SD Card)");
 
-    const bool cartridgeHasSD = !state.backend->GetCartridge().sdCardPath.empty();
-    const bool sdMounted = state.backend->GetSDCard().IsMounted();
-    if (sdMounted) {
-        if (state.backend->GetSDCard().IsFolderMount()) {
+    const bool cartridgeHasSD = !ctx.backend->GetCartridge().sdCardPath.empty();
+    const auto& sdCard = ctx.backend->GetSDCard();
+    if (sdCard.IsMounted()) {
+        if (sdCard.IsFolderMount()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0F, 1.0F, 0.0F, 1.0F));
             ImGui::TextUnformatted("SD Host Folder Mounted");
             ImGui::PopStyleColor();
-            ImGui::Text("Path: %s", state.backend->GetSDCard().GetMountedPath().c_str());
-            if (state.backend->GetSDCard().IsDeletionAllowed()) {
+            ImGui::Text("Path: %s", sdCard.GetMountedPath().c_str());
+            if (sdCard.IsDeletionAllowed()) {
                 ImGui::TextUnformatted("Host Deletions: Allowed");
             } else {
                 ImGui::TextUnformatted("Host Deletions: Restricted");
             }
             if (ImGui::Button("Sync Folder", ImVec2(ImGui::GetContentRegionAvail().x * 0.5F, 0))) {
-                ctx.settings.MutateSDCardSafely([](SDCard& sd) { sd.SyncFromHost(); });
+                ctx.storage.MutateSDCardSafely([](Hardware::SDCard& sd) { sd.SyncFromHost(); });
             }
             ImGui::SameLine();
             if (ImGui::Button("Unmount SD Card", ImVec2(-FLT_MIN, 0))) {
-                ctx.settings.MutateSDCardSafely([](SDCard& sd) { sd.Unmount(); });
+                ctx.storage.MutateSDCardSafely([](Hardware::SDCard& sd) { sd.Unmount(); });
             }
         } else {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0F, 1.0F, 0.0F, 1.0F));
@@ -163,24 +154,18 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
             ImGui::PopStyleColor();
             if (!Frontend::Platform::SupportsLocalFilesystem()) {
                 if (ImGui::Button("Save Changes", ImVec2(ImGui::GetContentRegionAvail().x * 0.5F, 0))) {
-                    const std::string path = state.backend->GetSDCard().GetMountedPath();
-                    if (!path.empty()) {
-                        std::ifstream ifs(path, std::ios::binary);
-                        if (ifs.is_open()) {
-                            std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(ifs)),
-                                                        std::istreambuf_iterator<char>());
-                            const std::string filename = std::filesystem::path(path).filename().string();
-                            Frontend::Platform::DownloadBytes(filename, buffer);
-                        }
+                    std::string filename;
+                    if (auto bytes = ctx.storage.ReadMountedSDImageBytes(filename)) {
+                        Frontend::Platform::DownloadBytes(filename, *bytes);
                     }
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Unmount", ImVec2(-FLT_MIN, 0))) {
-                    ctx.settings.MutateSDCardSafely([](SDCard& sd) { sd.Unmount(); });
+                    ctx.storage.MutateSDCardSafely([](Hardware::SDCard& sd) { sd.Unmount(); });
                 }
             } else {
                 if (ImGui::Button("Unmount SD Card", ImVec2(-FLT_MIN, 0))) {
-                    ctx.settings.MutateSDCardSafely([](SDCard& sd) { sd.Unmount(); });
+                    ctx.storage.MutateSDCardSafely([](Hardware::SDCard& sd) { sd.Unmount(); });
                 }
             }
         }
@@ -198,13 +183,13 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
                         .nativeFilters = ".img",
                         .showOverwriteConfirmation = true,
                     },
-                    [&session = ctx.session](const std::string& path) {
-                        session.CreateAndMountSDImage(path, false);
+                    [&storage = ctx.storage](const std::string& path) {
+                        storage.CreateAndMountSDImage(path, false);
                     });
             } else {
-                ctx.session.CreateAndMountSDImage("temp.img", true);
-                if (Control::IsSDCardEnabled(state)) {
-                    state.popups.sdCardWebWarning = true;
+                ctx.storage.CreateAndMountSDImage("temp.img", true);
+                if (Control::IsSDCardEnabled(ctx.backend)) {
+                    ctx.popups.sdCardWebWarning = true;
                 }
             }
         }
@@ -217,11 +202,11 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
                     .nativeFilters = ".img",
                     .webAccept = ".img",
                 },
-                [&session = ctx.session](const Frontend::Platform::PickedFile& picked) {
+                [&storage = ctx.storage](const Frontend::Platform::PickedFile& picked) {
                     if (picked.isInMemory) {
-                        session.MountSDImageFromMemory(picked.pathOrName, picked.bytes);
+                        storage.MountSDImageFromMemory(picked.pathOrName, picked.bytes);
                     } else {
-                        session.MountSDImage(picked.pathOrName);
+                        storage.MountSDImage(picked.pathOrName);
                     }
                 });
         }
@@ -232,8 +217,8 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
                         .key = "MountFolderDlgKey",
                         .title = "Mount Host Folder",
                     },
-                    [&session = ctx.session](const std::string& folderPath) {
-                        session.RequestMountFolder(folderPath);
+                    [&storage = ctx.storage](const std::string& folderPath) {
+                        storage.RequestMountFolder(folderPath);
                     });
             }
         }
@@ -248,29 +233,16 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
 }
 
 void SettingsPanel::DrawSaveStateSettings(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
     ImGui::SeparatorText("Save States");
 
     if (ImGui::Button("Save State", ImVec2(ImGui::GetContentRegionAvail().x * 0.5F, 0))) {
         if (Frontend::Platform::SupportsLocalFilesystem()) {
             std::string binName = "unknown";
-            if (!state.rom.bin.empty()) {
-                binName = std::filesystem::path(state.rom.bin).stem().string();
+            if (!ctx.rom.bin.empty()) {
+                binName = std::filesystem::path(ctx.rom.bin).stem().string();
             }
-            const auto now = std::chrono::system_clock::now();
-            const std::time_t timeValue = std::chrono::system_clock::to_time_t(now);
-            std::tm* timeStruct = std::localtime(&timeValue);
-            std::string dateOutput = "00000000_000000";
-            if (timeStruct != nullptr) {
-                std::ostringstream dateStr;
-                dateStr << (timeStruct->tm_year + 1900) << (timeStruct->tm_mon + 1 < 10 ? "0" : "")
-                        << (timeStruct->tm_mon + 1) << (timeStruct->tm_mday < 10 ? "0" : "") << timeStruct->tm_mday
-                        << "_" << (timeStruct->tm_hour < 10 ? "0" : "") << timeStruct->tm_hour
-                        << (timeStruct->tm_min < 10 ? "0" : "") << timeStruct->tm_min
-                        << (timeStruct->tm_sec < 10 ? "0" : "") << timeStruct->tm_sec;
-                dateOutput = dateStr.str();
-            }
-            const std::string defaultName = "SIM65C02SST_" + binName + "_" + dateOutput;
+            const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+            const std::string defaultName = std::format("SIM65C02SST_{}_{:%Y%m%d_%H%M%S}", binName, now);
             Frontend::Platform::SaveFile(
                 {
                     .key = "SaveStateDlgKey",
@@ -278,13 +250,11 @@ void SettingsPanel::DrawSaveStateSettings(DebuggerContext& ctx) {
                     .nativeFilters = ".savestate",
                     .defaultFileName = defaultName,
                 },
-                [&session = ctx.session](const std::string& path) { session.SaveState(path); });
+                [&storage = ctx.storage](const std::string& path) { storage.SaveState(path); });
         } else {
-            const std::string tempPath = "/tmp/save.savestate";
-            if (ctx.session.SaveState(tempPath)) {
-                std::ifstream ifs(tempPath, std::ios::binary);
-                std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-                Frontend::Platform::DownloadBytes("emulator_state.savestate", buffer);
+            std::string filename;
+            if (auto bytes = ctx.storage.ExportSavestateBytes(filename)) {
+                Frontend::Platform::DownloadBytes(filename, *bytes);
             }
         }
     }
@@ -297,84 +267,72 @@ void SettingsPanel::DrawSaveStateSettings(DebuggerContext& ctx) {
                 .nativeFilters = ".savestate",
                 .webAccept = ".savestate",
             },
-            [&session = ctx.session](const Frontend::Platform::PickedFile& picked) {
+            [&storage = ctx.storage](const Frontend::Platform::PickedFile& picked) {
                 if (picked.isInMemory) {
-                    session.LoadSavestateFromMemory(picked.bytes, "/tmp/" + picked.pathOrName);
+                    storage.LoadSavestateFromMemory(picked.bytes, picked.pathOrName);
                 } else {
-                    session.LoadState(picked.pathOrName);
+                    storage.LoadState(picked.pathOrName);
                 }
             });
     }
 }
 
 void SettingsPanel::DrawCRTSettingsPart1(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
     ImGui::SeparatorText("Visuals (CRT Part 1)");
-    auto setCRTAll = [&](bool val) {
-        state.crt.scanlines = state.crt.interlacing = state.crt.curvature = state.crt.chromatic = state.crt.blur =
-            state.crt.shadowMask = state.crt.vignette = state.crt.cornerRounding = state.crt.glassGlare =
-                state.crt.colorBleeding = state.crt.noise = state.crt.vsyncJitter = state.crt.phosphorDecay =
-                    state.crt.bloom = state.crt.ghosting = state.crt.halation = state.crt.moire =
-                        state.crt.sharpPixels = state.crt.humBar = val;
-        state.crt.monitorType = CRTMonitorType::RGB;
-        state.crt.gamma = val ? 2.75F : 2.2F;
-    };
     if (ImGui::Button("All On", ImVec2(ImGui::GetContentRegionAvail().x * 0.5F, 0))) {
-        setCRTAll(true);
+        ctx.settings.SetAllCRTFilters(true);
     }
     ImGui::SameLine();
     if (ImGui::Button("All Off", ImVec2(-FLT_MIN, 0))) {
-        setCRTAll(false);
+        ctx.settings.SetAllCRTFilters(false);
     }
     ImGui::TextUnformatted("Essentials");
-    ImGui::Checkbox("Scanlines", &state.crt.scanlines);
-    ImGui::Checkbox("Interlacing", &state.crt.interlacing);
-    ImGui::Checkbox("Screen Curvature", &state.crt.curvature);
-    ImGui::Checkbox("Chromatic Aberration", &state.crt.chromatic);
-    ImGui::Checkbox("Phosphor Blur", &state.crt.blur);
+    ImGui::Checkbox("Scanlines", &ctx.crt.scanlines);
+    ImGui::Checkbox("Interlacing", &ctx.crt.interlacing);
+    ImGui::Checkbox("Screen Curvature", &ctx.crt.curvature);
+    ImGui::Checkbox("Chromatic Aberration", &ctx.crt.chromatic);
+    ImGui::Checkbox("Phosphor Blur", &ctx.crt.blur);
     ImGui::Spacing();
     ImGui::TextUnformatted("Screen Physicality");
-    ImGui::Checkbox("Shadow Mask", &state.crt.shadowMask);
-    ImGui::Checkbox("Vignette", &state.crt.vignette);
-    ImGui::Checkbox("Corner Rounding", &state.crt.cornerRounding);
-    ImGui::Checkbox("Glass Glare", &state.crt.glassGlare);
+    ImGui::Checkbox("Shadow Mask", &ctx.crt.shadowMask);
+    ImGui::Checkbox("Vignette", &ctx.crt.vignette);
+    ImGui::Checkbox("Corner Rounding", &ctx.crt.cornerRounding);
+    ImGui::Checkbox("Glass Glare", &ctx.crt.glassGlare);
 }
 
 void SettingsPanel::DrawCRTSettingsPart2(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
     ImGui::SeparatorText("Visuals (CRT Part 2)");
     ImGui::TextUnformatted("Signal & Analog");
-    ImGui::Checkbox("Color Bleeding", &state.crt.colorBleeding);
-    ImGui::Checkbox("RF Noise", &state.crt.noise);
-    ImGui::Checkbox("VSync Jitter", &state.crt.vsyncJitter);
-    ImGui::Checkbox("Phosphor Decay", &state.crt.phosphorDecay);
+    ImGui::Checkbox("Color Bleeding", &ctx.crt.colorBleeding);
+    ImGui::Checkbox("RF Noise", &ctx.crt.noise);
+    ImGui::Checkbox("VSync Jitter", &ctx.crt.vsyncJitter);
+    ImGui::Checkbox("Phosphor Decay", &ctx.crt.phosphorDecay);
     ImGui::Spacing();
     ImGui::TextUnformatted("Lighting");
-    ImGui::Checkbox("Bloom", &state.crt.bloom);
-    ImGui::Checkbox("Halation", &state.crt.halation);
+    ImGui::Checkbox("Bloom", &ctx.crt.bloom);
+    ImGui::Checkbox("Halation", &ctx.crt.halation);
     ImGui::Spacing();
     ImGui::TextUnformatted("Signal Advanced");
-    ImGui::Checkbox("Ghosting (Echo)", &state.crt.ghosting);
-    ImGui::Checkbox("Moiré Pattern", &state.crt.moire);
-    ImGui::SliderFloat("Gamma", &state.crt.gamma, 1.0F, 3.5F, "%.2f");
+    ImGui::Checkbox("Ghosting (Echo)", &ctx.crt.ghosting);
+    ImGui::Checkbox("Moiré Pattern", &ctx.crt.moire);
+    ImGui::SliderFloat("Gamma", &ctx.crt.gamma, 1.0F, 3.5F, "%.2f");
     ImGui::Spacing();
     ImGui::TextUnformatted("Display Config");
-    ImGui::Checkbox("Sharp Pixels", &state.crt.sharpPixels);
-    ImGui::Checkbox("Hum Bar", &state.crt.humBar);
+    ImGui::Checkbox("Sharp Pixels", &ctx.crt.sharpPixels);
+    ImGui::Checkbox("Hum Bar", &ctx.crt.humBar);
     static constexpr std::array<const char*, 4> monitorTypes = {"RGB", "Green P1", "Amber P3", "White P4"};
-    int monitorIdx = static_cast<int>(state.crt.monitorType);
+    int monitorIdx = static_cast<int>(ctx.crt.monitorType);
     if (ImGui::Combo("Monitor", &monitorIdx, monitorTypes.data(), static_cast<int>(monitorTypes.size()))) {
-        state.crt.monitorType = static_cast<CRTMonitorType>(monitorIdx);
+        ctx.crt.monitorType = static_cast<Control::CRTMonitorType>(monitorIdx);
     }
     ImGui::Spacing();
     ImGui::TextUnformatted("Electron Beam");
-    if (ImGui::Checkbox("Raster Beam Visualization", &state.crt.rasterBeam)) {
-        state.backend->SetRasterBeamSlowMotion(state.crt.rasterBeam);
+    if (ImGui::Checkbox("Raster Beam Visualization", &ctx.crt.rasterBeam)) {
+        ctx.settings.SetRasterBeamSlowMotion(ctx.crt.rasterBeam);
     }
 }
 
 void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
     if (ImGui::BeginPopupModal("Export ROM to Cartridge###ExportCartridgePopup", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::InputText("Name", nameBuf_.data(), nameBuf_.size());
         ImGui::InputText("Author", authorBuf_.data(), authorBuf_.size());
@@ -382,29 +340,32 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
         ImGui::InputText("Version", verBuf_.data(), verBuf_.size());
 
         ImGui::SeparatorText("Hardware Configuration (Copied)");
-        ImGui::Text("Target IPS: %d", state.emulation.instructionsPerFrame);
-        ImGui::Text("GPU: %s", state.emulation.gpuEnabled ? "Enabled" : "Disabled");
-        ImGui::Text("Cycle Accurate: %s", state.emulation.cycleAccurate ? "Enabled" : "Disabled");
-        ImGui::Text("SID: %s", state.backend->GetSID().IsSoundEnabled() ? "Enabled" : "Disabled");
+        ImGui::Text("Target IPS: %d", ctx.emulation.instructionsPerFrame);
+        ImGui::Text("GPU: %s", ctx.emulation.gpuEnabled ? "Enabled" : "Disabled");
+        ImGui::Text("Cycle Accurate: %s", ctx.emulation.cycleAccurate ? "Enabled" : "Disabled");
+        ImGui::Text("SID: %s", ctx.backend->GetSID().IsSoundEnabled() ? "Enabled" : "Disabled");
 
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("SID Model:");
         ImGui::SameLine();
         ImGui::PushItemWidth(100.0F * ctx.uiScale);
         static constexpr std::array<const char*, 2> sidModels = {"MOS 6581", "MOS 8580"};
-        ImGui::Combo("##ExportSIDModel", &exportSidModel_, sidModels.data(), static_cast<int>(sidModels.size()));
+        int sidModelIdx = (exportSidModel_ == Hardware::SIDModel::MOS6581) ? 0 : 1;
+        if (ImGui::Combo("##ExportSIDModel", &sidModelIdx, sidModels.data(), static_cast<int>(sidModels.size()))) {
+            exportSidModel_ = (sidModelIdx == 0) ? Hardware::SIDModel::MOS6581 : Hardware::SIDModel::MOS8580;
+        }
         ImGui::PopItemWidth();
 
-        ImGui::Text("ESP: %s", state.emulation.espEnabled ? "Enabled" : "Disabled");
-        ImGui::Text("SD Card: %s", state.emulation.sdEnabled ? "Enabled" : "Disabled");
+        ImGui::Text("ESP: %s", ctx.emulation.espEnabled ? "Enabled" : "Disabled");
+        ImGui::Text("SD Card: %s", ctx.emulation.sdEnabled ? "Enabled" : "Disabled");
 
         ImGui::Separator();
         if (ImGui::Button("Export", ImVec2(120, 0))) {
-            nlohmann::json manifest = ctx.settings.BuildCartridgeManifest(
-                nameBuf_.data(), authorBuf_.data(), descBuf_.data(), verBuf_.data(), exportSidModel_);
-            std::string manifestStr = manifest.dump(2);
+            std::string manifestStr = Control::CartridgeExporter::GenerateManifest(
+                ctx.backend, ctx.emulation, nameBuf_.data(), authorBuf_.data(), descBuf_.data(), verBuf_.data(),
+                exportSidModel_).dump(2);
 
-            const std::filesystem::path binPath(state.rom.bin);
+            const std::filesystem::path binPath(ctx.rom.bin);
             const std::string cartName = binPath.stem().string() + ".65c";
 
             Frontend::Platform::SaveFile(
@@ -414,8 +375,8 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
                     .nativeFilters = ".65c",
                     .defaultFileName = cartName,
                 },
-                [&settings = ctx.settings, manifestStr = std::move(manifestStr)](const std::string& outPath) {
-                    if (settings.ExportCartridgeToFile(manifestStr, outPath)) {
+                [backend = ctx.backend, &rom = ctx.rom, manifestStr = std::move(manifestStr)](const std::string& outPath) {
+                    if (Control::CartridgeExporter::ExportCartridgeToFile(backend, rom, manifestStr, outPath)) {
                         Core::Logger::Info("Cartridge exported successfully to {}", outPath);
                     } else {
                         Core::Logger::Error("Failed to initialize zip for cartridge export: {}", outPath);
@@ -425,9 +386,10 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
         }
         ImGui::SameLine();
         if (ImGui::Button("Export to URL", ImVec2(120, 0))) {
-            nlohmann::json manifest = ctx.settings.BuildCartridgeManifest(
-                nameBuf_.data(), authorBuf_.data(), descBuf_.data(), verBuf_.data(), exportSidModel_);
-            ExportCartridgeToUrl(ctx.settings, manifest.dump(2));
+            const std::string manifestStr = Control::CartridgeExporter::GenerateManifest(
+                ctx.backend, ctx.emulation, nameBuf_.data(), authorBuf_.data(), descBuf_.data(), verBuf_.data(),
+                exportSidModel_).dump(2);
+            ExportCartridgeToUrl(ctx, manifestStr);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SetItemDefaultFocus();
@@ -440,8 +402,7 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
 }
 
 void SettingsPanel::Draw(DebuggerContext& ctx) {
-    AppState& state = ctx.state;
-    if (!state.backend) {
+    if (!ctx.backend) {
         return;
     }
 
@@ -464,7 +425,7 @@ void SettingsPanel::Draw(DebuggerContext& ctx) {
         DrawSaveStateSettings(ctx);
         ImGui::Spacing();
 
-        if (state.rom.loaded) {
+        if (ctx.rom.loaded) {
             ImGui::SeparatorText("Export");
             const bool exportSupported = Frontend::Platform::SupportsCartridgeExport();
             ImGui::BeginDisabled(!exportSupported);
@@ -479,16 +440,16 @@ void SettingsPanel::Draw(DebuggerContext& ctx) {
                 }
             }
             if (ImGui::Button("Export to URL")) {
-                const std::filesystem::path binPath(state.rom.bin);
+                const std::filesystem::path binPath(ctx.rom.bin);
                 const std::string romTitle = binPath.stem().empty() ? "My Cartridge" : binPath.stem().string();
-                const auto& cart = state.backend->GetCartridge();
+                const auto& cart = ctx.backend->GetCartridge();
                 const std::string name = (cart.loaded && !cart.metadata.name.empty()) ? cart.metadata.name : romTitle;
                 const std::string author = (cart.loaded && !cart.metadata.author.empty()) ? cart.metadata.author : authorBuf_.data();
                 const std::string desc = cart.loaded ? cart.metadata.description : descBuf_.data();
                 const std::string ver = (cart.loaded && !cart.metadata.version.empty()) ? cart.metadata.version : verBuf_.data();
-                nlohmann::json manifest =
-                    ctx.settings.BuildCartridgeManifest(name, author, desc, ver, exportSidModel_);
-                ExportCartridgeToUrl(ctx.settings, manifest.dump(2));
+                const std::string manifestStr = Control::CartridgeExporter::GenerateManifest(
+                    ctx.backend, ctx.emulation, name, author, desc, ver, exportSidModel_).dump(2);
+                ExportCartridgeToUrl(ctx, manifestStr);
             }
         }
 

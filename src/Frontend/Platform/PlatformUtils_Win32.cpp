@@ -38,6 +38,15 @@ std::filesystem::path GetAppDataDirectory() {
     return GetExecutableDirectory();
 }
 
+std::filesystem::path GetTempFilePath(std::string_view filename) {
+    std::error_code ec;
+    auto tempDir = std::filesystem::temp_directory_path(ec);
+    if (ec || tempDir.empty()) {
+        tempDir = GetExecutableDirectory();
+    }
+    return tempDir / filename;
+}
+
 char GetEnvPathDelimiter() {
     return ';';
 }

@@ -1,7 +1,6 @@
 #include "Frontend/GUI/MIDI/MIDICompilerPipeline.h"
 #include "Frontend/GUI/MIDI/MIDIProjectSession.h"
 #include "Frontend/GUI/MIDI/MIDIAudioEngine.h"
-#include "Frontend/Control/SessionController.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -19,23 +18,25 @@ std::string MIDICompilerPipeline::SanitizeCleanStem(const std::string& path) {
 
 bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
     MIDIProjectSession& session,
-    Control::AppState& /*state*/,
+    Hardware::SIDModel /*chipModel*/,
     bool /*isNtsc*/,
     bool /*microDosSid*/,
     std::vector<std::uint8_t>& /*outBinary*/,
-    std::string& /*outSavedPath*/) {
+    std::string& /*outSavedPath*/,
+    std::string& /*outLog*/) {
 
     session.SetStatusLog("MIDI ROM compilation is not supported in WebAssembly builds.");
     return false;
 }
 
-bool MIDICompilerPipeline::HandleCompileAndRunROM(
+MIDICompileRunResult MIDICompilerPipeline::HandleCompileAndRunROM(
     MIDIProjectSession& session,
     MIDIAudioEngine& /*audioEngine*/,
-    Control::SessionController& /*appSession*/) {
+    Control::RomCartridgeController& /*romCartridge*/,
+    Backend::IEmulatorBackend* /*backend*/) {
 
     session.SetStatusLog("MIDI ROM compilation is not supported in WebAssembly builds.");
-    return false;
+    return {};
 }
 
 } // namespace GUI::MIDI

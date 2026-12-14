@@ -3,12 +3,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 #include "Frontend/GUI/MIDI/MIDIFile.h"
 #include "Hardware/Audio/SID.h"
 
 namespace GUI::MIDI {
+
+struct PlayheadVoiceStats {
+    int activeVoices = 0;
+    int culledVoices = 0;
+};
 
 class MIDIProjectSession {
 public:
@@ -55,8 +61,21 @@ public:
 
     [[nodiscard]] std::uint64_t GetProjectRevision() const noexcept { return projectRevision_; }
 
+    [[nodiscard]] int GetMainChannel() const;
+    [[nodiscard]] int GetBassChannel() const;
+    [[nodiscard]] MIDITrackRole GetEffectiveTrackRole(std::size_t trackIdx) const;
+    [[nodiscard]] PlayheadVoiceStats GetPlayheadVoiceStats(double playheadBeats) const noexcept;
+
 private:
     void ApplyLoadedProject(MIDIProject loaded, const std::string& displayName, Hardware::SIDModel chipModel);
+    void EnsureChannelRolesCached() const;
+
+    struct CachedChannelRoles {
+        std::uint64_t revision = std::numeric_limits<std::uint64_t>::max();
+        int mainChannel = -1;
+        int bassChannel = -1;
+        std::vector<MIDITrackRole> trackRoles;
+    };
 
     MIDIProject project_;
     std::size_t selectedTrackIndex_ = 0;
@@ -67,6 +86,7 @@ private:
 
     LoopRegionCallback onLoopRegionChanged_;
     std::uint64_t projectRevision_ = 0;
+    mutable CachedChannelRoles cachedChannelRoles_;
 
     std::string statusLog_ = "Ready — Click Piano Roll to place & audition SID notes.";
 };

@@ -12,8 +12,12 @@ bool OpenURL(std::string_view url) {
         return false;
     }
     std::string nullTerminatedUrl(url);
-    std::string script = "window.open('" + nullTerminatedUrl + "', '_blank');";
-    emscripten_run_script(script.c_str());
+    EM_ASM({
+        const u = UTF8ToString($0);
+        if (u) {
+            window.open(u, '_blank');
+        }
+    }, nullTerminatedUrl.c_str());
     return true;
 }
 
@@ -27,6 +31,10 @@ std::filesystem::path GetAppConfigDirectory() {
 
 std::filesystem::path GetAppDataDirectory() {
     return GetExecutableDirectory();
+}
+
+std::filesystem::path GetTempFilePath(std::string_view filename) {
+    return std::filesystem::path("/tmp") / filename;
 }
 
 char GetEnvPathDelimiter() {

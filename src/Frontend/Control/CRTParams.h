@@ -46,6 +46,14 @@ struct CRTParams {
                monitorType != CRTMonitorType::RGB;
     }
 
+    constexpr void SetAll(bool enabled) noexcept {
+        scanlines = interlacing = curvature = chromatic = blur = shadowMask = vignette =
+            cornerRounding = glassGlare = colorBleeding = noise = vsyncJitter = phosphorDecay =
+                bloom = ghosting = halation = moire = sharpPixels = humBar = enabled;
+        monitorType = CRTMonitorType::RGB;
+        gamma = enabled ? 2.75F : 2.2F;
+    }
+
     bool operator==(const CRTParams&) const = default;
 };
 

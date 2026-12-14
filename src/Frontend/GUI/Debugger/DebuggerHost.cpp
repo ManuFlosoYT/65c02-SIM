@@ -3,9 +3,7 @@
 #include <imgui.h>
 
 #include "Backend/IEmulatorBackend.h"
-#include "Frontend/Control/AppState.h"
-#include "Frontend/Control/SessionController.h"
-#include "Frontend/Control/SettingsController.h"
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/GUI/Debugger/BreakpointWindow.h"
 #include "Frontend/GUI/Debugger/DataInspectorWindow.h"
 #include "Frontend/GUI/Debugger/DebugExecutionController.h"
@@ -21,23 +19,44 @@
 
 namespace GUI {
 
-DebuggerHost::DebuggerHost()
-    : panels_{
-          std::make_unique<SettingsPanel>(),
-          std::make_unique<DisassemblerPanel>(),
-          std::make_unique<ProfilerPanel>(),
-          std::make_unique<DebuggerPanel>(),
-          std::make_unique<BreakpointPanel>(),
-          std::make_unique<MemoryLayoutPanel>(),
-          std::make_unique<DataInspectorPanel>(),
-          std::make_unique<LogicAnalyzerPanel>(),
-          std::make_unique<NetworkSnifferPanel>(),
-          std::make_unique<MemoryScannerPanel>(),
-      } {}
+DebuggerHost::DebuggerHost() {
+    panels_.reserve(10);
+    panels_.push_back(std::make_unique<SettingsPanel>());
+    panels_.push_back(std::make_unique<DisassemblerPanel>());
+    panels_.push_back(std::make_unique<ProfilerPanel>());
+    panels_.push_back(std::make_unique<DebuggerPanel>());
+    panels_.push_back(std::make_unique<BreakpointPanel>());
+    panels_.push_back(std::make_unique<MemoryLayoutPanel>());
+    panels_.push_back(std::make_unique<DataInspectorPanel>());
+    panels_.push_back(std::make_unique<LogicAnalyzerPanel>());
+    panels_.push_back(std::make_unique<NetworkSnifferPanel>());
+    panels_.push_back(std::make_unique<MemoryScannerPanel>());
+}
 
 DebuggerHost::~DebuggerHost() = default;
 DebuggerHost::DebuggerHost(DebuggerHost&&) noexcept = default;
 DebuggerHost& DebuggerHost::operator=(DebuggerHost&&) noexcept = default;
+
+void DebuggerHost::ResetAll() {
+    lastBackend_ = nullptr;
+    activeTelemetry_ = {};
+    for (const auto& panel : panels_) {
+        if (panel) {
+            panel->OnBackendChanged(nullptr);
+            panel->Reset();
+        }
+    }
+}
+
+void DebuggerHost::NotifyBackendChanged(Backend::IEmulatorBackend* backend) {
+    lastBackend_ = backend;
+    activeTelemetry_ = {};
+    for (const auto& panel : panels_) {
+        if (panel) {
+            panel->OnBackendChanged(backend);
+        }
+    }
+}
 
 IDebuggerPanel* DebuggerHost::FindPanel(Control::DebuggerMode mode) const noexcept {
     for (const auto& panel : panels_) {
@@ -48,16 +67,9 @@ IDebuggerPanel* DebuggerHost::FindPanel(Control::DebuggerMode mode) const noexce
     return nullptr;
 }
 
-void DebuggerHost::SyncBackendAndTelemetry(Control::AppState& state, const TelemetryRequirements& desired) {
-    Backend::IEmulatorBackend* current = state.backend.get();
+void DebuggerHost::SyncBackendAndTelemetry(Backend::IEmulatorBackend* current, const TelemetryRequirements& desired) {
     if (current != lastBackend_) {
-        lastBackend_ = current;
-        activeTelemetry_ = {};
-        for (const auto& panel : panels_) {
-            if (panel) {
-                panel->OnBackendChanged(current);
-            }
-        }
+        NotifyBackendChanged(current);
     }
 
     if (current == nullptr) {
@@ -79,7 +91,7 @@ void DebuggerHost::SyncBackendAndTelemetry(Control::AppState& state, const Telem
     }
 }
 
-void DebuggerHost::DrawModeButtons(Control::AppState& state, float sidebarWidth) {
+void DebuggerHost::DrawModeButtons(DebuggerContext& ctx, float sidebarWidth) {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 6));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2));
     for (const auto& panel : panels_) {
@@ -87,16 +99,15 @@ void DebuggerHost::DrawModeButtons(Control::AppState& state, float sidebarWidth)
             continue;
         }
         const Control::DebuggerMode mode = panel->Mode();
-        const bool selected = (state.debugger.mode == mode);
+        const bool selected = (ctx.debugger.mode == mode);
         if (selected) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         } else {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         }
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-        const std::string title(panel->Title());
-        if (ImGui::Button(title.c_str(), ImVec2(sidebarWidth, 0))) {
-            state.debugger.mode = mode;
+        if (ImGui::Button(panel->Title(), ImVec2(sidebarWidth, 0))) {
+            ctx.debugger.mode = mode;
         }
         ImGui::PopStyleColor(2);
     }
@@ -104,7 +115,6 @@ void DebuggerHost::DrawModeButtons(Control::AppState& state, float sidebarWidth)
 }
 
 void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) {
-    Control::AppState& state = ctx.state;
     const float buttonHeight = ImGui::GetFrameHeightWithSpacing();
     const float totalBottomSpace = (buttonHeight * 7.0F);
     const float horizontalPadding = 5.0F;
@@ -113,17 +123,17 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - totalBottomSpace);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 6));
 
-    const bool isPaused = state.backend ? state.backend->IsPaused() : true;
-    ImGui::BeginDisabled(!state.rom.loaded || !state.backend);
+    const bool isPaused = ctx.backend ? ctx.backend->IsPaused() : true;
+    ImGui::BeginDisabled(!ctx.rom.loaded || !ctx.backend);
     ImGui::SetCursorPosX(horizontalPadding);
     if (ImGui::Button(isPaused ? "Run " : "Pause", ImVec2(adjustedWidth, 0))) {
-        if (state.backend) {
-            DebugExecutionController::ToggleRunPause(*state.backend);
+        if (ctx.backend) {
+            DebugExecutionController::ToggleRunPause(*ctx.backend);
         }
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
-        if (!state.rom.loaded) {
+        if (!ctx.rom.loaded) {
             ImGui::TextUnformatted("Load a ROM to start execution.");
         } else if (isPaused) {
             ImGui::TextUnformatted("Resume CPU execution.");
@@ -135,13 +145,13 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
 
     ImGui::SetCursorPosX(horizontalPadding);
     if (ImGui::Button("Step", ImVec2(adjustedWidth, 0))) {
-        if (state.backend) {
-            DebugExecutionController::Step(*state.backend);
+        if (ctx.backend) {
+            DebugExecutionController::Step(*ctx.backend);
         }
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
-        if (!state.rom.loaded) {
+        if (!ctx.rom.loaded) {
             ImGui::TextUnformatted("Load a ROM to step.");
         } else {
             ImGui::TextUnformatted("Execute a single CPU instruction.");
@@ -149,12 +159,12 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
         ImGui::EndTooltip();
     }
 
-    const bool canStepBack = state.backend && state.backend->CanRewind() && state.backend->IsPaused();
+    const bool canStepBack = ctx.backend && ctx.backend->CanRewind() && ctx.backend->IsPaused();
     ImGui::BeginDisabled(!canStepBack);
     ImGui::SetCursorPosX(horizontalPadding);
     if (ImGui::Button("Step Back", ImVec2(adjustedWidth, 0))) {
-        if (state.backend) {
-            DebugExecutionController::StepBack(*state.backend);
+        if (ctx.backend) {
+            DebugExecutionController::StepBack(*ctx.backend);
         }
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -171,7 +181,7 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
 
     ImGui::SetCursorPosX(horizontalPadding);
     if (ImGui::Button("Reset", ImVec2(adjustedWidth, 0))) {
-        DebugExecutionController::Reset(ctx.session);
+        DebugExecutionController::Reset(ctx.romCartridge);
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
@@ -185,7 +195,7 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
     if (ImGui::Button("Exit", ImVec2(adjustedWidth, 0))) {
-        state.debugger.open = false;
+        ctx.debugger.open = false;
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
@@ -199,29 +209,26 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
 void DebuggerHost::DrawSidebar(DebuggerContext& ctx, float sidebarWidth) {
     if (ImGui::BeginChild("DebugSidebar", ImVec2(sidebarWidth, 0), ImGuiChildFlags_None,
                           ImGuiWindowFlags_NoScrollbar)) {
-        DrawModeButtons(ctx.state, sidebarWidth);
+        DrawModeButtons(ctx, sidebarWidth);
         DrawControlButtons(ctx, sidebarWidth);
     }
     ImGui::EndChild();
 }
 
-void DebuggerHost::Draw(Control::AppState& state,
-                        Control::SessionController& session,
-                        Control::SettingsController& settings) {
-    if (!state.debugger.open) {
-        SyncBackendAndTelemetry(state, {});
+void DebuggerHost::Draw(DebuggerContext& ctx) {
+    if (!ctx.debugger.open) {
+        SyncBackendAndTelemetry(ctx.backend, {});
         return;
     }
 
     const ImVec2 vpSize = ImGui::GetMainViewport()->Size;
     ImGui::SetNextWindowSize(ImVec2(vpSize.x * 0.75F, vpSize.y * 0.75F), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Debug Menu", &state.debugger.open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
-        SyncBackendAndTelemetry(state, {});
+    if (!ImGui::Begin("Debug Menu", &ctx.debugger.open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
+        SyncBackendAndTelemetry(ctx.backend, {});
         ImGui::End();
         return;
     }
 
-    DebuggerContext ctx{state, session, settings, state.render.uiScale};
     const float sidebarWidth = 165.0F * ctx.uiScale;
     DrawSidebar(ctx, sidebarWidth);
 
@@ -233,11 +240,11 @@ void DebuggerHost::Draw(Control::AppState& state,
                                         ImGui::GetColorU32(ImGuiCol_Separator), 1.0F);
 
     if (ImGui::BeginChild("DebugContent", ImVec2(0, 0), ImGuiChildFlags_None)) {
-        IDebuggerPanel* activePanel = FindPanel(state.debugger.mode);
-        SyncBackendAndTelemetry(state, activePanel != nullptr ? activePanel->Telemetry() : TelemetryRequirements{});
+        IDebuggerPanel* activePanel = FindPanel(ctx.debugger.mode);
+        SyncBackendAndTelemetry(ctx.backend, activePanel != nullptr ? activePanel->Telemetry() : TelemetryRequirements{});
         if (activePanel != nullptr) {
             activePanel->Draw(ctx);
-            SyncBackendAndTelemetry(state, activePanel->Telemetry());
+            SyncBackendAndTelemetry(ctx.backend, activePanel->Telemetry());
         }
     }
     ImGui::EndChild();

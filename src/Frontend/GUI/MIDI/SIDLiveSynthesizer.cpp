@@ -275,6 +275,240 @@ void SIDLiveSynthesizer::UpdateFilterRouting(Hardware::SID& sid) {
     WriteReg(sid, REG_MODE_VOL, static_cast<std::uint8_t>((owner.filterMode & 0x70U) | vol));
 }
 
+void SIDLiveSynthesizer::ConfigureVoiceModulation(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx,
+                                                  int channel, int program, int note, std::uint32_t features,
+                                                  std::uint8_t customWaveOverride) {
+    if (v.modUsesDedicated) {
+        ReleaseModulator(sid, PrevVoiceIdx(voiceIdx));
+    }
+    v.syncActive = false;
+    v.ringActive = false;
+    v.modUsesDedicated = false;
+    v.syncSweepSemitones = 0.0;
+    const int nextIdx = NextVoiceIdx(voiceIdx);
+    const auto& nextVoice = voices_.at(static_cast<std::size_t>(nextIdx));
+    if (v.isModulator) {
+        v.isModulator = false;
+        DisengageModulation(sid, nextIdx);
+    } else if (nextVoice.active && (nextVoice.syncActive || nextVoice.ringActive)) {
+        DisengageModulation(sid, nextIdx);
+    }
+
+    const bool allowAutoMod = (program < 128);
+    const bool wantsSync = (allowAutoMod && HasFeature(features, SIDFeatureFlags::HardSync)) ||
+                           ((customWaveOverride & SID_WAVE_SYNC) != 0);
+    const bool wantsRing =
+        (allowAutoMod && HasFeature(features, SIDFeatureFlags::RingMod) && !wantsSync) ||
+        ((customWaveOverride & SID_WAVE_RING) != 0);
+
+    const bool isMetallicRing = (channel == 9) || (program == 14) || (program == 15) ||
+                                (program >= 96 && program <= 103) || (program >= 112 && program <= 119);
+    v.ringModOffset = isMetallicRing ? 6 : -12;
+
+    if (!wantsSync && !wantsRing) {
+        return;
+    }
+
+    const int modIdx = PrevVoiceIdx(voiceIdx);
+    ActiveSIDVoice& mod = voices_.at(static_cast<std::size_t>(modIdx));
+    const auto modBase = static_cast<std::uint8_t>(modIdx * 7);
+
+    if (!mod.active && !mod.isModulator) {
+        mod.isModulator = true;
+        WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_AD), 0x00, true);
+        WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_SR), 0x00, true);
+        WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_CTRL), SID_WAVE_TEST, true);
+        if (wantsSync) {
+            const std::uint16_t modFreq =
+                std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(note)));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
+                     static_cast<std::uint8_t>(modFreq & 0xFFU));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
+                     static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
+            v.syncActive = true;
+            v.modUsesDedicated = true;
+            v.syncSweepSemitones = (program == 62 || program == 63) ? 7.0 : 12.0;
+        } else {
+            const int modNote = std::clamp(note + v.ringModOffset, 12, 115);
+            const std::uint16_t modFreq =
+                std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(modNote)));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
+                     static_cast<std::uint8_t>(modFreq & 0xFFU));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
+                     static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
+            v.ringActive = true;
+            v.modUsesDedicated = true;
+        }
+    } else if (mod.active && !mod.released && mod.note >= 0) {
+        if (wantsSync) {
+            const int diff = note - mod.note;
+            if (note >= mod.note && (diff == 0 || diff == 12 || diff == 24) && mod.channel != 9) {
+                v.syncActive = true;
+                v.modUsesDedicated = false;
+                v.syncSweepSemitones = 7.0;
+            }
+        } else {
+            const int interval = (((note - mod.note) % 12) + 12) % 12;
+            if (isMetallicRing || (mod.channel != 9 && (interval == 0 || interval == 7))) {
+                v.ringActive = true;
+                v.modUsesDedicated = false;
+            }
+        }
+    }
+}
+
+void SIDLiveSynthesizer::ProgramVoiceOscillatorAndEnv(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx,
+                                                      int note, const SIDPatchParams& params,
+                                                      std::uint8_t effectiveSr, std::uint8_t effWave,
+                                                      bool wantsTest) {
+    const auto base = static_cast<std::uint8_t>(voiceIdx * 7);
+    const std::uint8_t restartCtrl =
+        (v.syncActive || v.ringActive || wantsTest) ? SID_WAVE_TEST : effWave;
+    WriteReg(sid, static_cast<std::uint8_t>(base + REG_CTRL), restartCtrl, true);
+    WriteReg(sid, static_cast<std::uint8_t>(base + REG_AD), 0x00, true);
+    WriteReg(sid, static_cast<std::uint8_t>(base + REG_SR), 0x00, true);
+
+    if (HasFeature(params.features, SIDFeatureFlags::KickSlide)) {
+        const std::uint16_t startFreq = NoteToSIDFreq(static_cast<double>(note + 12));
+        v.kickSlideStep = 1;
+        v.kickBaseFreqHi = static_cast<std::uint16_t>((startFreq >> 8U) & 0xFFU);
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO), static_cast<std::uint8_t>(startFreq & 0xFFU));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI),
+                 static_cast<std::uint8_t>((startFreq >> 8U) & 0xFFU));
+    } else {
+        const double targetNote = v.syncActive ? (static_cast<double>(note) + v.syncSweepSemitones)
+                                               : static_cast<double>(note);
+        const std::uint16_t freq = std::max<std::uint16_t>(1U, NoteToSIDFreq(targetNote));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO), static_cast<std::uint8_t>(freq & 0xFFU));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI), static_cast<std::uint8_t>((freq >> 8U) & 0xFFU));
+    }
+    sid.Clock(10U);
+    WriteReg(sid, static_cast<std::uint8_t>(base + REG_AD), params.attackDecay, true);
+    WriteReg(sid, static_cast<std::uint8_t>(base + REG_SR), effectiveSr, true);
+
+    if ((effWave & (SID_WAVE_PULSE | SID_WAVE_TEST)) != 0) {
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_LO), static_cast<std::uint8_t>(params.pulseWidth & 0xFFU));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_HI),
+                 static_cast<std::uint8_t>((params.pulseWidth >> 8U) & 0x0FU));
+    }
+}
+
+void SIDLiveSynthesizer::ConfigureVoiceFilter(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx,
+                                              int velocity, std::uint32_t features) {
+    const bool hasFilt = HasFeature(features, SIDFeatureFlags::BassFilter) ||
+                         HasFeature(features, SIDFeatureFlags::VelocityFilter) ||
+                         HasFeature(features, SIDFeatureFlags::FilterPluck) ||
+                         HasFeature(features, SIDFeatureFlags::FilterBrass) ||
+                         HasFeature(features, SIDFeatureFlags::LeadFilter) ||
+                         HasFeature(features, SIDFeatureFlags::PadFilter) ||
+                         HasFeature(features, SIDFeatureFlags::FilterHP) ||
+                         HasFeature(features, SIDFeatureFlags::FilterBP) ||
+                         HasFeature(features, SIDFeatureFlags::FilterLFO);
+
+    if (!hasFilt) {
+        v.filterEnabled = false;
+        v.filterMode = FILT_LP;
+        v.filterRes = 0x30;
+        v.cutoffBaseHz = 1000.0;
+        v.filterSweepAmount = 0.0;
+        v.filterEnvDurSec = 0.15;
+        v.filterEnvTimerSec = 0.0;
+        v.filterEnvType = ENV_NONE;
+        UpdateFilterRouting(sid);
+        return;
+    }
+
+    v.filterEnabled = true;
+    if (HasFeature(features, SIDFeatureFlags::FilterHP)) {
+        v.filterMode = FILT_HP;
+    } else if (HasFeature(features, SIDFeatureFlags::FilterBP)) {
+        v.filterMode = FILT_BP;
+    } else {
+        v.filterMode = FILT_LP;
+    }
+
+    if (HasFeature(features, SIDFeatureFlags::BassFilter) ||
+        HasFeature(features, SIDFeatureFlags::LeadFilter)) {
+        v.filterRes = 0x50;
+    } else if (HasFeature(features, SIDFeatureFlags::FilterBP)) {
+        v.filterRes = 0x40;
+    } else {
+        v.filterRes = 0x30;
+    }
+
+    const double velNorm = static_cast<double>(std::clamp(velocity, 0, 127)) / 127.0;
+    if (HasFeature(features, SIDFeatureFlags::FilterPluck)) {
+        v.cutoffBaseHz = 800.0;
+        v.filterSweepAmount = 2500.0 + (velNorm * 1000.0);
+        v.filterEnvDurSec = 0.15;
+        v.filterEnvType = ENV_PLUCK;
+    } else if (HasFeature(features, SIDFeatureFlags::FilterBrass)) {
+        v.cutoffBaseHz = 800.0;
+        v.filterSweepAmount = 2000.0;
+        v.filterEnvDurSec = 0.25;
+        v.filterEnvType = ENV_SWELL;
+    } else if (HasFeature(features, SIDFeatureFlags::FilterBP)) {
+        v.cutoffBaseHz = 1200.0;
+        v.filterSweepAmount = 2000.0;
+        v.filterEnvDurSec = 0.10;
+        v.filterEnvType = ENV_PLUCK;
+    } else if (HasFeature(features, SIDFeatureFlags::FilterHP)) {
+        v.cutoffBaseHz = 5000.0;
+        v.filterSweepAmount = 0.0;
+        v.filterEnvDurSec = 0.10;
+        v.filterEnvType = ENV_NONE;
+    } else if (HasFeature(features, SIDFeatureFlags::BassFilter)) {
+        v.cutoffBaseHz = 800.0;
+        v.filterSweepAmount = 2500.0 + (velNorm * 1000.0);
+        v.filterEnvDurSec = 0.15;
+        v.filterEnvType = ENV_PLUCK;
+    } else if (HasFeature(features, SIDFeatureFlags::LeadFilter) ||
+               HasFeature(features, SIDFeatureFlags::PadFilter)) {
+        v.cutoffBaseHz =
+            HasFeature(features, SIDFeatureFlags::LeadFilter) ? 2000.0 : 1500.0;
+        if (HasFeature(features, SIDFeatureFlags::VelocityFilter)) {
+            v.cutoffBaseHz += velNorm * 1500.0;
+        }
+        v.filterSweepAmount = 0.0;
+        v.filterEnvDurSec = 0.15;
+        v.filterEnvType =
+            HasFeature(features, SIDFeatureFlags::FilterLFO) ? ENV_LFO : ENV_NONE;
+    } else if (HasFeature(features, SIDFeatureFlags::VelocityFilter)) {
+        v.cutoffBaseHz = 300.0 + (velNorm * 6000.0);
+        v.filterSweepAmount = 0.0;
+        v.filterEnvDurSec = 0.15;
+        v.filterEnvType =
+            HasFeature(features, SIDFeatureFlags::FilterLFO) ? ENV_LFO : ENV_NONE;
+    } else {
+        v.cutoffBaseHz = 1000.0;
+        v.filterSweepAmount = 0.0;
+        v.filterEnvDurSec = 0.15;
+        v.filterEnvType =
+            HasFeature(features, SIDFeatureFlags::FilterLFO) ? ENV_LFO : ENV_NONE;
+    }
+    v.filterEnvTimerSec = 0.0;
+
+    bool isFilterOwner = true;
+    for (const auto& other : voices_) {
+        if (other.active && other.filterEnabled && other.index != voiceIdx &&
+            other.priorityScore > v.priorityScore) {
+            isFilterOwner = false;
+            break;
+        }
+    }
+    if (isFilterOwner) {
+        double initialHz = v.cutoffBaseHz;
+        if (v.filterEnvType == ENV_PLUCK) {
+            initialHz += v.filterSweepAmount;
+        }
+        initialHz = std::clamp(initialHz, 30.0, 12000.0);
+        const std::uint16_t dacVal = FreqHzToCutoffDAC(initialHz, sid.GetModel());
+        WriteReg(sid, REG_CUTOFF_LO, static_cast<std::uint8_t>(dacVal & 0x07U));
+        WriteReg(sid, REG_CUTOFF_HI, static_cast<std::uint8_t>((dacVal >> 3U) & 0xFFU));
+    }
+    UpdateFilterRouting(sid);
+}
+
 void SIDLiveSynthesizer::TriggerVoiceNoteOn(Hardware::SID& sid, int voiceIdx, int channel, int program, int note,
                                             int velocity, double nowSec, MIDITrackRole role, int mainChannel,
                                             int bassChannel, std::uint8_t customWaveOverride) {
@@ -295,82 +529,10 @@ void SIDLiveSynthesizer::TriggerVoiceNoteOn(Hardware::SID& sid, int voiceIdx, in
     }
 
     ActiveSIDVoice& v = voices_.at(static_cast<std::size_t>(voiceIdx));
-    if (v.modUsesDedicated) {
-        ReleaseModulator(sid, PrevVoiceIdx(voiceIdx));
-    }
-    v.syncActive = false;
-    v.ringActive = false;
-    v.modUsesDedicated = false;
-    v.syncSweepSemitones = 0.0;
-    const int nextIdx = NextVoiceIdx(voiceIdx);
-    const auto& nextVoice = voices_.at(static_cast<std::size_t>(nextIdx));
-    if (v.isModulator) {
-        v.isModulator = false;
-        DisengageModulation(sid, nextIdx);
-    } else if (nextVoice.active && (nextVoice.syncActive || nextVoice.ringActive)) {
-        DisengageModulation(sid, nextIdx);
-    }
+    ConfigureVoiceModulation(sid, v, voiceIdx, channel, program, note, params.features, customWaveOverride);
 
-    const bool allowAutoMod = (program < 128);
-    const bool wantsSync = (allowAutoMod && HasFeature(params.features, SIDFeatureFlags::HardSync)) ||
-                           ((customWaveOverride & SID_WAVE_SYNC) != 0);
-    const bool wantsRing =
-        (allowAutoMod && HasFeature(params.features, SIDFeatureFlags::RingMod) && !wantsSync) ||
-        ((customWaveOverride & SID_WAVE_RING) != 0);
     const bool wantsTest = HasFeature(params.features, SIDFeatureFlags::TestReset) ||
                            ((customWaveOverride & SID_WAVE_TEST) != 0);
-
-    const int modIdx = PrevVoiceIdx(voiceIdx);
-    ActiveSIDVoice& mod = voices_.at(static_cast<std::size_t>(modIdx));
-    const auto modBase = static_cast<std::uint8_t>(modIdx * 7);
-    const bool isMetallicRing = (channel == 9) || (program == 14) || (program == 15) ||
-                                (program >= 96 && program <= 103) || (program >= 112 && program <= 119);
-    v.ringModOffset = isMetallicRing ? 6 : -12;
-
-    if (wantsSync || wantsRing) {
-        if (!mod.active && !mod.isModulator) {
-            mod.isModulator = true;
-            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_AD), 0x00, true);
-            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_SR), 0x00, true);
-            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_CTRL), SID_WAVE_TEST, true);
-            if (wantsSync) {
-                const std::uint16_t modFreq =
-                    std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(note)));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
-                         static_cast<std::uint8_t>(modFreq & 0xFFU));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
-                         static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
-                v.syncActive = true;
-                v.modUsesDedicated = true;
-                v.syncSweepSemitones = (program == 62 || program == 63) ? 7.0 : 12.0;
-            } else {
-                const int modNote = std::clamp(note + v.ringModOffset, 12, 115);
-                const std::uint16_t modFreq =
-                    std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(modNote)));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
-                         static_cast<std::uint8_t>(modFreq & 0xFFU));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
-                         static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
-                v.ringActive = true;
-                v.modUsesDedicated = true;
-            }
-        } else if (mod.active && !mod.released && mod.note >= 0) {
-            if (wantsSync) {
-                const int diff = note - mod.note;
-                if (note >= mod.note && (diff == 0 || diff == 12 || diff == 24) && mod.channel != 9) {
-                    v.syncActive = true;
-                    v.modUsesDedicated = false;
-                    v.syncSweepSemitones = 7.0;
-                }
-            } else {
-                const int interval = (((note - mod.note) % 12) + 12) % 12;
-                if (isMetallicRing || (mod.channel != 9 && (interval == 0 || interval == 7))) {
-                    v.ringActive = true;
-                    v.modUsesDedicated = false;
-                }
-            }
-        }
-    }
 
     auto effWave = static_cast<std::uint8_t>(
         params.waveMask & ~(SID_WAVE_SYNC | SID_WAVE_RING | SID_WAVE_TEST | SID_WAVE_GATE));
@@ -402,149 +564,11 @@ void SIDLiveSynthesizer::TriggerVoiceNoteOn(Hardware::SID& sid, int voiceIdx, in
     v.kickSlideStep = 0;
     v.kickBaseFreqHi = 0;
 
+    ProgramVoiceOscillatorAndEnv(sid, v, voiceIdx, note, params, effectiveSr, effWave, wantsTest);
+    ConfigureVoiceFilter(sid, v, voiceIdx, velocity, params.features);
+
     const auto base = static_cast<std::uint8_t>(voiceIdx * 7);
-
-    const std::uint8_t restartCtrl =
-        (v.syncActive || v.ringActive || wantsTest) ? SID_WAVE_TEST : effWave;
-    WriteReg(sid, static_cast<std::uint8_t>(base + REG_CTRL), restartCtrl, true);
-    WriteReg(sid, static_cast<std::uint8_t>(base + REG_AD), 0x00, true);
-    WriteReg(sid, static_cast<std::uint8_t>(base + REG_SR), 0x00, true);
-    if (HasFeature(params.features, SIDFeatureFlags::KickSlide)) {
-        const std::uint16_t startFreq = NoteToSIDFreq(static_cast<double>(note + 12));
-        v.kickSlideStep = 1;
-        v.kickBaseFreqHi = static_cast<std::uint16_t>((startFreq >> 8U) & 0xFFU);
-        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO), static_cast<std::uint8_t>(startFreq & 0xFFU));
-        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI),
-                 static_cast<std::uint8_t>((startFreq >> 8U) & 0xFFU));
-    } else {
-        const double targetNote = v.syncActive ? (static_cast<double>(note) + v.syncSweepSemitones)
-                                               : static_cast<double>(note);
-        const std::uint16_t freq = std::max<std::uint16_t>(1U, NoteToSIDFreq(targetNote));
-        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO), static_cast<std::uint8_t>(freq & 0xFFU));
-        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI), static_cast<std::uint8_t>((freq >> 8U) & 0xFFU));
-    }
-    sid.Clock(10U);
-    WriteReg(sid, static_cast<std::uint8_t>(base + REG_AD), params.attackDecay, true);
-    WriteReg(sid, static_cast<std::uint8_t>(base + REG_SR), effectiveSr, true);
-
-    if ((effWave & (SID_WAVE_PULSE | SID_WAVE_TEST)) != 0) {
-        WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_LO), static_cast<std::uint8_t>(params.pulseWidth & 0xFFU));
-        WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_HI),
-                 static_cast<std::uint8_t>((params.pulseWidth >> 8U) & 0x0FU));
-    }
-
-    const bool hasFilt = HasFeature(params.features, SIDFeatureFlags::BassFilter) ||
-                         HasFeature(params.features, SIDFeatureFlags::VelocityFilter) ||
-                         HasFeature(params.features, SIDFeatureFlags::FilterPluck) ||
-                         HasFeature(params.features, SIDFeatureFlags::FilterBrass) ||
-                         HasFeature(params.features, SIDFeatureFlags::LeadFilter) ||
-                         HasFeature(params.features, SIDFeatureFlags::PadFilter) ||
-                         HasFeature(params.features, SIDFeatureFlags::FilterHP) ||
-                         HasFeature(params.features, SIDFeatureFlags::FilterBP) ||
-                         HasFeature(params.features, SIDFeatureFlags::FilterLFO);
-
-    if (hasFilt) {
-        v.filterEnabled = true;
-        if (HasFeature(params.features, SIDFeatureFlags::FilterHP)) {
-            v.filterMode = FILT_HP;
-        } else if (HasFeature(params.features, SIDFeatureFlags::FilterBP)) {
-            v.filterMode = FILT_BP;
-        } else {
-            v.filterMode = FILT_LP;
-        }
-
-        if (HasFeature(params.features, SIDFeatureFlags::BassFilter) ||
-            HasFeature(params.features, SIDFeatureFlags::LeadFilter)) {
-            v.filterRes = 0x50;
-        } else if (HasFeature(params.features, SIDFeatureFlags::FilterBP)) {
-            v.filterRes = 0x40;
-        } else {
-            v.filterRes = 0x30;
-        }
-
-        const double velNorm = static_cast<double>(std::clamp(velocity, 0, 127)) / 127.0;
-        if (HasFeature(params.features, SIDFeatureFlags::FilterPluck)) {
-            v.cutoffBaseHz = 800.0;
-            v.filterSweepAmount = 2500.0 + (velNorm * 1000.0);
-            v.filterEnvDurSec = 0.15;
-            v.filterEnvType = ENV_PLUCK;
-        } else if (HasFeature(params.features, SIDFeatureFlags::FilterBrass)) {
-            v.cutoffBaseHz = 800.0;
-            v.filterSweepAmount = 2000.0;
-            v.filterEnvDurSec = 0.25;
-            v.filterEnvType = ENV_SWELL;
-        } else if (HasFeature(params.features, SIDFeatureFlags::FilterBP)) {
-            v.cutoffBaseHz = 1200.0;
-            v.filterSweepAmount = 2000.0;
-            v.filterEnvDurSec = 0.10;
-            v.filterEnvType = ENV_PLUCK;
-        } else if (HasFeature(params.features, SIDFeatureFlags::FilterHP)) {
-            v.cutoffBaseHz = 5000.0;
-            v.filterSweepAmount = 0.0;
-            v.filterEnvDurSec = 0.10;
-            v.filterEnvType = ENV_NONE;
-        } else if (HasFeature(params.features, SIDFeatureFlags::BassFilter)) {
-            v.cutoffBaseHz = 800.0;
-            v.filterSweepAmount = 2500.0 + (velNorm * 1000.0);
-            v.filterEnvDurSec = 0.15;
-            v.filterEnvType = ENV_PLUCK;
-        } else if (HasFeature(params.features, SIDFeatureFlags::LeadFilter) ||
-                   HasFeature(params.features, SIDFeatureFlags::PadFilter)) {
-            v.cutoffBaseHz =
-                HasFeature(params.features, SIDFeatureFlags::LeadFilter) ? 2000.0 : 1500.0;
-            if (HasFeature(params.features, SIDFeatureFlags::VelocityFilter)) {
-                v.cutoffBaseHz += velNorm * 1500.0;
-            }
-            v.filterSweepAmount = 0.0;
-            v.filterEnvDurSec = 0.15;
-            v.filterEnvType =
-                HasFeature(params.features, SIDFeatureFlags::FilterLFO) ? ENV_LFO : ENV_NONE;
-        } else if (HasFeature(params.features, SIDFeatureFlags::VelocityFilter)) {
-            v.cutoffBaseHz = 300.0 + (velNorm * 6000.0);
-            v.filterSweepAmount = 0.0;
-            v.filterEnvDurSec = 0.15;
-            v.filterEnvType =
-                HasFeature(params.features, SIDFeatureFlags::FilterLFO) ? ENV_LFO : ENV_NONE;
-        } else {
-            v.cutoffBaseHz = 1000.0;
-            v.filterSweepAmount = 0.0;
-            v.filterEnvDurSec = 0.15;
-            v.filterEnvType =
-                HasFeature(params.features, SIDFeatureFlags::FilterLFO) ? ENV_LFO : ENV_NONE;
-        }
-        v.filterEnvTimerSec = 0.0;
-
-        bool isFilterOwner = true;
-        for (const auto& other : voices_) {
-            if (other.active && other.filterEnabled && other.index != voiceIdx &&
-                other.priorityScore > v.priorityScore) {
-                isFilterOwner = false;
-                break;
-            }
-        }
-        if (isFilterOwner) {
-            double initialHz = v.cutoffBaseHz;
-            if (v.filterEnvType == ENV_PLUCK) {
-                initialHz += v.filterSweepAmount;
-            }
-            initialHz = std::clamp(initialHz, 30.0, 12000.0);
-            const std::uint16_t dacVal = FreqHzToCutoffDAC(initialHz, sid.GetModel());
-            WriteReg(sid, REG_CUTOFF_LO, static_cast<std::uint8_t>(dacVal & 0x07U));
-            WriteReg(sid, REG_CUTOFF_HI, static_cast<std::uint8_t>((dacVal >> 3U) & 0xFFU));
-        }
-        UpdateFilterRouting(sid);
-    } else {
-        v.filterEnabled = false;
-        v.filterMode = FILT_LP;
-        v.filterRes = 0x30;
-        v.cutoffBaseHz = 1000.0;
-        v.filterSweepAmount = 0.0;
-        v.filterEnvDurSec = 0.15;
-        v.filterEnvTimerSec = 0.0;
-        v.filterEnvType = ENV_NONE;
-        UpdateFilterRouting(sid);
-    }
-
+    const auto modBase = static_cast<std::uint8_t>(PrevVoiceIdx(voiceIdx) * 7);
     const auto ctrlVal = static_cast<std::uint8_t>(effWave | SID_WAVE_GATE);
     if (v.modUsesDedicated) {
         WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_CTRL), 0x00, true);
@@ -578,135 +602,129 @@ void SIDLiveSynthesizer::TriggerVoiceNoteOffByNoteId(Hardware::SID& sid, std::ui
     }
 }
 
-void SIDLiveSynthesizer::StepModulationEffects(Hardware::SID& sid, double stepSec, int mainChannel) {
+bool SIDLiveSynthesizer::AdvanceReleasedVoice(Hardware::SID& sid, ActiveSIDVoice& v, double stepSec) {
+    v.releaseTimerSec += stepSec;
+    if (v.releaseTimerSec < v.maxReleaseTimeSec) {
+        return false;
+    }
+    if (v.modUsesDedicated) {
+        ReleaseModulator(sid, PrevVoiceIdx(v.index));
+    }
+    v.syncActive = false;
+    v.ringActive = false;
+    v.modUsesDedicated = false;
+    v.syncSweepSemitones = 0.0;
+    v.active = false;
+    v.released = false;
+    v.filterEnabled = false;
+    v.filterEnvType = ENV_NONE;
+    auto& nxt = voices_.at(static_cast<std::size_t>(NextVoiceIdx(v.index)));
+    if (nxt.active && (nxt.syncActive || nxt.ringActive) && !nxt.modUsesDedicated) {
+        v.isModulator = true;
+        nxt.modUsesDedicated = true;
+        WriteReg(sid, static_cast<std::uint8_t>((v.index * 7) + REG_CTRL), 0x00);
+    }
+    UpdateFilterRouting(sid);
+    return true;
+}
+
+void SIDLiveSynthesizer::StepVoicePitchAndModulation(Hardware::SID& sid, ActiveSIDVoice& v, double stepSec,
+                                                     int mainChannel) {
     constexpr std::array<int, 3> KICK_OFFSETS = {2, 4, 8};
+    const auto base = static_cast<std::uint8_t>(v.index * 7);
 
-    for (auto& v : voices_) {
-        if (!v.active) {
-            continue;
-        }
-        if (v.released) {
-            v.releaseTimerSec += stepSec;
-            if (v.releaseTimerSec >= v.maxReleaseTimeSec) {
-                if (v.modUsesDedicated) {
-                    ReleaseModulator(sid, PrevVoiceIdx(v.index));
-                }
-                v.syncActive = false;
-                v.ringActive = false;
-                v.modUsesDedicated = false;
-                v.syncSweepSemitones = 0.0;
-                v.active = false;
-                v.released = false;
-                v.filterEnabled = false;
-                v.filterEnvType = ENV_NONE;
-                auto& nxt = voices_.at(static_cast<std::size_t>(NextVoiceIdx(v.index)));
-                if (nxt.active && (nxt.syncActive || nxt.ringActive) && !nxt.modUsesDedicated) {
-                    v.isModulator = true;
-                    nxt.modUsesDedicated = true;
-                    WriteReg(sid, static_cast<std::uint8_t>((v.index * 7) + REG_CTRL), 0x00);
-                }
-                UpdateFilterRouting(sid);
-                continue;
+    if (HasFeature(v.features, SIDFeatureFlags::KickSlide) && v.kickSlideStep > 0) {
+        if (v.kickSlideStep <= 3) {
+            const int offset = KICK_OFFSETS.at(static_cast<std::size_t>(v.kickSlideStep - 1));
+            const int nextHi = std::clamp(static_cast<int>(v.kickBaseFreqHi) - offset, 0, 255);
+            WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI), static_cast<std::uint8_t>(nextHi));
+            ++v.kickSlideStep;
+            if (v.kickSlideStep > 3) {
+                v.kickSlideStep = 0;
             }
-        }
-
-        if (v.filterEnabled) {
-            v.filterEnvTimerSec += stepSec;
-        }
-
-        const auto base = static_cast<std::uint8_t>(v.index * 7);
-
-        if (HasFeature(v.features, SIDFeatureFlags::KickSlide) && v.kickSlideStep > 0) {
-            if (v.kickSlideStep <= 3) {
-                const int offset = KICK_OFFSETS.at(static_cast<std::size_t>(v.kickSlideStep - 1));
-                const int nextHi = std::clamp(static_cast<int>(v.kickBaseFreqHi) - offset, 0, 255);
-                WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI), static_cast<std::uint8_t>(nextHi));
-                ++v.kickSlideStep;
-                if (v.kickSlideStep > 3) {
-                    v.kickSlideStep = 0;
-                }
-            }
-        }
-
-        ++v.lfoCounter;
-        if ((v.lfoCounter % 4) != 0 || v.released) {
-            continue;
-        }
-
-        double vibSemitones = 0.0;
-        bool hasVibrato = false;
-        if (HasFeature(v.features, SIDFeatureFlags::Vibrato) && v.lfoCounter >= 8) {
-            if (v.role == MIDITrackRole::Melody || v.channel == mainChannel || mainChannel < 0) {
-                bool isHighest = true;
-                for (const auto& other : voices_) {
-                    if (other.active && other.index != v.index && other.channel == v.channel && other.note > v.note) {
-                        isHighest = false;
-                        break;
-                    }
-                }
-                if (isHighest) {
-                    vibSemitones = std::sin(static_cast<double>(v.lfoCounter / 4) * 0.5) * 0.15;
-                    hasVibrato = true;
-                }
-            }
-        }
-
-        if (v.syncActive) {
-            v.syncSweepSemitones = std::max(2.0, v.syncSweepSemitones - (stepSec * 4.0) * 36.0);
-            double shimmer = 0.0;
-            if (v.syncSweepSemitones <= 2.5) {
-                shimmer = 0.75 * std::sin(static_cast<double>(v.lfoCounter / 4) * 0.45);
-            }
-            const std::uint16_t freq = std::max<std::uint16_t>(
-                1U, NoteToSIDFreq(static_cast<double>(v.note) + vibSemitones + v.syncSweepSemitones + shimmer));
-            WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO),
-                     static_cast<std::uint8_t>(freq & 0xFFU));
-            WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI),
-                     static_cast<std::uint8_t>((freq >> 8U) & 0xFFU));
-            if (v.modUsesDedicated && hasVibrato) {
-                const auto modBase = static_cast<std::uint8_t>(PrevVoiceIdx(v.index) * 7);
-                const std::uint16_t modFreq =
-                    std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(v.note) + vibSemitones));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
-                         static_cast<std::uint8_t>(modFreq & 0xFFU));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
-                         static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
-            }
-        } else if (hasVibrato) {
-            const std::uint16_t freq = NoteToSIDFreq(static_cast<double>(v.note) + vibSemitones);
-            WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO),
-                     static_cast<std::uint8_t>(freq & 0xFFU));
-            WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI),
-                     static_cast<std::uint8_t>((freq >> 8U) & 0xFFU));
-            if (v.ringActive && v.modUsesDedicated) {
-                const auto modBase = static_cast<std::uint8_t>(PrevVoiceIdx(v.index) * 7);
-                const int modNote = std::clamp(v.note + v.ringModOffset, 12, 115);
-                const std::uint16_t modFreq =
-                    std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(modNote) + vibSemitones));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
-                         static_cast<std::uint8_t>(modFreq & 0xFFU));
-                WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
-                         static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
-            }
-        }
-
-        if (HasFeature(v.features, SIDFeatureFlags::PWMSweep)) {
-            int curPw = static_cast<int>(v.pulseWidth) + (128 * v.pwmDir);
-            if (curPw > 0x0E00) {
-                curPw = 0x0E00;
-                v.pwmDir = -1;
-            } else if (curPw < 0x0200) {
-                curPw = 0x0200;
-                v.pwmDir = 1;
-            }
-            v.pulseWidth = static_cast<std::uint16_t>(curPw);
-            WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_LO),
-                     static_cast<std::uint8_t>(v.pulseWidth & 0xFFU));
-            WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_HI),
-                     static_cast<std::uint8_t>((v.pulseWidth >> 8U) & 0x0FU));
         }
     }
 
+    ++v.lfoCounter;
+    if ((v.lfoCounter % 4) != 0 || v.released) {
+        return;
+    }
+
+    double vibSemitones = 0.0;
+    bool hasVibrato = false;
+    if (HasFeature(v.features, SIDFeatureFlags::Vibrato) && v.lfoCounter >= 8) {
+        if (v.role == MIDITrackRole::Melody || v.channel == mainChannel || mainChannel < 0) {
+            bool isHighest = true;
+            for (const auto& other : voices_) {
+                if (other.active && other.index != v.index && other.channel == v.channel && other.note > v.note) {
+                    isHighest = false;
+                    break;
+                }
+            }
+            if (isHighest) {
+                vibSemitones = std::sin(static_cast<double>(v.lfoCounter / 4) * 0.5) * 0.15;
+                hasVibrato = true;
+            }
+        }
+    }
+
+    if (v.syncActive) {
+        v.syncSweepSemitones = std::max(2.0, v.syncSweepSemitones - (stepSec * 4.0) * 36.0);
+        double shimmer = 0.0;
+        if (v.syncSweepSemitones <= 2.5) {
+            shimmer = 0.75 * std::sin(static_cast<double>(v.lfoCounter / 4) * 0.45);
+        }
+        const std::uint16_t freq = std::max<std::uint16_t>(
+            1U, NoteToSIDFreq(static_cast<double>(v.note) + vibSemitones + v.syncSweepSemitones + shimmer));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO),
+                 static_cast<std::uint8_t>(freq & 0xFFU));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI),
+                 static_cast<std::uint8_t>((freq >> 8U) & 0xFFU));
+        if (v.modUsesDedicated && hasVibrato) {
+            const auto modBase = static_cast<std::uint8_t>(PrevVoiceIdx(v.index) * 7);
+            const std::uint16_t modFreq =
+                std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(v.note) + vibSemitones));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
+                     static_cast<std::uint8_t>(modFreq & 0xFFU));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
+                     static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
+        }
+    } else if (hasVibrato) {
+        const std::uint16_t freq = NoteToSIDFreq(static_cast<double>(v.note) + vibSemitones);
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_LO),
+                 static_cast<std::uint8_t>(freq & 0xFFU));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_FREQ_HI),
+                 static_cast<std::uint8_t>((freq >> 8U) & 0xFFU));
+        if (v.ringActive && v.modUsesDedicated) {
+            const auto modBase = static_cast<std::uint8_t>(PrevVoiceIdx(v.index) * 7);
+            const int modNote = std::clamp(v.note + v.ringModOffset, 12, 115);
+            const std::uint16_t modFreq =
+                std::max<std::uint16_t>(1U, NoteToSIDFreq(static_cast<double>(modNote) + vibSemitones));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_LO),
+                     static_cast<std::uint8_t>(modFreq & 0xFFU));
+            WriteReg(sid, static_cast<std::uint8_t>(modBase + REG_FREQ_HI),
+                     static_cast<std::uint8_t>((modFreq >> 8U) & 0xFFU));
+        }
+    }
+
+    if (HasFeature(v.features, SIDFeatureFlags::PWMSweep)) {
+        int curPw = static_cast<int>(v.pulseWidth) + (128 * v.pwmDir);
+        if (curPw > 0x0E00) {
+            curPw = 0x0E00;
+            v.pwmDir = -1;
+        } else if (curPw < 0x0200) {
+            curPw = 0x0200;
+            v.pwmDir = 1;
+        }
+        v.pulseWidth = static_cast<std::uint16_t>(curPw);
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_LO),
+                 static_cast<std::uint8_t>(v.pulseWidth & 0xFFU));
+        WriteReg(sid, static_cast<std::uint8_t>(base + REG_PW_HI),
+                 static_cast<std::uint8_t>((v.pulseWidth >> 8U) & 0x0FU));
+    }
+}
+
+void SIDLiveSynthesizer::StepFilterEnvelopeAndLFO(Hardware::SID& sid) {
     ActiveSIDVoice* filterOwner = nullptr;
     for (auto& v : voices_) {
         if (v.active && !v.released && v.filterEnabled) {
@@ -715,36 +733,57 @@ void SIDLiveSynthesizer::StepModulationEffects(Hardware::SID& sid, double stepSe
             }
         }
     }
-    if (filterOwner != nullptr && (filterOwner->lfoCounter % 4) == 0 &&
-        (filterOwner->filterEnvType != ENV_NONE ||
-         HasFeature(filterOwner->features, SIDFeatureFlags::FilterLFO))) {
-        double hz = filterOwner->cutoffBaseHz;
-        if (filterOwner->filterEnvType == ENV_PLUCK) {
-            const double t = std::min(1.0, filterOwner->filterEnvTimerSec /
-                                               std::max(0.01, filterOwner->filterEnvDurSec));
-            const double decay = (1.0 - t) * (1.0 - t);
-            hz = filterOwner->cutoffBaseHz + (filterOwner->filterSweepAmount * decay);
-            if (filterOwner->filterEnvTimerSec >= filterOwner->filterEnvDurSec) {
-                filterOwner->filterEnvType = ENV_NONE;
-            }
-        } else if (filterOwner->filterEnvType == ENV_SWELL) {
-            const double t = std::min(1.0, filterOwner->filterEnvTimerSec /
-                                               std::max(0.01, filterOwner->filterEnvDurSec));
-            hz = filterOwner->cutoffBaseHz + (filterOwner->filterSweepAmount * t);
-            if (filterOwner->filterEnvTimerSec >= filterOwner->filterEnvDurSec) {
-                filterOwner->filterEnvType = ENV_NONE;
-            }
-        }
-        if (filterOwner->filterEnvType == ENV_LFO ||
-            HasFeature(filterOwner->features, SIDFeatureFlags::FilterLFO)) {
-            const double lfoStep = static_cast<double>(filterOwner->lfoCounter / 4);
-            hz *= 1.0 + (0.25 * std::sin(lfoStep * 0.4));
-        }
-        hz = std::clamp(hz, 30.0, 12000.0);
-        const std::uint16_t dacVal = FreqHzToCutoffDAC(hz, sid.GetModel());
-        WriteReg(sid, REG_CUTOFF_LO, static_cast<std::uint8_t>(dacVal & 0x07U));
-        WriteReg(sid, REG_CUTOFF_HI, static_cast<std::uint8_t>((dacVal >> 3U) & 0xFFU));
+    if (filterOwner == nullptr || (filterOwner->lfoCounter % 4) != 0) {
+        return;
     }
+    if (filterOwner->filterEnvType == ENV_NONE &&
+        !HasFeature(filterOwner->features, SIDFeatureFlags::FilterLFO)) {
+        return;
+    }
+
+    double hz = filterOwner->cutoffBaseHz;
+    if (filterOwner->filterEnvType == ENV_PLUCK) {
+        const double t = std::min(1.0, filterOwner->filterEnvTimerSec /
+                                           std::max(0.01, filterOwner->filterEnvDurSec));
+        const double decay = (1.0 - t) * (1.0 - t);
+        hz = filterOwner->cutoffBaseHz + (filterOwner->filterSweepAmount * decay);
+        if (filterOwner->filterEnvTimerSec >= filterOwner->filterEnvDurSec) {
+            filterOwner->filterEnvType = ENV_NONE;
+        }
+    } else if (filterOwner->filterEnvType == ENV_SWELL) {
+        const double t = std::min(1.0, filterOwner->filterEnvTimerSec /
+                                           std::max(0.01, filterOwner->filterEnvDurSec));
+        hz = filterOwner->cutoffBaseHz + (filterOwner->filterSweepAmount * t);
+        if (filterOwner->filterEnvTimerSec >= filterOwner->filterEnvDurSec) {
+            filterOwner->filterEnvType = ENV_NONE;
+        }
+    }
+    if (filterOwner->filterEnvType == ENV_LFO ||
+        HasFeature(filterOwner->features, SIDFeatureFlags::FilterLFO)) {
+        const double lfoStep = static_cast<double>(filterOwner->lfoCounter / 4);
+        hz *= 1.0 + (0.25 * std::sin(lfoStep * 0.4));
+    }
+    hz = std::clamp(hz, 30.0, 12000.0);
+    const std::uint16_t dacVal = FreqHzToCutoffDAC(hz, sid.GetModel());
+    WriteReg(sid, REG_CUTOFF_LO, static_cast<std::uint8_t>(dacVal & 0x07U));
+    WriteReg(sid, REG_CUTOFF_HI, static_cast<std::uint8_t>((dacVal >> 3U) & 0xFFU));
+}
+
+void SIDLiveSynthesizer::StepModulationEffects(Hardware::SID& sid, double stepSec, int mainChannel) {
+    for (auto& v : voices_) {
+        if (!v.active) {
+            continue;
+        }
+        if (v.released && AdvanceReleasedVoice(sid, v, stepSec)) {
+            continue;
+        }
+        if (v.filterEnabled) {
+            v.filterEnvTimerSec += stepSec;
+        }
+        StepVoicePitchAndModulation(sid, v, stepSec, mainChannel);
+    }
+
+    StepFilterEnvelopeAndLFO(sid);
 }
 
 void SIDLiveSynthesizer::AllNotesOff(Hardware::SID& sid) {

@@ -1,16 +1,35 @@
 #pragma once
 
+namespace Backend {
+class IEmulatorBackend;
+}  // namespace Backend
+
 namespace Control {
-struct AppState;
-class SessionController;
+struct CRTParams;
+struct DebuggerState;
+struct EmulationState;
+struct PopupState;
+struct ROMState;
+struct ScriptState;
+class BackendLifecycleController;
+class RomCartridgeController;
 class SettingsController;
+class StorageScriptController;
 }  // namespace Control
 
 namespace GUI {
 
 struct DebuggerContext {
-    Control::AppState& state;
-    Control::SessionController& session;
+    Backend::IEmulatorBackend* backend = nullptr;
+    Control::ROMState& rom;
+    Control::EmulationState& emulation;
+    Control::CRTParams& crt;
+    Control::DebuggerState& debugger;
+    Control::PopupState& popups;
+    Control::ScriptState& script;
+    Control::BackendLifecycleController& lifecycle;
+    Control::RomCartridgeController& romCartridge;
+    Control::StorageScriptController& storage;
     Control::SettingsController& settings;
     float uiScale = 1.0F;
 };

@@ -3,15 +3,13 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <format>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "Backend/IEmulatorBackend.h"
+#include "Frontend/GUI/Debugger/SubroutineAggregator.h"
 
 namespace GUI {
 
@@ -44,35 +42,6 @@ std::shared_ptr<FlameGraphNode> FindNodeByPath(
 
 }  // namespace
 
-bool FlameGraphView::MatchesFilter(std::string_view name, uint16_t addr) const {
-    if (filter_[0] == '\0') {
-        return true;
-    }
-    std::string f(filter_.data());
-    for (char& c : f) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-
-    std::string n(name);
-    for (char& c : n) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    if (n.find(f) != std::string::npos) {
-        return true;
-    }
-
-    const std::string hexPlain = std::format("{:04x}", addr);
-    if (hexPlain.find(f) != std::string::npos) {
-        return true;
-    }
-    const std::string hexDollar = std::format("${:04x}", addr);
-    return hexDollar.find(f) != std::string::npos;
-}
-
-std::string FlameGraphView::FormatHex16(uint16_t addr) {
-    return std::format("${:04X}", addr);
-}
-
 bool FlameGraphView::DrawFilterControls(const char* inputId,
                                         const char* hint,
                                         float width,
@@ -89,18 +58,18 @@ bool FlameGraphView::DrawFilterControls(const char* inputId,
     return changed;
 }
 
-void FlameGraphView::Draw(Backend::IEmulatorBackend& backend,
-                          const Hardware::SubroutineProfiler::Snapshot& snapshot,
-                          float uiScale) {
+FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snapshot& snapshot,
+                                       bool captureEnabled,
+                                       float uiScale) {
+    FlameGraphActions actions;
     if (ImGui::Button("Clear Data")) {
-        backend.ClearProfiler();
-        backend.GetSubroutineProfiler().Clear();
+        actions.clearData = true;
         zoomPath_.clear();
     }
     ImGui::SameLine();
-    bool enabled = backend.GetSubroutineProfiler().IsEnabled();
+    bool enabled = captureEnabled;
     if (ImGui::Checkbox("Capture", &enabled)) {
-        backend.GetSubroutineProfiler().SetEnabled(enabled);
+        actions.setCaptureEnabled = enabled;
     }
     ImGui::SameLine();
     const bool hasZoom = !zoomPath_.empty();
@@ -124,7 +93,7 @@ void FlameGraphView::Draw(Backend::IEmulatorBackend& backend,
         ImGui::Spacing();
         ImGui::TextColored(ImVec4(0.7F, 0.7F, 0.7F, 1.0F),
                            "No profiler data recorded yet. Enable 'Capture' and run code in the emulator.");
-        return;
+        return actions;
     }
 
     auto activeRoot = FindNodeByPath(snapshot.root, zoomPath_);
@@ -137,7 +106,7 @@ void FlameGraphView::Draw(Backend::IEmulatorBackend& backend,
     if (activeTotalCycles == 0) {
         ImGui::Spacing();
         ImGui::TextColored(ImVec4(0.7F, 0.7F, 0.7F, 1.0F), "Selected subtree has 0 total cycles.");
-        return;
+        return actions;
     }
 
     struct RenderBox {
@@ -224,7 +193,7 @@ void FlameGraphView::Draw(Backend::IEmulatorBackend& backend,
             const bool filterActive = HasFilter();
             bool matchesFilter = true;
             if (filterActive) {
-                matchesFilter = MatchesFilter(box.node->name, box.node->address);
+                matchesFilter = MatchesSubroutineFilter(box.node->name, box.node->address, FilterText());
                 if (!matchesFilter) {
                     boxColor.w = 0.25F;
                 }
@@ -319,6 +288,7 @@ void FlameGraphView::Draw(Backend::IEmulatorBackend& backend,
 
         ImGui::EndChild();
     }
+    return actions;
 }
 
 }  // namespace GUI

@@ -10,6 +10,10 @@ namespace Control {
 RecordingController::RecordingController() = default;
 RecordingController::~RecordingController() = default;
 
+bool RecordingController::IsFFmpegAvailable() noexcept {
+    return MediaExporter::IsAvailable();
+}
+
 void RecordingController::NormalizeSettings(RecordingSettings& settings, bool ffmpegAvailable) noexcept {
     if (!ffmpegAvailable) {
         settings.type = RecordingType::Audio;
@@ -28,18 +32,26 @@ bool RecordingController::IsActive() const noexcept {
     return exporter_ != nullptr;
 }
 
-bool RecordingController::InitializeExporter(AppState& state) {
+bool RecordingController::StartAudioRecording(Backend::IEmulatorBackend* backend, const std::string& path) {
+    if (backend == nullptr) {
+        return false;
+    }
+    backend->GetSID().StartRecording(path);
+    return backend->GetSID().IsRecording();
+}
+
+void RecordingController::StartMediaRecording(EmulationState& emulation, const std::string& path) {
+    emulation.recordingVideoPath = path;
+    emulation.isRecordingVideo = true;
+}
+
+bool RecordingController::InitializeExporter(AppState& state, const VideoFrameSource& video) {
     if (!state.backend) {
         return false;
     }
     auto& sid = state.backend->GetSID();
 
     exporter_ = std::make_unique<MediaExporter>();
-    const MediaExporter::AudioParams audioParams{
-        .sampleRate = state.cachedSidSampleRate,
-        .channels = 1,
-        .bitDepth = 16,
-    };
 
     int videoW = kSidCaptureWidth;
     int videoH = kSidCaptureHeight;
@@ -49,19 +61,27 @@ bool RecordingController::InitializeExporter(AppState& state) {
     if (state.emulation.recordingSettings.type != RecordingType::SIDWindow) {
         videoW = Hardware::GPU::VRAM_WIDTH;
         videoH = Hardware::GPU::VRAM_HEIGHT;
-        procW = state.render.lastDisplayW > 0 ? state.render.lastDisplayW : 600;
-        procH = state.render.lastDisplayH > 0 ? state.render.lastDisplayH : 450;
+        procW = video.processedWidth > 0 ? video.processedWidth : 600;
+        procH = video.processedHeight > 0 ? video.processedHeight : 450;
     }
 
-    const bool initOk = exporter_->Initialize(
-        state.emulation.recordingVideoPath,
-        videoW, videoH, procW, procH, audioParams,
-        state.emulation.recordingSettings.type,
-        state.emulation.recordingSettings.format,
-        state.emulation.recordingSettings.audioFormat,
-        state.emulation.recordingSettings.recordRaw,
-        state.emulation.recordingSettings.recordProcessed);
-    if (!initOk) {
+    const MediaExportConfig config{
+        .filename = state.emulation.recordingVideoPath,
+        .rawWidth = videoW,
+        .rawHeight = videoH,
+        .processedWidth = procW,
+        .processedHeight = procH,
+        .sampleRate = state.cachedSidSampleRate,
+        .channels = 1,
+        .bitDepth = 16,
+        .type = state.emulation.recordingSettings.type,
+        .format = state.emulation.recordingSettings.format,
+        .audioFormat = state.emulation.recordingSettings.audioFormat,
+        .recordRaw = state.emulation.recordingSettings.recordRaw,
+        .recordProcessed = state.emulation.recordingSettings.recordProcessed,
+    };
+
+    if (!exporter_->Initialize(config)) {
         state.emulation.isRecordingVideo = false;
         exporter_.reset();
         return false;
@@ -89,7 +109,9 @@ void RecordingController::StopAndDetach(AppState& state) {
     }
 }
 
-void RecordingController::Update(AppState& state, const std::function<void()>& captureSidWindow) {
+void RecordingController::Update(AppState& state,
+                                 const VideoFrameSource& video,
+                                 const std::function<void()>& captureSidWindow) {
     if (state.emulation.isRecordingVideo) {
         const bool shouldAutoStop = !state.backend || state.backend->IsHalted() || !state.backend->IsRunning();
         if (shouldAutoStop && (!state.backend || state.backend->GetTotalCycles() > 0)) {
@@ -101,7 +123,7 @@ void RecordingController::Update(AppState& state, const std::function<void()>& c
     }
 
     if (state.emulation.isRecordingVideo && !exporter_) {
-        InitializeExporter(state);
+        InitializeExporter(state, video);
     } else if (!state.emulation.isRecordingVideo && exporter_) {
         if (state.backend) {
             state.backend->GetSID().ClearAudioCallback();
@@ -111,15 +133,15 @@ void RecordingController::Update(AppState& state, const std::function<void()>& c
     }
 
     if (exporter_ && state.emulation.recordingSettings.type != RecordingType::Audio) {
-        uint32_t processedTex = state.render.lastDisplayTex != 0 ? state.render.lastDisplayTex : state.render.vramTexture;
-        uint32_t rawTex = state.render.vramTexture;
+        uint32_t processedTex = video.processedTextureId != 0 ? video.processedTextureId : video.rawTextureId;
+        uint32_t rawTex = video.rawTextureId;
 
         if (state.emulation.recordingSettings.type == RecordingType::SIDWindow) {
             if (captureSidWindow) {
                 captureSidWindow();
             }
-            rawTex = state.render.sidTexture;
-            processedTex = state.render.sidTexture;
+            rawTex = video.sidTextureId;
+            processedTex = video.sidTextureId;
         }
 
         exporter_->PushFrames(rawTex, processedTex, state.backend ? state.backend->IsPaused() : true);

@@ -5,7 +5,9 @@
 #include <filesystem>
 #include <format>
 
-#include "Frontend/Control/AppState.h"
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Control/SharePayloadCodec.h"
 #include "Hardware/Core/Logger.h"
 
 namespace Control {
@@ -13,24 +15,27 @@ namespace Control {
 namespace {
 const Core::Cartridge emptyCart;
 
-void PopulateZipArchive(mz_zip_archive& zip, const AppState& state, const std::string& manifestStr) {
+void PopulateZipArchive(mz_zip_archive& zip,
+                        const Backend::IEmulatorBackend* backend,
+                        const ROMState& rom,
+                        const std::string& manifestStr) {
     mz_zip_writer_add_mem(&zip, "manifest.json", manifestStr.data(), manifestStr.size(), MZ_BEST_COMPRESSION);
 
-    const auto& cart = state.backend ? state.backend->GetCartridge() : emptyCart;
+    const auto& cart = backend != nullptr ? backend->GetCartridge() : emptyCart;
     if (cart.loaded && !cart.romData.empty()) {
         mz_zip_writer_add_mem(&zip, "rom.bin", cart.romData.data(), cart.romData.size(), MZ_BEST_COMPRESSION);
-    } else if (!state.rom.data.empty()) {
-        mz_zip_writer_add_mem(&zip, "rom.bin", state.rom.data.data(), state.rom.data.size(), MZ_BEST_COMPRESSION);
-    } else if (!state.rom.bin.empty() && std::filesystem::exists(state.rom.bin)) {
-        mz_zip_writer_add_file(&zip, "rom.bin", state.rom.bin.c_str(), nullptr, 0, MZ_BEST_COMPRESSION);
+    } else if (!rom.data.empty()) {
+        mz_zip_writer_add_mem(&zip, "rom.bin", rom.data.data(), rom.data.size(), MZ_BEST_COMPRESSION);
+    } else if (!rom.bin.empty() && std::filesystem::exists(rom.bin)) {
+        mz_zip_writer_add_file(&zip, "rom.bin", rom.bin.c_str(), nullptr, 0, MZ_BEST_COMPRESSION);
     }
 
     if (cart.loaded && !cart.vramData.empty()) {
         mz_zip_writer_add_mem(&zip, "vram.bin", cart.vramData.data(), cart.vramData.size(), MZ_BEST_COMPRESSION);
     }
 
-    if (state.backend && state.backend->GetSDCard().IsMounted()) {
-        const std::string sdPath = state.backend->GetSDCard().GetMountedPath();
+    if (backend != nullptr && backend->GetSDCard().IsMounted()) {
+        const std::string sdPath = backend->GetSDCard().GetMountedPath();
         if (!mz_zip_writer_add_file(&zip, "sdcard.img", sdPath.c_str(), nullptr, 0, MZ_BEST_COMPRESSION)) {
             Core::Logger::Warn("Warning: Could not read mounted SD Card file for export: {}", sdPath);
         }
@@ -39,37 +44,13 @@ void PopulateZipArchive(mz_zip_archive& zip, const AppState& state, const std::s
 
 }  // namespace
 
-std::string CartridgeExporter::Base64UrlEncode(const uint8_t* data, size_t length) {
-    static constexpr char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    std::string encoded;
-    encoded.reserve(((length + 2) / 3) * 4);
-    for (size_t i = 0; i < length; i += 3) {
-        uint32_t val = static_cast<uint32_t>(data[i]) << 16;
-        if (i + 1 < length) {
-            val |= static_cast<uint32_t>(data[i + 1]) << 8;
-        }
-        if (i + 2 < length) {
-            val |= static_cast<uint32_t>(data[i + 2]);
-        }
-        encoded.push_back(table[(val >> 18) & 0x3F]);
-        encoded.push_back(table[(val >> 12) & 0x3F]);
-        if (i + 1 < length) {
-            encoded.push_back(table[(val >> 6) & 0x3F]);
-        }
-        if (i + 2 < length) {
-            encoded.push_back(table[val & 0x3F]);
-        }
-    }
-    return encoded;
-}
-
-nlohmann::json CartridgeExporter::BuildBusJson(const AppState& state) {
+nlohmann::json CartridgeExporter::BuildBusJson(const Backend::IEmulatorBackend* backend) {
     auto busArray = nlohmann::json::array();
-    if (!state.backend) {
+    if (backend == nullptr) {
         return busArray;
     }
-    for (const auto& reg : state.backend->GetMem().GetRegisteredDevices()) {
-        if (reg.isVirtual || !reg.device) {
+    for (const auto& reg : backend->GetMem().GetRegisteredDevices()) {
+        if (reg.isVirtual || reg.device == nullptr) {
             continue;
         }
         busArray.push_back({
@@ -81,12 +62,13 @@ nlohmann::json CartridgeExporter::BuildBusJson(const AppState& state) {
     return busArray;
 }
 
-nlohmann::json CartridgeExporter::GenerateManifest(const AppState& state,
+nlohmann::json CartridgeExporter::GenerateManifest(const Backend::IEmulatorBackend* backend,
+                                                   const EmulationState& emulation,
                                                    std::string_view name,
                                                    std::string_view author,
                                                    std::string_view description,
                                                    std::string_view version,
-                                                   int sidModel) {
+                                                   Hardware::SIDModel sidModel) {
     nlohmann::json manifest;
     manifest["version"] = "2.2";
     manifest["metadata"] = {
@@ -97,24 +79,25 @@ nlohmann::json CartridgeExporter::GenerateManifest(const AppState& state,
         {"type", "rom"}
     };
     manifest["rom"] = "rom.bin";
-    const auto& cart = state.backend ? state.backend->GetCartridge() : emptyCart;
+    const auto& cart = backend != nullptr ? backend->GetCartridge() : emptyCart;
     if (cart.loaded && !cart.vramData.empty()) {
         manifest["vram"] = "vram.bin";
     }
     manifest["config"] = {
-        {"target_ips", state.emulation.instructionsPerFrame},
-        {"gpu_enabled", state.emulation.gpuEnabled},
-        {"cycle_accurate", state.emulation.cycleAccurate},
-        {"sid_enabled", state.backend ? state.backend->GetSID().IsSoundEnabled() : true},
-        {"sid_model", sidModel == 0 ? "6581" : "8580"},
-        {"esp_enabled", state.emulation.espEnabled},
-        {"sd_enabled", state.emulation.sdEnabled}
+        {"target_ips", emulation.instructionsPerFrame},
+        {"gpu_enabled", emulation.gpuEnabled},
+        {"cycle_accurate", emulation.cycleAccurate},
+        {"sid_enabled", backend != nullptr ? backend->GetSID().IsSoundEnabled() : true},
+        {"sid_model", sidModel == Hardware::SIDModel::MOS6581 ? "6581" : "8580"},
+        {"esp_enabled", emulation.espEnabled},
+        {"sd_enabled", emulation.sdEnabled}
     };
-    manifest["bus"] = BuildBusJson(state);
+    manifest["bus"] = BuildBusJson(backend);
     return manifest;
 }
 
-bool CartridgeExporter::ExportCartridgeToFile(const AppState& state,
+bool CartridgeExporter::ExportCartridgeToFile(const Backend::IEmulatorBackend* backend,
+                                              const ROMState& rom,
                                               const std::string& manifestStr,
                                               const std::string& outPath) {
     mz_zip_archive zip;
@@ -123,21 +106,23 @@ bool CartridgeExporter::ExportCartridgeToFile(const AppState& state,
         return false;
     }
 
-    PopulateZipArchive(zip, state, manifestStr);
+    PopulateZipArchive(zip, backend, rom, manifestStr);
     mz_zip_writer_finalize_archive(&zip);
     mz_zip_writer_end(&zip);
     return true;
 }
 
 std::expected<std::vector<uint8_t>, std::string> CartridgeExporter::BuildCartridgeZipBytes(
-    const AppState& state, const std::string& manifestStr) {
+    const Backend::IEmulatorBackend* backend,
+    const ROMState& rom,
+    const std::string& manifestStr) {
     mz_zip_archive zip;
     std::memset(&zip, 0, sizeof(zip));
     if (mz_zip_writer_init_heap(&zip, 0, 0) == MZ_FALSE) {
         return std::unexpected("Failed to initialize in-memory ZIP writer.");
     }
 
-    PopulateZipArchive(zip, state, manifestStr);
+    PopulateZipArchive(zip, backend, rom, manifestStr);
     void* bufPtr = nullptr;
     size_t bufSize = 0;
     if (mz_zip_writer_finalize_heap_archive(&zip, &bufPtr, &bufSize) == MZ_FALSE || bufPtr == nullptr) {
@@ -156,27 +141,20 @@ std::expected<std::vector<uint8_t>, std::string> CartridgeExporter::BuildCartrid
 }
 
 std::expected<std::string, std::string> CartridgeExporter::BuildCartridgeShareUrl(
-    const AppState& state, const std::string& manifestStr) {
-    auto zipBytes = BuildCartridgeZipBytes(state, manifestStr);
+    const Backend::IEmulatorBackend* backend,
+    const ROMState& rom,
+    const std::string& manifestStr) {
+    const auto zipBytes = BuildCartridgeZipBytes(backend, rom, manifestStr);
     if (!zipBytes) {
         return std::unexpected(zipBytes.error());
     }
 
-    const auto origSize = static_cast<uint32_t>(zipBytes->size());
-    const mz_ulong bound = mz_compressBound(origSize);
-    std::vector<uint8_t> compressed(4 + bound);
-    compressed[0] = static_cast<uint8_t>(origSize & 0xFF);
-    compressed[1] = static_cast<uint8_t>((origSize >> 8) & 0xFF);
-    compressed[2] = static_cast<uint8_t>((origSize >> 16) & 0xFF);
-    compressed[3] = static_cast<uint8_t>((origSize >> 24) & 0xFF);
-
-    mz_ulong compSize = bound;
-    if (mz_compress(compressed.data() + 4, &compSize, zipBytes->data(), origSize) != MZ_OK) {
-        return std::unexpected("Failed to compress cartridge archive.");
+    const auto compressed = SharePayloadCodec::EncodeZlibWithSizeHeader(*zipBytes);
+    if (!compressed) {
+        return std::unexpected(compressed.error());
     }
-    compressed.resize(4 + compSize);
 
-    return "https://manufloso.dev/65c02-SIM/#code=" + Base64UrlEncode(compressed.data(), compressed.size());
+    return "https://manufloso.dev/65c02-SIM/#code=" + SharePayloadCodec::Base64UrlEncode(*compressed);
 }
 
 }  // namespace Control

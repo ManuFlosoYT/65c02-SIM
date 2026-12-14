@@ -1,59 +1,70 @@
 #include "Frontend/UpdateChecker.h"
 
 #include <httplib.h>
-#include <atomic>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <thread>
+
 #include "Hardware/Core/Logger.h"
 
 namespace Frontend {
 
 namespace {
 
-std::mutex& GetCancelMutex() {
+struct CheckSession {
+    std::mutex mutex;
+    bool cancelled = false;
+};
+
+std::mutex& GetSessionMutex() {
     static std::mutex m;
     return m;
 }
 
-std::shared_ptr<std::atomic<bool>>& GetCancelFlag() {
-    static std::shared_ptr<std::atomic<bool>> flag;
-    return flag;
+std::shared_ptr<CheckSession>& GetActiveSession() {
+    static std::shared_ptr<CheckSession> session;
+    return session;
 }
 
 }  // namespace
 
 void UpdateChecker::CheckForUpdates(const std::string& currentVersion, const UpdateCallback& callback) {
-    auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
+    auto session = std::make_shared<CheckSession>();
     {
-        std::scoped_lock lock(GetCancelMutex());
-        if (GetCancelFlag()) {
-            GetCancelFlag()->store(true, std::memory_order_release);
+        std::scoped_lock lock(GetSessionMutex());
+        if (GetActiveSession()) {
+            std::scoped_lock activeLock(GetActiveSession()->mutex);
+            GetActiveSession()->cancelled = true;
         }
-        GetCancelFlag() = cancelFlag;
+        GetActiveSession() = session;
     }
 
-    std::thread([currentVersion, callback, cancelFlag]() {
-        std::string latestTag = FetchLatestReleaseTag();
-        if (latestTag.empty() || cancelFlag->load(std::memory_order_acquire)) {
+    std::thread([currentVersion, callback, session]() {
+        const std::string latestTag = FetchLatestReleaseTag();
+        if (latestTag.empty()) {
             return;
         }
 
-        Version current = Version::Parse(currentVersion);
-        Version latest = Version::Parse(latestTag);
+        const Version current = Version::Parse(currentVersion);
+        const Version latest = Version::Parse(latestTag);
 
-        if (!cancelFlag->load(std::memory_order_acquire)) {
+        std::scoped_lock lock(session->mutex);
+        if (!session->cancelled && callback) {
             callback(latest > current, latestTag);
         }
     }).detach();
 }
 
 void UpdateChecker::Cancel() {
-    std::scoped_lock lock(GetCancelMutex());
-    if (GetCancelFlag()) {
-        GetCancelFlag()->store(true, std::memory_order_release);
-        GetCancelFlag().reset();
+    std::shared_ptr<CheckSession> session;
+    {
+        std::scoped_lock lock(GetSessionMutex());
+        session = std::move(GetActiveSession());
+    }
+    if (session) {
+        std::scoped_lock sessionLock(session->mutex);
+        session->cancelled = true;
     }
 }
 

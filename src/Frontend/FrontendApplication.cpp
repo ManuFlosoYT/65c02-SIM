@@ -6,28 +6,36 @@
 #include <imgui_impl_sdl3.h>
 
 #include "Frontend/Control/AppState.h"
+#include "Frontend/Control/BackendLifecycleController.h"
 #include "Frontend/Control/ConfigManager.h"
 #include "Frontend/Control/RecordingController.h"
-#include "Frontend/Control/SessionController.h"
+#include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SettingsController.h"
+#include "Frontend/Control/StorageScriptController.h"
 #include "Frontend/GL/GLLoader.h"
-#include "Frontend/GUI/BackendErrorPopup.h"
 #include "Frontend/GUI/ConsoleWindow.h"
 #include "Frontend/GUI/ControlWindow.h"
+#include "Frontend/GUI/Debugger/DebuggerContext.h"
 #include "Frontend/GUI/Debugger/DebuggerHost.h"
 #include "Frontend/GUI/IDEWindow.h"
+#include "Frontend/GUI/LCDWindow.h"
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
 #include "Frontend/GUI/MIDI/MIDIWorkspaceWindow.h"
 #include "Frontend/GUI/PopupManager.h"
+#include "Frontend/GUI/RegistersWindow.h"
+#include "Frontend/GUI/ScriptConsoleWindow.h"
 #include "Frontend/GUI/SIDViewerWindow.h"
+#include "Frontend/GUI/Style/FontLoader.h"
 #include "Frontend/GUI/Style/Style.h"
 #include "Frontend/GUI/UIModules.h"
 #include "Frontend/GUI/Video/SIDWindowFrameGrabber.h"
+#include "Frontend/GUI/Video/VideoRenderSurface.h"
 #include "Frontend/GUI/Video/VRAMViewerWindow.h"
 #include "Frontend/Platform/PlatformAppRuntime.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Frontend/Platform/PlatformHooks.h"
+#include "Frontend/PlatformBootstrap.h"
 #include "Hardware/Core/Logger.h"
 #include "IconPixels.h"
 
@@ -120,7 +128,7 @@ void FrontendApplication::InitializeImGui() {
     ImGui::StyleColorsDark();
     SetupImGuiStyle();
     SetupModernStyle();
-    SetupFont();
+    GUI::FontLoader::SetupFont();
 
     styleBasis_ = std::make_unique<GUI::LayoutStyleBasis>();
     styleBasis_->compactStyle = ImGui::GetStyle();
@@ -139,22 +147,28 @@ bool FrontendApplication::Initialize(const Args& args) {
     }
 
     state_ = std::make_unique<Control::AppState>();
-    Control::ConfigManager::Init(*state_);
-    state_->cachedSidSampleRate = kSidSampleRate;
+    Control::ConfigManager::Init(state_->emulation, state_->crt);
+    state_->cachedSidSampleRate = Control::kDefaultSidSampleRate;
 
     recording_ = std::make_unique<Control::RecordingController>();
-    session_ = std::make_unique<Control::SessionController>(*state_, recording_.get());
-    settings_ = std::make_unique<Control::SettingsController>(*state_, *session_);
+    lifecycle_ = std::make_unique<Control::BackendLifecycleController>(*state_, recording_.get());
+    romCartridge_ = std::make_unique<Control::RomCartridgeController>(*state_, *lifecycle_);
+    storage_ = std::make_unique<Control::StorageScriptController>(*state_, *lifecycle_);
+    settings_ = std::make_unique<Control::SettingsController>(*state_, *storage_);
 
+    videoSurface_ = std::make_unique<GUI::VideoRenderSurface>();
     debuggerHost_ = std::make_unique<GUI::DebuggerHost>();
     controlPanel_ = std::make_unique<GUI::ControlPanel>();
+    registersPanel_ = std::make_unique<GUI::RegistersPanel>();
+    lcdPanel_ = std::make_unique<GUI::LCDPanel>();
     consolePanel_ = std::make_unique<GUI::ConsolePanel>();
+    scriptConsolePanel_ = std::make_unique<GUI::ScriptConsolePanel>();
     sidPanel_ = std::make_unique<GUI::SIDViewerPanel>();
     vramPanel_ = std::make_unique<GUI::VRAMViewerPanel>();
     idePanel_ = std::make_unique<GUI::IDEPanel>();
     midiPanel_ = std::make_unique<GUI::MIDIWorkspacePanel>();
 
-    Platform::ConfigurePlatformServices(*state_, *session_);
+    PlatformBootstrap::ConfigureGuiServices(*state_, *romCartridge_, *storage_);
     InitializeImGui();
 
     if (!args.romPath.empty()) {
@@ -166,13 +180,10 @@ bool FrontendApplication::Initialize(const Args& args) {
 }
 
 void FrontendApplication::HandleWindowCloseRequested() {
-    if (session_->ShouldPromptCartridgeSDSave()) {
-        if (state_->backend) {
-            state_->backend->Pause();
-        }
-        state_->popups.showCartridgeSavePrompt = true;
-        state_->popups.pendingCartridgeAction = Control::PendingCartridgeAction::Exit;
-    } else {
+    if (romCartridge_) {
+        romCartridge_->PromptOrExecuteCartridgeAction(Control::PendingCartridgeAction::Exit);
+    }
+    if (!romCartridge_ || (state_ && state_->requestExit)) {
         done_ = true;
     }
 }
@@ -196,7 +207,7 @@ bool FrontendApplication::IsEmulationActive() const noexcept {
 }
 
 void FrontendApplication::TickFrame() {
-    if (Control::ConfigManager::CheckAutoReload(*state_)) {
+    if (Control::ConfigManager::CheckAutoReload(state_->emulation, state_->crt)) {
         settings_->ApplyToBackend();
         settings_->CaptureSavedSnapshot();
     }
@@ -207,14 +218,7 @@ void FrontendApplication::TickFrame() {
         done_ = true;
     }
 
-    if (state_->backend && state_->backend->HasError()) {
-        session_->TriggerBackendError(state_->backend->GetLastError(), true);
-        state_->backend->ClearError();
-    }
-
-    if (state_->backend && !state_->backend->IsPaused()) {
-        state_->emulation.instructionsPerFrame = state_->backend->GetTargetIPS();
-    }
+    lifecycle_->TickBackendSync(SDL_GetTicks());
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -232,28 +236,68 @@ void FrontendApplication::TickFrame() {
 
     Platform::PollPendingDialogs();
 
-    const bool shouldEmitCycles = state_->HasBackend() && !state_->backend->IsPaused() &&
-                                  !state_->backend->IsHalted() && !state_->lastBackendError.active;
-    state_->popups.UpdateWatchdog(shouldEmitCycles,
-                                  state_->backend ? state_->backend->GetTotalCycles() : 0ULL,
-                                  SDL_GetTicks());
+    GUI::PopupManager::ModalContext modalCtx{
+        .backend = state_->backend.get(),
+        .backendError = state_->lastBackendError,
+        .popups = state_->popups,
+        .update = state_->update,
+        .sdk = state_->sdk,
+        .romCartridge = *romCartridge_,
+        .storage = *storage_,
+        .lifecycle = *lifecycle_,
+        .cachedSidSampleRate = state_->cachedSidSampleRate,
+        .uiScale = state_->render.uiScale,
+        .requestExit = state_->requestExit,
+    };
+    GUI::PopupManager::DrawModals(modalCtx);
 
-    GUI::PopupManager::Draw(*state_, *session_);
-    GUI::DrawBackendErrorPopup(*state_, *session_);
+    GUI::DebuggerContext debuggerCtx{
+        .backend = state_->backend.get(),
+        .rom = state_->rom,
+        .emulation = state_->emulation,
+        .crt = state_->crt,
+        .debugger = state_->debugger,
+        .popups = state_->popups,
+        .script = state_->script,
+        .lifecycle = *lifecycle_,
+        .romCartridge = *romCartridge_,
+        .storage = *storage_,
+        .settings = *settings_,
+        .uiScale = state_->render.uiScale,
+    };
 
     GUI::WorkspacePanels panels{
-        .session = *session_,
-        .settings = *settings_,
-        .recording = *recording_,
-        .debuggerHost = *debuggerHost_,
         .controlPanel = *controlPanel_,
-        .consolePanel = *consolePanel_,
-        .sidPanel = *sidPanel_,
+        .registersPanel = *registersPanel_,
+        .lcdPanel = *lcdPanel_,
         .vramPanel = *vramPanel_,
-        .idePanel = *idePanel_,
-        .midiPanel = *midiPanel_,
+        .sidPanel = *sidPanel_,
+        .consolePanel = *consolePanel_,
+        .scriptConsolePanel = *scriptConsolePanel_,
+        .debuggerHost = *debuggerHost_,
+        .ide = *idePanel_,
+        .midi = *midiPanel_,
+        .videoSurface = *videoSurface_,
     };
-    Frontend::DrawGUIWindows(*state_, panels, layout, metrics, windowFlags);
+    GUI::WorkspaceContext wsCtx{
+        .backend = state_->backend.get(),
+        .rom = state_->rom,
+        .emulation = state_->emulation,
+        .script = state_->script,
+        .sdk = state_->sdk,
+        .ide = state_->ide,
+        .render = state_->render,
+        .crt = state_->crt,
+        .debugger = state_->debugger,
+        .popups = state_->popups,
+        .romCartridge = *romCartridge_,
+        .storage = *storage_,
+        .recording = *recording_,
+        .settings = *settings_,
+        .lifecycle = *lifecycle_,
+        .debuggerCtx = debuggerCtx,
+    };
+    Frontend::DrawGUIWindows(wsCtx, panels, layout, metrics, windowFlags);
 
     ImGui::Render();
     const ImGuiIO& imguiIo = ImGui::GetIO();
@@ -262,11 +306,16 @@ void FrontendApplication::TickFrame() {
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
-    recording_->Update(*state_, [this]() { GUI::SIDWindowFrameGrabber::CaptureSIDWindow(*state_); });
+    recording_->Update(*state_, videoSurface_->GetFrameSource(), [this]() {
+        GUI::SIDWindowFrameGrabber::CaptureSIDWindow(
+            *videoSurface_,
+            ImVec2(state_->render.sidWindowPos[0], state_->render.sidWindowPos[1]),
+            ImVec2(state_->render.sidWindowSize[0], state_->render.sidWindowSize[1]));
+    });
 
     SDL_GL_SwapWindow(window_);
 
-    session_->EnsureBackendStartedWithInitialRom();
+    romCartridge_->EnsureStartedWithInitialRom();
 }
 
 void FrontendApplication::Shutdown() {
@@ -279,18 +328,27 @@ void FrontendApplication::Shutdown() {
         recording_->StopAndDetach(*state_);
     }
     if (state_) {
-        Control::ConfigManager::Save(*state_);
+        Control::ConfigManager::Save(state_->emulation, state_->crt);
     }
-    if (session_) {
-        session_->DestroyBackend();
+    if (lifecycle_) {
+        lifecycle_->DestroyBackend();
     }
     Platform::ClearPendingCallbacks();
 
-    // Release GL resources owned by panels and state while the GL context is still active.
+    // Release GL resources owned by panels and surface while the GL context is still active.
     debuggerHost_.reset();
+    controlPanel_.reset();
+    registersPanel_.reset();
+    lcdPanel_.reset();
+    consolePanel_.reset();
+    scriptConsolePanel_.reset();
+    sidPanel_.reset();
     vramPanel_.reset();
-    if (state_) {
-        state_->render.Destroy();
+    idePanel_.reset();
+    midiPanel_.reset();
+    if (videoSurface_) {
+        videoSurface_->Destroy();
+        videoSurface_.reset();
     }
 
     if (ImGui::GetCurrentContext() != nullptr) {
@@ -308,7 +366,7 @@ void FrontendApplication::Shutdown() {
     }
     SDL_Quit();
 
-    Platform::ShutdownPlatformServices();
+    PlatformBootstrap::ShutdownServices();
 }
 
 int FrontendApplication::Run(const Args& args) {
@@ -320,12 +378,24 @@ int FrontendApplication::Run(const Args& args) {
         .tickFrame = [this]() { TickFrame(); },
         .isEmulationActive = [this]() { return IsEmulationActive(); },
         .shouldExit = [this]() { return done_; },
+        .onEvent =
+            [this](const SDL_Event& event) {
+                if (ImGui::GetCurrentContext() != nullptr) {
+                    ImGui_ImplSDL3_ProcessEvent(&event);
+                }
+            },
         .onWindowCloseRequested = [this]() { HandleWindowCloseRequested(); },
+        .onAbortImGuiFrame =
+            []() {
+                if (ImGui::GetCurrentContext() != nullptr) {
+                    ImGui::EndFrame();
+                }
+            },
         .onUnhandledException =
             [this](std::string_view err) {
-                if (session_) {
-                    session_->DestroyBackend();
-                    session_->TriggerBackendError(err, true);
+                if (lifecycle_) {
+                    lifecycle_->DestroyBackend();
+                    lifecycle_->TriggerBackendError(err, true);
                 }
             },
         .onShutdown = [this]() { Shutdown(); },

@@ -1,12 +1,12 @@
 #pragma once
 
 namespace Control {
-struct AppState;
-class SessionController;
+struct SDKState;
+class RomCartridgeController;
 }  // namespace Control
 
 namespace GUI {
 
-void DrawSDKBrowserPopup(Control::AppState& state, Control::SessionController& session);
+void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController& romCartridge);
 
 }  // namespace GUI

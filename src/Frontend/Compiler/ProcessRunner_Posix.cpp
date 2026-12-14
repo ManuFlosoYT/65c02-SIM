@@ -1,5 +1,4 @@
 #include "ProcessRunner.h"
-#include "CompilerVFS.h"
 #include <cctype>
 #include <cstring>
 #include <fcntl.h>
@@ -17,7 +16,9 @@ static void WriteTextFile(const std::string& path, const std::string& txt) {
     }
 }
 
-int ProcessRunner::PlatformRunCommand(const std::string& cmd, const std::string& logFile) {
+int ProcessRunner::PlatformRunCommand(const std::string& cmd,
+                                      const std::string& logFile,
+                                      const std::filesystem::path& workingDir) {
     std::vector<std::string> args;
     std::string current;
     bool inQuotes = false;
@@ -44,6 +45,9 @@ int ProcessRunner::PlatformRunCommand(const std::string& cmd, const std::string&
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions) != 0) {
         return -1;
+    }
+    if (!workingDir.empty()) {
+        posix_spawn_file_actions_addchdir_np(&actions, workingDir.c_str());
     }
     posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, logFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);

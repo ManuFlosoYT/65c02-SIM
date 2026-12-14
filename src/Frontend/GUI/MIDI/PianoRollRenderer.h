@@ -1,18 +1,14 @@
 #pragma once
 
 #include <imgui.h>
-#include <cstddef>
-#include "Frontend/GUI/MIDI/MIDIFile.h"
 
 namespace GUI::MIDI {
 
+class MIDIProjectSession;
 class PianoRollController;
 struct PianoRollLayout;
 
-class PianoRollRenderer {
-public:
-    static void Render(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
-                       const MIDIProject& project, std::size_t selectedTrackIndex, double playheadBeats);
-};
+void RenderPianoRoll(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
+                     const MIDIProjectSession& session, double playheadBeats);
 
 } // namespace GUI::MIDI

@@ -2,16 +2,14 @@
 
 #include <imgui.h>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include "Frontend/GUI/MIDI/MIDIFile.h"
-
-namespace Backend {
-class IEmulatorBackend;
-}
+#include "Hardware/Audio/SID.h"
 
 namespace GUI::MIDI {
 
-class MIDIAudioEngine;
 class MIDIProjectSession;
 
 inline constexpr int PIANO_ROLL_MIN_PITCH = 12;
@@ -54,6 +52,13 @@ struct PianoRollLayout {
     [[nodiscard]] static PianoRollLayout Compute(ImVec2 origin, ImVec2 available, float rowHeight) noexcept;
 };
 
+struct PianoRollAudioCallbacks {
+    std::function<void(double beats)> setPlayheadBeats;
+    std::function<void(int channel, int program, int pitch, int velocity,
+                       std::uint8_t customWaveOverride, MIDITrackRole role)> triggerAuditionNote;
+    std::function<void()> releaseAuditionNote;
+};
+
 class PianoRollController {
 public:
     PianoRollController() = default;
@@ -63,8 +68,9 @@ public:
     void ClampScroll(float maxScrollY);
 
     void HandleWheelAndPan(const PianoRollLayout& layout, bool canvasHovered, const ImGuiIO& io);
-    void HandleInteraction(const PianoRollLayout& layout, MIDIProjectSession& session, MIDIAudioEngine& audioEngine,
-                           Backend::IEmulatorBackend* backend, bool canvasHovered);
+    void HandleInteraction(const PianoRollLayout& layout, MIDIProjectSession& session,
+                           Hardware::SIDModel chipModel, const PianoRollAudioCallbacks& audioCallbacks,
+                           bool canvasHovered);
 
     [[nodiscard]] double ScreenXToBeat(float x, const PianoRollLayout& layout) const;
     [[nodiscard]] float BeatToScreenX(double beat, const PianoRollLayout& layout) const;
@@ -85,10 +91,12 @@ public:
     void SetSnapBeats(double snap) noexcept { snapBeats_ = snap; }
 
     [[nodiscard]] bool GetShowGhostNotes() const noexcept { return showGhostNotes_; }
-    [[nodiscard]] bool& ShowGhostNotes() noexcept { return showGhostNotes_; }
+    void SetShowGhostNotes(bool show) noexcept { showGhostNotes_ = show; }
 
     [[nodiscard]] bool GetColorBySidVoice() const noexcept { return colorBySidVoice_; }
-    [[nodiscard]] bool& ColorBySidVoice() noexcept { return colorBySidVoice_; }
+    void SetColorBySidVoice(bool colorByVoice) noexcept { colorBySidVoice_ = colorByVoice; }
+
+    [[nodiscard]] const std::optional<std::string>& GetPendingTooltip() const noexcept { return pendingTooltip_; }
 
     [[nodiscard]] DragMode GetDragMode() const noexcept { return dragMode_; }
     [[nodiscard]] int GetLastAuditionedPitch() const noexcept { return lastAuditionedPitch_; }
@@ -98,12 +106,14 @@ public:
 private:
     [[nodiscard]] std::size_t FindHitNoteIndex(const MIDITrack& track, const PianoRollLayout& layout, float mouseX,
                                                int clickPitch, bool& outRightEdge) const;
-    void BeginLeftMouseAction(const PianoRollLayout& layout, MIDIProjectSession& session, MIDIAudioEngine& audioEngine,
-                              Backend::IEmulatorBackend* backend, MIDITrack& activeTrack, MIDITrackRole activeRole,
-                              const ImGuiIO& io, const ImVec2& mousePos);
-    void UpdateActiveDrag(const PianoRollLayout& layout, MIDIAudioEngine& audioEngine, Backend::IEmulatorBackend* backend,
+    void BeginLeftMouseAction(const PianoRollLayout& layout, MIDIProjectSession& session,
+                              Hardware::SIDModel chipModel, const PianoRollAudioCallbacks& audioCallbacks,
+                              MIDITrack& activeTrack, MIDITrackRole activeRole, const ImGuiIO& io,
+                              const ImVec2& mousePos);
+    void UpdateActiveDrag(const PianoRollLayout& layout, const PianoRollAudioCallbacks& audioCallbacks,
                           MIDITrack& activeTrack, MIDITrackRole activeRole, const ImVec2& mousePos);
-    void FinishDrag(MIDIProjectSession& session, MIDIAudioEngine& audioEngine, Backend::IEmulatorBackend* backend);
+    void FinishDrag(MIDIProjectSession& session, Hardware::SIDModel chipModel,
+                    const PianoRollAudioCallbacks& audioCallbacks);
 
     float pixelsPerBeat_ = 80.0F;
     float rowHeight_ = 16.0F;
@@ -122,6 +132,7 @@ private:
     int lastAuditionedPitch_ = -1;
     ImVec2 boxSelectStart_{0.0F, 0.0F};
     ImVec2 boxSelectEnd_{0.0F, 0.0F};
+    std::optional<std::string> pendingTooltip_;
 };
 
 } // namespace GUI::MIDI
