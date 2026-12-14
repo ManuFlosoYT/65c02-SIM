@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "Frontend/Compiler/CompilerVFS.h"
 #include "Frontend/Compiler/ToolchainLocator.h"
 #include <bit>
@@ -12,6 +11,7 @@ namespace fs = std::filesystem;
 
 std::string CompilerVFS::tempDir;
 std::string CompilerVFS::compilerPath;
+bool CompilerVFS::initialized = false;
 
 static void WriteFile(const std::string& path, const std::vector<uint8_t>& data) {
     fs::path tempPath(path);
@@ -23,7 +23,6 @@ static void WriteFile(const std::string& path, const std::vector<uint8_t>& data)
 }
 
 void CompilerVFS::Initialize() {
-    static bool initialized = false;
     if (initialized) {
         return;
     }
@@ -52,6 +51,7 @@ void CompilerVFS::Cleanup() {
         tempDir.clear();
         compilerPath.clear();
     }
+    initialized = false;
 }
 
 std::string CompilerVFS::GetTempDir() {
@@ -63,5 +63,3 @@ std::string CompilerVFS::GetCompilerExecutable() {
     EnsureInitialized();
     return compilerPath;
 }
-
-#endif

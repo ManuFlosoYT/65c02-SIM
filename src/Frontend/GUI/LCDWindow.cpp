@@ -1,28 +1,20 @@
 #include "Frontend/GUI/LCDWindow.h"
-#include "Frontend/GUI/Style/Style.h"
 
-using namespace Control;
-using namespace Core;
-using namespace Hardware;
+#include <imgui.h>
+#include <array>
+#include <cfloat>
+
+#include "Frontend/GUI/Style/Style.h"
 
 namespace GUI {
 
-void DrawLCDWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
+void DrawLCDWindow(const Hardware::LCD::LCDSnapshot& snapshot, float uiScale, const WindowSlot& slot) {
     ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0F * state.render.uiScale, 10.0F * state.render.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0F * uiScale, 10.0F * uiScale));
     ImGui::Begin("LCD Output", nullptr, slot.flags);
 
-    if (!state.backend) {
-        ImGui::End();
-        ImGui::PopStyleVar();
-        return;
-    }
-
-    const auto snap = state.backend->GetLCD().GetSnapshot();
-
-    ImU32 cellColor = snap.initialized ? Theme::LcdCellInactive : Theme::LcdPetroleumBg;
-
+    ImU32 cellColor = snapshot.initialized ? Theme::LcdCellInactive : Theme::LcdPetroleumBg;
     ImU32 textColor = Theme::LcdActivePixel;
 
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
@@ -40,16 +32,16 @@ void DrawLCDWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
 
     for (int row = 0; row < 2; ++row) {
         for (int col = 0; col < 16; ++col) {
-            float charX = cursorPos.x + ((float)col * cell_w);
-            float charY = cursorPos.y + ((float)row * cell_h);
+            float charX = cursorPos.x + (static_cast<float>(col) * cell_w);
+            float charY = cursorPos.y + (static_cast<float>(row) * cell_h);
 
             ImVec2 cell_min = ImVec2(charX + padding, charY + padding);
             ImVec2 cell_max = ImVec2(charX + cell_w - padding, charY + cell_h - padding);
 
             draw_list->AddRectFilled(cell_min, cell_max, cellColor);
 
-            if (snap.displayOn) {
-                char charChar = snap.screen[static_cast<size_t>(row)][static_cast<size_t>(col)];
+            if (snapshot.displayOn) {
+                char charChar = snapshot.screen[static_cast<size_t>(row)][static_cast<size_t>(col)];
                 if (charChar != 0) {
                     std::array<char, 2> str = {charChar, 0};
 
@@ -65,7 +57,7 @@ void DrawLCDWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
                     draw_list->AddText(font, fontSize, ImVec2(textX, textY), textColor, str.data());
                 }
 
-                if (snap.cursorOn && row == snap.cursorY && col == snap.cursorX) {
+                if (snapshot.cursorOn && row == snapshot.cursorY && col == snapshot.cursorX) {
                     ImVec2 cursor_min = ImVec2(cell_min.x + 2.0F, cell_max.y - (cell_h * 0.15F));
                     ImVec2 cursor_max = ImVec2(cell_max.x - 2.0F, cell_max.y - 2.0F);
                     draw_list->AddRectFilled(cursor_min, cursor_max, textColor);

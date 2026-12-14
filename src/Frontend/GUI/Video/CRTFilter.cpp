@@ -52,7 +52,7 @@ void CRTFilter::Reset() {
     m_pass.Clear();
 }
 
-GLuint CRTFilter::Apply(GLuint inputTex, int width, int height, const CRTParams& params) {
+GLuint CRTFilter::Apply(GLuint inputTex, int width, int height, const Control::CRTParams& params, float time) {
     if (!m_pass.IsInitialized()) {
         return inputTex;
     }
@@ -90,7 +90,7 @@ GLuint CRTFilter::Apply(GLuint inputTex, int width, int height, const CRTParams&
                 static_cast<float>(params.nativeHeight));
     glUniform2f(m_uOutputSize, static_cast<float>(outW),
                 static_cast<float>(outH));
-    glUniform1f(m_uTime, params.time);
+    glUniform1f(m_uTime, time);
 
     glUniform1i(m_uScanlines, params.scanlines ? 1 : 0);
     glUniform1i(m_uInterlacing, params.interlacing ? 1 : 0);
@@ -122,6 +122,7 @@ GLuint CRTFilter::Apply(GLuint inputTex, int width, int height, const CRTParams&
     glBindTexture(GL_TEXTURE_2D, 0);
 
     glActiveTexture(GL_TEXTURE0);
+    // shortcut: GLLoader.h lacks glGetTexParameteriv, upgrade when query API is exposed
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, 0);

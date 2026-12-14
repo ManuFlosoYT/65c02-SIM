@@ -1,12 +1,14 @@
 #include "Frontend/GUI/SDKUpdatePopup.h"
-#include "Frontend/Control/SDKManager.h"
 
 #include <imgui.h>
 #include <string>
 
+#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/SDKManager.h"
+
 namespace GUI {
 
-void DrawSDKUpdatePopup(AppState& state) {
+void DrawSDKUpdatePopup(Control::AppState& state) {
     if (state.sdk.showUpdatePopup && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("SDK Update Available"))) {
         ImGui::OpenPopup("SDK Update Available");
         state.sdk.showUpdatePopup = false;
@@ -18,7 +20,7 @@ void DrawSDKUpdatePopup(AppState& state) {
     if (ImGui::BeginPopupModal(
             "SDK Update Available", nullptr,
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
-        
+
         ImGui::TextUnformatted("The extracted SDK is outdated or missing manifest info.");
         ImGui::NewLine();
         ImGui::TextUnformatted(("Extracted Version: " + (state.sdk.extractedVersion.empty() ? "Unknown" : state.sdk.extractedVersion)).c_str());
@@ -38,15 +40,15 @@ void DrawSDKUpdatePopup(AppState& state) {
         float btnWidth = (availWidth - ImGui::GetStyle().ItemSpacing.x) * 0.5F;
 
         if (ImGui::Button("Update SDK", ImVec2(btnWidth, 0))) {
-            SDKManager::DeleteSDK();
-            SDKManager::ExtractBundledSDK();
-            SDKManager::ScanExtractedSDK(state);
+            Control::SDKManager::DeleteSDK();
+            Control::SDKManager::ExtractBundledSDK();
+            Control::SDKManager::ScanExtractedSDK(state);
             state.sdk.showUpdatePopup = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Ignore", ImVec2(btnWidth, 0))) {
-            SDKManager::ScanExtractedSDK(state);
+            Control::SDKManager::ScanExtractedSDK(state);
             state.sdk.showUpdatePopup = false;
             ImGui::CloseCurrentPopup();
         }

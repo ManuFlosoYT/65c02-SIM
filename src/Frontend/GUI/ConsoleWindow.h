@@ -1,14 +1,32 @@
 #pragma once
 
-#include <imgui.h>
+#include <functional>
 
-#include "Frontend/Control/AppState.h"
+#include "Frontend/GUI/ConsoleView.h"
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
+
+namespace Control {
+struct AppState;
+class SessionController;
+}  // namespace Control
 
 namespace GUI {
 
-using namespace Control;
+class ConsolePanel {
+public:
+    void Draw(Control::AppState& state,
+              Control::SessionController& session,
+              const std::function<void()>& onOpenIDE,
+              const WindowSlot& slot);
 
-void DrawConsoleWindow(Control::AppState& state, const GUI::WindowSlot& slot);
+private:
+    void DrawButtonBar(Control::AppState& state,
+                       Control::SessionController& session,
+                       const std::function<void()>& onOpenIDE,
+                       bool forceTouchControls);
+    void DrawCopyOutputModal(const Control::AppState& state);
+
+    ConsoleViewState viewState_;
+};
 
 }  // namespace GUI

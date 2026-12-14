@@ -1,13 +1,11 @@
 #pragma once
 
-#include <imgui.h>
-
-#include "Frontend/Control/AppState.h"
+namespace Hardware {
+class CPU;
+}  // namespace Hardware
 
 namespace GUI {
 
-using namespace Control;
-
-void DrawRegistersSection(AppState& state);
+void DrawRegistersSection(const Hardware::CPU* cpu, float uiScale);
 
 }  // namespace GUI

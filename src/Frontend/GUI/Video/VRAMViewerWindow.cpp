@@ -1,20 +1,17 @@
 #include "Frontend/GUI/Video/VRAMViewerWindow.h"
-#include "Frontend/GUI/Video/VRAMImageIO.h"
-#include <imgui_internal.h>
-#include <bit>
 
-#include "Frontend/GUI/CustomFileDialog.h"
-#ifdef TARGET_WASM
-#include "Frontend/web/WebFileUtils.h"
-#include <fstream>
-#endif
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <ctime>
-#include <vector>
+#include <utility>
+
+#include "Frontend/Control/AppState.h"
+#include "Frontend/GUI/Video/VRAMImageIO.h"
+#include "Frontend/Platform/PlatformFileTransfer.h"
 
 using namespace Control;
 using namespace Core;
@@ -23,10 +20,6 @@ using namespace Hardware;
 namespace GUI {
 
 namespace {
-
-int selectedPixelX = -1;
-int selectedPixelY = -1;
-bool hasPixelSelection = false;
 
 Word GetVRAMBusAddress(AppState& state, int x, int y, bool& isMapped) {
     Word baseAddr = 0x2000;
@@ -60,132 +53,7 @@ ImVec4 VRAMColorToRGBA(Byte val) {
     return {r, g, b, 1.0F};
 }
 
-}  // namespace
-
-static void DrawVRAMControls(AppState& state) {
-#ifdef TARGET_WASM
-    bool cartLoaded = state.backend ? state.backend->GetCartridge().loaded : false;
-    ImGui::BeginDisabled(cartLoaded || state.rom.loaded);
-    if (ImGui::Button("Load Image")) {
-        WebFileUtils::onFilePickedCallback = [&state](const char* filename, const uint8_t* data, int size) {
-            std::string virtualPath = "/tmp/" + std::string(filename);
-            FILE* f = fopen(virtualPath.c_str(), "wb");
-            if (f) {
-                fwrite(data, 1, size, f);
-                fclose(f);
-            }
-            VRAMImageIO::LoadVRAMFromFile(virtualPath, state);
-        };
-        WebFileUtils::open_browser_file_picker(".bin");
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (cartLoaded || state.rom.loaded) {
-            ImGui::TextUnformatted("Eject cartridge/ROM first to load images to VRAM");
-        } else {
-            ImGui::TextUnformatted("Load a binary image file directly into VRAM");
-        }
-        ImGui::EndTooltip();
-    }
-
-    ImGui::SameLine();
-    if (ImGui::Button("Export VRAM")) {
-        VRAMImageIO::ExportVRAMBMP(state);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Export current VRAM framebuffer to a BMP image file");
-        ImGui::EndTooltip();
-    }
-#else
-    bool cartLoaded = state.backend ? state.backend->GetCartridge().loaded : false;
-    ImGui::BeginDisabled(cartLoaded || state.rom.loaded);
-    if (ImGui::Button("Load Image")) {
-        if (!Frontend::CustomFileDialog::IsOpened()) {
-            Frontend::CustomFileDialog::OpenDialog("ChooseVRAMImageKey", "Choose VRAM Image", ".bin", ".", "");
-        }
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (cartLoaded || state.rom.loaded) {
-            ImGui::TextUnformatted("Eject cartridge/ROM first to load images to VRAM");
-        } else {
-            ImGui::TextUnformatted("Load a binary image file directly into VRAM");
-        }
-        ImGui::EndTooltip();
-    }
-
-    ImGui::SameLine();
-    if (ImGui::Button("Export VRAM")) {
-        VRAMImageIO::ExportVRAMBMP(state);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Export current VRAM framebuffer to a BMP image file");
-        ImGui::EndTooltip();
-    }
-#endif
-
-    if (state.emulation.vramPixelInspector && hasPixelSelection && selectedPixelX >= 0 && selectedPixelX < GPU::VRAM_WIDTH && selectedPixelY >= 0 &&
-        selectedPixelY < GPU::VRAM_HEIGHT) {
-        ImGui::SameLine();
-        if (ImGui::Button("Clear")) {
-            hasPixelSelection = false;
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted("Clear selected pixel inspection");
-            ImGui::EndTooltip();
-        }
-
-        ImGui::SameLine();
-        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-
-        Byte val = state.backend
-                       ? state.backend->GetGPU().AcquireLatestFrame()[static_cast<size_t>(selectedPixelY)]
-                                                                     [static_cast<size_t>(selectedPixelX)]
-                       : Byte{0};
-        ImVec4 col = VRAMColorToRGBA(val);
-
-        bool isMapped = false;
-        Word busAddr = GetVRAMBusAddress(state, selectedPixelX, selectedPixelY, isMapped);
-
-        ImGui::SameLine();
-        if (isMapped) {
-            ImGui::Text("$%04X (%02d, %02d)", busAddr, selectedPixelX, selectedPixelY);
-        } else {
-            ImGui::Text("$%04X (%02d, %02d) [Unmapped]", busAddr, selectedPixelX, selectedPixelY);
-        }
-
-        ImGui::SameLine();
-        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-
-        ImGui::SameLine();
-        ImGui::Text("RGB: 0x%02X", static_cast<unsigned int>(val & 0x3FU));
-        ImGui::SameLine();
-        ImGui::ColorButton("##selected_color", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoInputs,
-                           ImVec2(14, 14));
-    }
-
-    ImGui::Separator();
-}
-
-void ForceRefreshVRAM(AppState& state) {
-    if (!state.backend) {
-        return;
-    }
-    GPU& gpu = state.backend->GetGPU();
-    std::array<unsigned char, static_cast<size_t>(GPU::VRAM_HEIGHT) * static_cast<size_t>(GPU::VRAM_WIDTH) * 3>
-        pixels;
-    VRAMImageIO::ConvertVRAMToRGB(gpu, pixels.data());
-    glBindTexture(GL_TEXTURE_2D, state.render.vramTexture);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
-}
-
-static void DrawRasterBeamOverlay(AppState& state, ImVec2 imgMin, int scale, float imgW, float imgH) {
+void DrawRasterBeamOverlay(AppState& state, ImVec2 imgMin, int scale, float imgW, float imgH) {
     if (!state.backend) {
         return;
     }
@@ -251,7 +119,15 @@ static void DrawRasterBeamOverlay(AppState& state, ImVec2 imgMin, int scale, flo
     drawList->AddText(textPos, textColor, hudText.data());
 }
 
-static void EnsureGPUResources(AppState& state) {
+}  // namespace
+
+VRAMViewerPanel::~VRAMViewerPanel() {
+    if (crtFilter_.IsInitialized()) {
+        crtFilter_.Destroy();
+    }
+}
+
+void VRAMViewerPanel::EnsureGPUResources(AppState& state) {
     if (state.render.vramTexture == 0) {
         glGenTextures(1, &state.render.vramTexture);
         glBindTexture(GL_TEXTURE_2D, state.render.vramTexture);
@@ -264,225 +140,291 @@ static void EnsureGPUResources(AppState& state) {
                      emptyPixels.data());
         glBindTexture(GL_TEXTURE_2D, 0);
     }
-    if (!state.crtFilter.IsInitialized()) {
-        state.crtFilter.Init(1440, 1080);
+    if (!crtFilter_.IsInitialized()) {
+        crtFilter_.Init(1440, 1080);
     }
 }
 
-static void ReleaseGPUResources(AppState& state) {
+void VRAMViewerPanel::ReleaseGPUResources(AppState& state) {
     if (state.render.vramTexture != 0) {
         glDeleteTextures(1, &state.render.vramTexture);
         state.render.vramTexture = 0;
     }
-    if (state.crtFilter.IsInitialized()) {
-        state.crtFilter.Destroy();
+    if (crtFilter_.IsInitialized()) {
+        crtFilter_.Destroy();
     }
     state.render.lastDisplayTex = 0;
 }
 
-void DrawVRAMViewerWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
+void VRAMViewerPanel::DrawControls(AppState& state) {
+    const bool cartLoaded = state.backend ? state.backend->GetCartridge().loaded : false;
+    ImGui::BeginDisabled(cartLoaded || state.rom.loaded);
+    if (ImGui::Button("Load Image")) {
+        Frontend::Platform::FileDialogRequest req{
+            .key = "ChooseVRAMImageKey",
+            .title = "Choose VRAM Image",
+            .nativeFilters = ".bin",
+            .webAccept = ".bin",
+            .defaultPath = ".",
+        };
+        Frontend::Platform::OpenFile(req, [&state](const Frontend::Platform::PickedFile& picked) {
+            if (picked.isInMemory) {
+                VRAMImageIO::LoadVRAMFromBytes(picked.bytes, state);
+            } else {
+                VRAMImageIO::LoadVRAMFromFile(picked.pathOrName, state);
+            }
+        });
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        if (cartLoaded || state.rom.loaded) {
+            ImGui::TextUnformatted("Eject cartridge/ROM first to load images to VRAM");
+        } else {
+            ImGui::TextUnformatted("Load a binary image file directly into VRAM");
+        }
+        ImGui::EndTooltip();
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button("Export VRAM")) {
+        VRAMImageIO::ExportVRAMBMP(state);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted("Export current VRAM framebuffer to a BMP image file");
+        ImGui::EndTooltip();
+    }
+
+    if (state.emulation.vramPixelInspector && hasPixelSelection_ && selectedPixelX_ >= 0 &&
+        selectedPixelX_ < GPU::VRAM_WIDTH && selectedPixelY_ >= 0 && selectedPixelY_ < GPU::VRAM_HEIGHT) {
+        ImGui::SameLine();
+        if (ImGui::Button("Clear")) {
+            hasPixelSelection_ = false;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted("Clear selected pixel inspection");
+            ImGui::EndTooltip();
+        }
+
+        ImGui::SameLine();
+        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+
+        Byte val = state.backend
+                       ? state.backend->GetGPU().AcquireLatestFrame()[static_cast<size_t>(selectedPixelY_)]
+                                                                     [static_cast<size_t>(selectedPixelX_)]
+                       : Byte{0};
+        ImVec4 col = VRAMColorToRGBA(val);
+
+        bool isMapped = false;
+        Word busAddr = GetVRAMBusAddress(state, selectedPixelX_, selectedPixelY_, isMapped);
+
+        ImGui::SameLine();
+        if (isMapped) {
+            ImGui::Text("$%04X (%02d, %02d)", busAddr, selectedPixelX_, selectedPixelY_);
+        } else {
+            ImGui::Text("$%04X (%02d, %02d) [Unmapped]", busAddr, selectedPixelX_, selectedPixelY_);
+        }
+
+        ImGui::SameLine();
+        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+
+        ImGui::SameLine();
+        ImGui::Text("RGB: 0x%02X", static_cast<unsigned int>(val & 0x3FU));
+        ImGui::SameLine();
+        ImGui::ColorButton("##selected_color", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoInputs,
+                           ImVec2(14, 14));
+    }
+
+    ImGui::Separator();
+}
+
+void VRAMViewerPanel::ForceRefresh(AppState& state) {
+    if (!state.backend) {
+        return;
+    }
+    GPU& gpu = state.backend->GetGPU();
+    std::array<unsigned char, static_cast<size_t>(GPU::VRAM_HEIGHT) * static_cast<size_t>(GPU::VRAM_WIDTH) * 3>
+        pixels{};
+    VRAMImageIO::ConvertVRAMToRGB(gpu, pixels.data());
+    glBindTexture(GL_TEXTURE_2D, state.render.vramTexture);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void VRAMViewerPanel::Draw(Control::AppState& state, const WindowSlot& slot) {
     if (!state.emulation.gpuEnabled) {
         ReleaseGPUResources(state);
         return;
     }
     const bool needsInitialUpload = (state.render.vramTexture == 0);
     EnsureGPUResources(state);
+    if (std::exchange(state.render.crtNeedsReset, false) && crtFilter_.IsInitialized()) {
+        crtFilter_.Reset();
+    }
 
     ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
     ImGui::Begin("VRAM Viewer", nullptr, slot.flags);
 
-    DrawVRAMControls(state);
-    static const Backend::IEmulatorBackend* lastVramBackend = nullptr;
-    static uint32_t lastVramVersion = 0;
-    bool vramDirty = false;
+    DrawControls(state);
+    bool vramDirty = std::exchange(state.render.vramNeedsRefresh, false);
     if (state.backend) {
         const uint32_t currentVersion = state.backend->GetGPU().GetVRAMVersion();
-        if (needsInitialUpload || state.backend.get() != lastVramBackend || currentVersion != lastVramVersion) {
+        if (needsInitialUpload || state.backend.get() != lastVramBackend_ || currentVersion != lastVramVersion_) {
             vramDirty = true;
-            lastVramBackend = state.backend.get();
-            lastVramVersion = currentVersion;
+            lastVramBackend_ = state.backend.get();
+            lastVramVersion_ = currentVersion;
         }
     } else {
-        lastVramBackend = nullptr;
-        lastVramVersion = 0;
+        lastVramBackend_ = nullptr;
+        lastVramVersion_ = 0;
     }
     if (vramDirty) {
-        ForceRefreshVRAM(state);
+        ForceRefresh(state);
     }
 
-        ImVec2 avail = ImGui::GetContentRegionAvail();
-        int scaleX = static_cast<int>(avail.x / static_cast<float>(GPU::VRAM_WIDTH));
-        int scaleY = static_cast<int>(avail.y / static_cast<float>(GPU::VRAM_HEIGHT));
-        int scale = std::max(1, std::min(scaleX, scaleY));
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    int scaleX = static_cast<int>(avail.x / static_cast<float>(GPU::VRAM_WIDTH));
+    int scaleY = static_cast<int>(avail.y / static_cast<float>(GPU::VRAM_HEIGHT));
+    int scale = std::max(1, std::min(scaleX, scaleY));
 
-        const auto imgW = static_cast<float>(GPU::VRAM_WIDTH * scale);
-        const auto imgH = static_cast<float>(GPU::VRAM_HEIGHT * scale);
-        float offsetX = std::floor((avail.x - imgW) * 0.5F);
-        float offsetY = std::floor((avail.y - imgH) * 0.5F);
-        if (offsetX > 0.0F) {
-            ImGui::SetCursorPosX(std::floor(ImGui::GetCursorPosX() + offsetX));
-        }
-        if (offsetY > 0.0F) {
-            ImGui::SetCursorPosY(std::floor(ImGui::GetCursorPosY() + offsetY));
-        }
+    const auto imgW = static_cast<float>(GPU::VRAM_WIDTH * scale);
+    const auto imgH = static_cast<float>(GPU::VRAM_HEIGHT * scale);
+    float offsetX = std::floor((avail.x - imgW) * 0.5F);
+    float offsetY = std::floor((avail.y - imgH) * 0.5F);
+    if (offsetX > 0.0F) {
+        ImGui::SetCursorPosX(std::floor(ImGui::GetCursorPosX() + offsetX));
+    }
+    if (offsetY > 0.0F) {
+        ImGui::SetCursorPosY(std::floor(ImGui::GetCursorPosY() + offsetY));
+    }
 
-        bool anyCRT = state.crt.HasActiveFilters();
+    bool anyCRT = state.crt.HasActiveFilters();
 
-        GLuint displayTex = state.render.vramTexture;
-        if (anyCRT) {
-            const int internalH = 1080;
-            const int internalW = 1440;
-            bool isEmulating = state.backend && (!state.backend->IsPaused() && state.backend->IsRunning());
-            if (vramDirty || state.render.lastDisplayTex == 0 || isEmulating) {
-                GUI::CRTParams params;
-                params.scanlines = state.crt.scanlines;
-                params.interlacing = state.crt.interlacing;
-                params.curvature = state.crt.curvature;
-                params.chromatic = state.crt.chromatic;
-                params.blur = state.crt.blur;
-                params.shadowMask = state.crt.shadowMask;
-                params.vignette = state.crt.vignette;
-                params.cornerRounding = state.crt.cornerRounding;
-                params.glassGlare = state.crt.glassGlare;
-                params.colorBleeding = state.crt.colorBleeding;
-                params.noise = state.crt.noise;
-                params.vsyncJitter = state.crt.vsyncJitter;
-                params.phosphorDecay = state.crt.phosphorDecay;
-                params.bloom = state.crt.bloom;
-                params.ghosting = state.crt.ghosting;
-                params.halation = state.crt.halation;
-                params.moire = state.crt.moire;
-                params.gamma = state.crt.gamma;
-                params.sharpPixels = state.crt.sharpPixels;
-                params.humBar = state.crt.humBar;
-                params.monitorType = state.crt.monitorType;
-                params.time = state.crt.time;
-
-                displayTex = state.crtFilter.Apply(state.render.vramTexture, internalW, internalH, params);
-                state.render.lastDisplayTex = displayTex;
-                state.render.lastDisplayW = internalW;
-                state.render.lastDisplayH = internalH;
-            } else {
-                displayTex = state.render.lastDisplayTex;
-            }
+    GLuint displayTex = state.render.vramTexture;
+    if (anyCRT) {
+        const int internalH = 1080;
+        const int internalW = 1440;
+        bool isEmulating = state.backend && (!state.backend->IsPaused() && state.backend->IsRunning());
+        if (vramDirty || state.render.lastDisplayTex == 0 || isEmulating) {
+            displayTex = crtFilter_.Apply(
+                state.render.vramTexture, internalW, internalH, state.crt, state.render.crtTime);
+            state.render.lastDisplayTex = displayTex;
+            state.render.lastDisplayW = internalW;
+            state.render.lastDisplayH = internalH;
         } else {
-            state.render.lastDisplayTex = state.render.vramTexture;
-            state.render.lastDisplayW = GPU::VRAM_WIDTH;
-            state.render.lastDisplayH = GPU::VRAM_HEIGHT;
+            displayTex = state.render.lastDisplayTex;
+        }
+    } else {
+        state.render.lastDisplayTex = state.render.vramTexture;
+        state.render.lastDisplayW = GPU::VRAM_WIDTH;
+        state.render.lastDisplayH = GPU::VRAM_HEIGHT;
+    }
+
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    auto setNearest = ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest;
+    auto resetState = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+    auto setLinear = ImGui::GetPlatformIO().DrawCallback_SetSamplerLinear;
+    if (!anyCRT && setNearest != nullptr) {
+        drawList->AddCallback(setNearest, nullptr);
+    }
+
+    ImGui::Image(static_cast<ImTextureID>(displayTex), ImVec2(imgW, imgH));
+
+    if (!anyCRT) {
+        if (resetState != nullptr) {
+            drawList->AddCallback(resetState, nullptr);
+        } else if (setLinear != nullptr) {
+            drawList->AddCallback(setLinear, nullptr);
+        }
+    }
+    ImVec2 imgMin = ImGui::GetItemRectMin();
+
+    if (ImGui::IsItemHovered()) {
+        ImVec2 mousePos = ImGui::GetMousePos();
+        int hoveredX = std::clamp(static_cast<int>((mousePos.x - imgMin.x) / imgW * static_cast<float>(GPU::VRAM_WIDTH)),
+                                  0, static_cast<int>(GPU::VRAM_WIDTH - 1));
+        int hoveredY = std::clamp(static_cast<int>((mousePos.y - imgMin.y) / imgH * static_cast<float>(GPU::VRAM_HEIGHT)),
+                                  0, static_cast<int>(GPU::VRAM_HEIGHT - 1));
+
+        Byte mouseButtons = 0U;
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            mouseButtons |= MicroDosGPU::MOUSE_BTN_LEFT;
+        }
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            mouseButtons |= MicroDosGPU::MOUSE_BTN_RIGHT;
+        }
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+            mouseButtons |= MicroDosGPU::MOUSE_BTN_MIDDLE;
+        }
+        if (state.backend) {
+            if (state.backend.get() != lastMouseBackend_ || hoveredX != lastMouseX_ ||
+                hoveredY != lastMouseY_ || mouseButtons != lastMouseButtons_) {
+                state.backend->GetMicroDosGPU().UpdateHostMouse(static_cast<Byte>(hoveredX),
+                                                                static_cast<Byte>(hoveredY), mouseButtons);
+                lastMouseBackend_ = state.backend.get();
+                lastMouseX_ = hoveredX;
+                lastMouseY_ = hoveredY;
+                lastMouseButtons_ = mouseButtons;
+            }
         }
 
-        ImDrawList* drawList = ImGui::GetWindowDrawList();
-        auto setNearest = ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest;
-        auto resetState = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
-        auto setLinear = ImGui::GetPlatformIO().DrawCallback_SetSamplerLinear;
-        if (!anyCRT && setNearest != nullptr) {
-            drawList->AddCallback(setNearest, nullptr);
-        }
-
-        ImGui::Image((ImTextureID)(intptr_t)displayTex, ImVec2(imgW, imgH));
-
-        if (!anyCRT) {
-            if (resetState != nullptr) {
-                drawList->AddCallback(resetState, nullptr);
-            } else if (setLinear != nullptr) {
-                drawList->AddCallback(setLinear, nullptr);
+        if (state.emulation.vramPixelInspector) {
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+                selectedPixelX_ = hoveredX;
+                selectedPixelY_ = hoveredY;
+                hasPixelSelection_ = true;
             }
-        }
-        ImVec2 imgMin = ImGui::GetItemRectMin();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                hasPixelSelection_ = false;
+            }
 
-        if (ImGui::IsItemHovered()) {
-            ImVec2 mousePos = ImGui::GetMousePos();
-            int hoveredX = std::clamp(static_cast<int>((mousePos.x - imgMin.x) / imgW * static_cast<float>(GPU::VRAM_WIDTH)),
-                                      0, static_cast<int>(GPU::VRAM_WIDTH - 1));
-            int hoveredY = std::clamp(static_cast<int>((mousePos.y - imgMin.y) / imgH * static_cast<float>(GPU::VRAM_HEIGHT)),
-                                      0, static_cast<int>(GPU::VRAM_HEIGHT - 1));
+            if (ImGui::BeginItemTooltip()) {
+                Byte val = state.backend
+                               ? state.backend->GetGPU().AcquireLatestFrame()[static_cast<size_t>(hoveredY)]
+                                                                             [static_cast<size_t>(hoveredX)]
+                               : Byte{0};
+                uint8_t r = (val >> 4) & 0x03;
+                uint8_t g = (val >> 2) & 0x03;
+                uint8_t b = val & 0x03;
+                ImVec4 col = VRAMColorToRGBA(val);
 
-            Byte mouseButtons = 0U;
-            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                mouseButtons |= MicroDosGPU::MOUSE_BTN_LEFT;
-            }
-            if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-                mouseButtons |= MicroDosGPU::MOUSE_BTN_RIGHT;
-            }
-            if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
-                mouseButtons |= MicroDosGPU::MOUSE_BTN_MIDDLE;
-            }
-            if (state.backend) {
-                static const Backend::IEmulatorBackend* lastMouseBackend = nullptr;
-                static int lastMouseX = -1;
-                static int lastMouseY = -1;
-                static Byte lastMouseButtons = 0xFFU;
-                if (state.backend.get() != lastMouseBackend || hoveredX != lastMouseX ||
-                    hoveredY != lastMouseY || mouseButtons != lastMouseButtons) {
-                    state.backend->GetMicroDosGPU().UpdateHostMouse(static_cast<Byte>(hoveredX),
-                                                                    static_cast<Byte>(hoveredY), mouseButtons);
-                    lastMouseBackend = state.backend.get();
-                    lastMouseX = hoveredX;
-                    lastMouseY = hoveredY;
-                    lastMouseButtons = mouseButtons;
+                bool isMapped = false;
+                Word busAddr = GetVRAMBusAddress(state, hoveredX, hoveredY, isMapped);
+
+                ImGui::Text("Pixel: (%d, %d)", hoveredX, hoveredY);
+                if (isMapped) {
+                    ImGui::Text("Bus: $%04X", busAddr);
+                } else {
+                    ImGui::Text("Bus: $%04X (Unmapped)", busAddr);
                 }
-            }
-
-            if (state.emulation.vramPixelInspector) {
-                if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-                    selectedPixelX = hoveredX;
-                    selectedPixelY = hoveredY;
-                    hasPixelSelection = true;
-                }
-                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-                    hasPixelSelection = false;
-                }
-
-                if (ImGui::BeginItemTooltip()) {
-                    Byte val = state.backend
-                                   ? state.backend->GetGPU().AcquireLatestFrame()[static_cast<size_t>(hoveredY)]
-                                                                                 [static_cast<size_t>(hoveredX)]
-                                   : Byte{0};
-                    uint8_t r = (val >> 4) & 0x03;
-                    uint8_t g = (val >> 2) & 0x03;
-                    uint8_t b = val & 0x03;
-                    ImVec4 col = VRAMColorToRGBA(val);
-
-                    bool isMapped = false;
-                    Word busAddr = GetVRAMBusAddress(state, hoveredX, hoveredY, isMapped);
-
-                    ImGui::Text("Pixel: (%d, %d)", hoveredX, hoveredY);
-                    if (isMapped) {
-                        ImGui::Text("Bus: $%04X", busAddr);
-                    } else {
-                        ImGui::Text("Bus: $%04X (Unmapped)", busAddr);
-                    }
-                    ImGui::Text("Palette: 0x%02X (%u) [R:%u G:%u B:%u]", static_cast<unsigned int>(val & 0x3FU),
-                                static_cast<unsigned int>(val & 0x3FU), r, g, b);
-                    ImGui::SameLine();
-                    ImGui::ColorButton("##hover_color", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoInputs,
-                                       ImVec2(14, 14));
-                    ImGui::EndTooltip();
-                }
+                ImGui::Text("Palette: 0x%02X (%u) [R:%u G:%u B:%u]", static_cast<unsigned int>(val & 0x3FU),
+                            static_cast<unsigned int>(val & 0x3FU), r, g, b);
+                ImGui::SameLine();
+                ImGui::ColorButton("##hover_color", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoInputs,
+                                   ImVec2(14, 14));
+                ImGui::EndTooltip();
             }
         }
+    }
 
-        if (state.emulation.vramPixelInspector && hasPixelSelection && selectedPixelX >= 0 && selectedPixelX < GPU::VRAM_WIDTH && selectedPixelY >= 0 &&
-            selectedPixelY < GPU::VRAM_HEIGHT) {
-            float scaleF = static_cast<float>(scale);
-            float px = imgMin.x + static_cast<float>(selectedPixelX) * scaleF;
-            float py = imgMin.y + static_cast<float>(selectedPixelY) * scaleF;
-            ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRect(ImVec2(px, py), ImVec2(px + scaleF, py + scaleF),
-                              IM_COL32(255, 255, 0, 255), 0.0F, 0, 1.5F);
-        }
+    if (state.emulation.vramPixelInspector && hasPixelSelection_ && selectedPixelX_ >= 0 &&
+        selectedPixelX_ < GPU::VRAM_WIDTH && selectedPixelY_ >= 0 && selectedPixelY_ < GPU::VRAM_HEIGHT) {
+        float scaleF = static_cast<float>(scale);
+        float px = imgMin.x + static_cast<float>(selectedPixelX_) * scaleF;
+        float py = imgMin.y + static_cast<float>(selectedPixelY_) * scaleF;
+        ImDrawList* selDrawList = ImGui::GetWindowDrawList();
+        selDrawList->AddRect(ImVec2(px, py), ImVec2(px + scaleF, py + scaleF),
+                             IM_COL32(255, 255, 0, 255), 0.0F, 0, 1.5F);
+    }
 
-        if (state.crt.rasterBeam) {
-            DrawRasterBeamOverlay(state, imgMin, scale, imgW, imgH);
-        }
+    if (state.crt.rasterBeam) {
+        DrawRasterBeamOverlay(state, imgMin, scale, imgW, imgH);
+    }
 
-        ImGui::End();
-
-#ifndef TARGET_WASM
-    VRAMImageIO::HandleVRAMLoadDialog(state);
-    VRAMImageIO::HandleVRAMSaveDialog(state);
-#endif
+    ImGui::End();
 }
 
 }  // namespace GUI

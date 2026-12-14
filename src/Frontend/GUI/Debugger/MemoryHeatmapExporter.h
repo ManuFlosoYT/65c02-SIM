@@ -1,33 +1,26 @@
 #pragma once
 
-#include "Frontend/Control/AppState.h"
+#include <cstdint>
 #include <span>
 #include <string>
+
+#include "Frontend/GUI/Video/DebugTexture2D.h"
 
 namespace GUI {
 
 class MemoryHeatmapExporter {
 public:
-    static void UpdateTexture(Control::AppState& state,
-                              std::span<const uint32_t> readCounts,
-                              std::span<const uint32_t> writeCounts,
-                              std::span<unsigned char> pixels);
+    static void BuildHeatmapPixels(std::span<const uint32_t> readCounts,
+                                   std::span<const uint32_t> writeCounts,
+                                   std::span<uint32_t, DebugTexture2D::kPixelCount> outPixels);
 
-    static std::string GenerateRawData(std::span<const uint32_t> readCounts,
-                                       std::span<const uint32_t> writeCounts);
+    [[nodiscard]] static std::string GenerateRawData(std::span<const uint32_t> readCounts,
+                                                       std::span<const uint32_t> writeCounts);
 
-    static void DrawControls(Control::AppState& state,
-                             std::span<const uint32_t> readCounts,
-                             std::span<const uint32_t> writeCounts,
-                             std::span<unsigned char> pixels,
-                             bool& profilerDirty);
+    static void ExportRaw(std::span<const uint32_t> readCounts,
+                          std::span<const uint32_t> writeCounts);
 
-#ifndef TARGET_WASM
-    static void HandleDialogs(Control::AppState& state,
-                              std::span<const uint32_t> readCounts,
-                              std::span<const uint32_t> writeCounts,
-                              std::span<unsigned char> pixels);
-#endif
+    static void ExportBmp(std::span<const uint32_t, DebugTexture2D::kPixelCount> pixels);
 };
 
 }  // namespace GUI

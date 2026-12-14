@@ -1,0 +1,277 @@
+#include "Frontend/GUI/MIDI/PianoRollRenderer.h"
+#include "Frontend/GUI/MIDI/MIDISoundBank.h"
+#include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
+#include "Frontend/GUI/MIDI/PianoRollController.h"
+#include "Frontend/GUI/Style/Style.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <string>
+
+namespace GUI::MIDI {
+
+namespace {
+
+constexpr std::array<ImU32, 3> SID_VOICE_COLORS = {
+    IM_COL32(79, 195, 247, 230),
+    IM_COL32(255, 183, 77, 230),
+    IM_COL32(240, 98, 146, 230)
+};
+constexpr ImU32 SID_CULLED_COLOR = IM_COL32(185, 70, 70, 165);
+
+[[nodiscard]] ImVec4 GetRoleBadgeColor(MIDITrackRole role) {
+    switch (role) {
+        case MIDITrackRole::Melody:
+            return ImVec4(0.98F, 0.78F, 0.18F, 1.0F);
+        case MIDITrackRole::Bass:
+            return ImVec4(0.31F, 0.76F, 0.97F, 1.0F);
+        case MIDITrackRole::Percussion:
+            return ImVec4(0.94F, 0.38F, 0.57F, 1.0F);
+        case MIDITrackRole::Harmony:
+        case MIDITrackRole::Auto:
+        default:
+            return ImVec4(0.55F, 0.65F, 0.78F, 1.0F);
+    }
+}
+
+void RenderGridAndNotes(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
+                        const MIDIProject& project, std::size_t selectedTrackIndex, const MIDITrack& activeTrack,
+                        MIDITrackRole activeRole, double playheadBeats, double startBeatVis, double endBeatVis) {
+    const float rowHeight = controller.GetRowHeight();
+    const double snapBeats = controller.GetSnapBeats();
+    const float pixelsPerBeat = controller.GetPixelsPerBeat();
+
+    dl->PushClipRect(layout.gridMin, layout.gridMax, true);
+    for (int pitch = PIANO_ROLL_MIN_PITCH; pitch <= PIANO_ROLL_MAX_PITCH; ++pitch) {
+        const float y0 = controller.PitchToScreenY(pitch, layout);
+        const float y1 = y0 + rowHeight;
+        if (y1 < layout.gridMin.y || y0 > layout.gridMax.y) {
+            continue;
+        }
+        const bool black = PianoRollController::IsBlackKey(pitch);
+        const ImU32 rowBg = black ? IM_COL32(13, 16, 23, 255) : IM_COL32(20, 24, 34, 255);
+        dl->AddRectFilled(ImVec2(layout.gridMin.x, y0), ImVec2(layout.gridMax.x, y1), rowBg);
+        const ImU32 lineCol = (pitch % 12 == 0) ? IM_COL32(60, 75, 100, 200) : IM_COL32(32, 38, 52, 160);
+        dl->AddLine(ImVec2(layout.gridMin.x, y1), ImVec2(layout.gridMax.x, y1), lineCol);
+    }
+
+    const double gridStep =
+        (snapBeats > 0.0 && pixelsPerBeat * static_cast<float>(snapBeats) >= 10.0F) ? snapBeats : 1.0;
+
+    for (double beat = std::max(0.0, startBeatVis); beat <= endBeatVis; beat += gridStep) {
+        const float x = controller.BeatToScreenX(beat, layout);
+        if (x < layout.gridMin.x || x > layout.gridMax.x) {
+            continue;
+        }
+        const double nearestInt = std::round(beat);
+        const bool isBeatLine = std::abs(beat - nearestInt) < 1e-4;
+        const bool isBarLine = isBeatLine && (static_cast<int>(nearestInt) % project.timeSigNumerator == 0);
+        const ImU32 vCol = isBarLine    ? IM_COL32(85, 105, 140, 220)
+                           : isBeatLine ? IM_COL32(48, 58, 78, 180)
+                                        : IM_COL32(30, 36, 48, 120);
+        dl->AddLine(ImVec2(x, layout.gridMin.y), ImVec2(x, layout.gridMax.y), vCol);
+    }
+
+    if (controller.GetShowGhostNotes()) {
+        for (std::size_t tIdx = 0; tIdx < project.tracks.size(); ++tIdx) {
+            if (tIdx == selectedTrackIndex) {
+                continue;
+            }
+            const auto& other = project.tracks.at(tIdx);
+            if (other.muted) {
+                continue;
+            }
+            for (const auto& note : other.notes) {
+                const float x0 = controller.BeatToScreenX(note.startBeat, layout);
+                const float x1 =
+                    std::max(x0 + 4.0F, controller.BeatToScreenX(note.startBeat + note.durationBeats, layout));
+                const float y0 = controller.PitchToScreenY(note.pitch, layout) + 2.0F;
+                const float y1 = y0 + rowHeight - 4.0F;
+                if (x1 < layout.gridMin.x || x0 > layout.gridMax.x || y1 < layout.gridMin.y || y0 > layout.gridMax.y) {
+                    continue;
+                }
+                dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(120, 140, 175, 55), 2.0F);
+            }
+        }
+    }
+
+    for (const auto& note : activeTrack.notes) {
+        const float x0 = controller.BeatToScreenX(note.startBeat, layout);
+        const float x1 = std::max(x0 + 6.0F, controller.BeatToScreenX(note.startBeat + note.durationBeats, layout));
+        const float y0 = controller.PitchToScreenY(note.pitch, layout) + 1.0F;
+        const float y1 = y0 + rowHeight - 2.0F;
+        if (x1 < layout.gridMin.x || x0 > layout.gridMax.x || y1 < layout.gridMin.y || y0 > layout.gridMax.y) {
+            continue;
+        }
+
+        ImU32 fillCol = IM_COL32(79, 195, 247, 230);
+        if (controller.GetColorBySidVoice()) {
+            if (note.assignedSidVoice >= 0 && note.assignedSidVoice < 3) {
+                fillCol = SID_VOICE_COLORS.at(static_cast<std::size_t>(note.assignedSidVoice));
+            } else {
+                fillCol = SID_CULLED_COLOR;
+            }
+        } else {
+            fillCol = ImColor(GetRoleBadgeColor(activeRole));
+        }
+
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), fillCol, 3.0F);
+
+        const ImU32 borderCol = note.selected              ? IM_COL32(255, 255, 255, 255)
+                                : activeTrack.isMainTrack ? IM_COL32(255, 215, 64, 220)
+                                                          : IM_COL32(15, 20, 28, 220);
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), borderCol, 3.0F, 0, note.selected ? 2.0F : 1.0F);
+
+        if ((x1 - x0) > 26.0F && rowHeight >= 13.0F) {
+            const std::string lbl = (activeTrack.channel == 9)
+                                        ? MIDISoundBank::GetPercussionNoteName(note.pitch)
+                                        : PianoRollController::PitchToNoteName(note.pitch);
+            dl->AddText(ImVec2(x0 + 4.0F, y0 + 1.0F), IM_COL32(12, 16, 22, 245), lbl.c_str());
+        }
+    }
+
+    if (controller.GetDragMode() == DragMode::BoxSelect) {
+        const ImVec2 start = controller.GetBoxSelectStart();
+        const ImVec2 end = controller.GetBoxSelectEnd();
+        const ImVec2 bMin(std::min(start.x, end.x), std::min(start.y, end.y));
+        const ImVec2 bMax(std::max(start.x, end.x), std::max(start.y, end.y));
+        dl->AddRectFilled(bMin, bMax, IM_COL32(79, 195, 247, 45));
+        dl->AddRect(bMin, bMax, IM_COL32(79, 195, 247, 210));
+    }
+
+    const float playheadX = controller.BeatToScreenX(playheadBeats, layout);
+    if (playheadX >= layout.gridMin.x && playheadX <= layout.gridMax.x) {
+        dl->AddLine(ImVec2(playheadX, layout.gridMin.y), ImVec2(playheadX, layout.gridMax.y),
+                    IM_COL32(16, 235, 160, 240), 2.0F);
+    }
+    dl->PopClipRect();
+}
+
+void RenderRuler(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
+                 const MIDIProject& project, float playheadX, double startBeatVis, double endBeatVis) {
+    dl->PushClipRect(layout.rulerMin, layout.rulerMax, true);
+    dl->AddRectFilled(layout.rulerMin, layout.rulerMax, ImColor(Theme::Surface));
+    for (int beatInt = static_cast<int>(std::max(0.0, startBeatVis)); beatInt <= static_cast<int>(endBeatVis);
+         ++beatInt) {
+        const float x = controller.BeatToScreenX(static_cast<double>(beatInt), layout);
+        if (x < layout.rulerMin.x || x > layout.rulerMax.x) {
+            continue;
+        }
+        const bool isBar = (beatInt % project.timeSigNumerator == 0);
+        dl->AddLine(ImVec2(x, isBar ? layout.rulerMin.y : layout.rulerMin.y + 12.0F), ImVec2(x, layout.rulerMax.y),
+                    IM_COL32(120, 140, 170, 200));
+        if (isBar) {
+            const int barNum = (beatInt / project.timeSigNumerator) + 1;
+            const std::string barTxt = std::format("Bar {}", barNum);
+            dl->AddText(ImVec2(x + 4.0F, layout.rulerMin.y + 3.0F), ImColor(Theme::TextMain), barTxt.c_str());
+        }
+    }
+    if (playheadX >= layout.rulerMin.x && playheadX <= layout.rulerMax.x) {
+        dl->AddTriangleFilled(ImVec2(playheadX - 6.0F, layout.rulerMin.y + 2.0F),
+                              ImVec2(playheadX + 6.0F, layout.rulerMin.y + 2.0F),
+                              ImVec2(playheadX, layout.rulerMax.y - 1.0F), IM_COL32(16, 235, 160, 255));
+    }
+    dl->PopClipRect();
+}
+
+void RenderKeyboard(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
+                    const MIDITrack& activeTrack) {
+    const float rowHeight = controller.GetRowHeight();
+    const int lastAuditioned = controller.GetLastAuditionedPitch();
+
+    dl->PushClipRect(layout.keysMin, layout.keysMax, true);
+    for (int pitch = PIANO_ROLL_MIN_PITCH; pitch <= PIANO_ROLL_MAX_PITCH; ++pitch) {
+        const float y0 = controller.PitchToScreenY(pitch, layout);
+        const float y1 = y0 + rowHeight;
+        if (y1 < layout.keysMin.y || y0 > layout.keysMax.y) {
+            continue;
+        }
+        const bool black = PianoRollController::IsBlackKey(pitch);
+        const bool isAuditioned = (lastAuditioned == pitch);
+        const ImU32 keyBg = isAuditioned ? IM_COL32(16, 185, 129, 255)
+                            : black      ? IM_COL32(28, 32, 44, 255)
+                                         : IM_COL32(215, 222, 235, 255);
+        const ImU32 txtCol = (black || isAuditioned) ? IM_COL32(235, 240, 250, 255) : IM_COL32(20, 25, 35, 255);
+        dl->AddRectFilled(ImVec2(layout.keysMin.x, y0), ImVec2(layout.keysMax.x, y1 - 1.0F), keyBg);
+
+        if (activeTrack.channel == 9) {
+            const std::string drumName = std::format("{} {}", pitch, MIDISoundBank::GetPercussionNoteName(pitch));
+            dl->AddText(ImVec2(layout.keysMin.x + 3.0F, y0 + 1.0F), txtCol, drumName.c_str());
+        } else if (pitch % 12 == 0 || isAuditioned) {
+            const std::string noteName = PianoRollController::PitchToNoteName(pitch);
+            dl->AddText(ImVec2(layout.keysMin.x + 6.0F, y0 + 1.0F), txtCol, noteName.c_str());
+        }
+    }
+    dl->PopClipRect();
+}
+
+void RenderVelocityLane(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
+                        const MIDITrack& activeTrack, float playheadX) {
+    dl->AddRectFilled(layout.velLabelMin, layout.velLabelMax, ImColor(Theme::Surface));
+    dl->AddText(ImVec2(layout.velLabelMin.x + 6.0F, layout.velLabelMin.y + 8.0F), ImColor(Theme::AccentPrimary),
+                "VELOCITY");
+    dl->AddText(ImVec2(layout.velLabelMin.x + 6.0F, layout.velLabelMin.y + 24.0F), ImColor(Theme::TextSecondary),
+                "Sustain/");
+    dl->AddText(ImVec2(layout.velLabelMin.x + 6.0F, layout.velLabelMin.y + 38.0F), ImColor(Theme::TextSecondary),
+                "Cutoff");
+
+    dl->PushClipRect(layout.velMin, layout.velMax, true);
+    dl->AddRectFilled(layout.velMin, layout.velMax, IM_COL32(12, 15, 22, 255));
+    dl->AddLine(layout.velMin, ImVec2(layout.velMax.x, layout.velMin.y), ImColor(Theme::BorderSubtle), 1.5F);
+    for (const auto& note : activeTrack.notes) {
+        const float x = controller.BeatToScreenX(note.startBeat, layout);
+        if (x < layout.velMin.x - 10.0F || x > layout.velMax.x + 10.0F) {
+            continue;
+        }
+        const float ratio = std::clamp(static_cast<float>(note.velocity) / 127.0F, 0.05F, 1.0F);
+        const float barH = ratio * (PIANO_ROLL_VELOCITY_HEIGHT - 10.0F);
+        const ImVec2 b0(x, layout.velMax.y - barH);
+        const ImVec2 b1(x + 6.0F, layout.velMax.y - 2.0F);
+        const ImU32 barCol = note.selected ? IM_COL32(255, 230, 90, 255) : IM_COL32(16, 185, 129, 220);
+        dl->AddRectFilled(b0, b1, barCol, 2.0F);
+    }
+    if (playheadX >= layout.velMin.x && playheadX <= layout.velMax.x) {
+        dl->AddLine(ImVec2(playheadX, layout.velMin.y), ImVec2(playheadX, layout.velMax.y),
+                    IM_COL32(16, 235, 160, 200), 1.5F);
+    }
+    dl->PopClipRect();
+}
+
+} // namespace
+
+void PianoRollRenderer::Render(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
+                               const MIDIProject& project, std::size_t selectedTrackIndex, double playheadBeats) {
+    if (dl == nullptr || project.tracks.empty()) {
+        return;
+    }
+    const std::size_t safeIdx = selectedTrackIndex < project.tracks.size() ? selectedTrackIndex : 0U;
+    const auto& activeTrack = project.tracks.at(safeIdx);
+
+    int mainCh = -1;
+    int bassCh = -1;
+    MIDIVoiceAllocator::DetectProjectChannels(project, mainCh, bassCh);
+    const MIDITrackRole activeRole = MIDIVoiceAllocator::ResolveTrackRole(
+        activeTrack.isMainTrack ? MIDITrackRole::Melody : activeTrack.role, activeTrack.channel, mainCh, bassCh);
+
+    dl->AddRectFilled(layout.canvasOrigin,
+                      ImVec2(layout.canvasOrigin.x + PIANO_ROLL_KEYBOARD_WIDTH,
+                             layout.canvasOrigin.y + PIANO_ROLL_RULER_HEIGHT),
+                      ImColor(Theme::Surface));
+    dl->AddText(ImVec2(layout.canvasOrigin.x + 8.0F, layout.canvasOrigin.y + 4.0F), ImColor(Theme::TextSecondary),
+                activeTrack.channel == 9 ? "DRUMS" : "KEYS");
+
+    const double startBeatVis = std::floor(controller.ScreenXToBeat(layout.gridMin.x, layout));
+    const double endBeatVis = std::ceil(controller.ScreenXToBeat(layout.gridMax.x, layout)) + 1.0;
+    const float playheadX = controller.BeatToScreenX(playheadBeats, layout);
+
+    RenderGridAndNotes(dl, controller, layout, project, safeIdx, activeTrack, activeRole, playheadBeats, startBeatVis,
+                       endBeatVis);
+    RenderRuler(dl, controller, layout, project, playheadX, startBeatVis, endBeatVis);
+    RenderKeyboard(dl, controller, layout, activeTrack);
+    RenderVelocityLane(dl, controller, layout, activeTrack, playheadX);
+}
+
+} // namespace GUI::MIDI

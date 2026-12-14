@@ -6,6 +6,7 @@
 
 namespace Control {
 struct AppState;
+class SessionController;
 }
 
 namespace GUI::MIDI {
@@ -16,7 +17,6 @@ class MIDICompilerPipeline {
 public:
     static std::string SanitizeCleanStem(const std::string& path);
 
-#ifndef TARGET_WASM
     static bool CompileMIDIProjectToBinary(
         MIDIProjectSession& session,
         Control::AppState& state,
@@ -28,8 +28,7 @@ public:
     static bool HandleCompileAndRunROM(
         MIDIProjectSession& session,
         MIDIAudioEngine& audioEngine,
-        Control::AppState& state);
-#endif
+        Control::SessionController& appSession);
 };
 
 } // namespace GUI::MIDI

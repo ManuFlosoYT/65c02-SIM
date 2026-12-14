@@ -1,7 +1,4 @@
 #include "Frontend/Control/ConfigManager.h"
-#include "Frontend/Control/ConfigPlatform.h"
-#include "Frontend/Platform/PlatformUtils.h"
-#include "Hardware/Core/Logger.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,9 +8,16 @@
 #include <string>
 #include <string_view>
 
+#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/ConfigPlatform.h"
+#include "Frontend/Platform/PlatformUtils.h"
+#include "Hardware/Core/Logger.h"
+
 namespace Control {
 
-static std::string_view Trim(std::string_view s) {
+namespace {
+
+std::string_view Trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
         s.remove_prefix(1);
     }
@@ -23,7 +27,7 @@ static std::string_view Trim(std::string_view s) {
     return s;
 }
 
-static std::string ToLower(std::string_view s) {
+std::string ToLower(std::string_view s) {
     std::string res;
     res.reserve(s.size());
     for (char c : s) {
@@ -32,8 +36,8 @@ static std::string ToLower(std::string_view s) {
     return res;
 }
 
-static bool ParseBool(std::string_view s, bool defaultVal) {
-    auto low = ToLower(Trim(s));
+bool ParseBool(std::string_view s, bool defaultVal) {
+    const auto low = ToLower(Trim(s));
     if (low == "true" || low == "1" || low == "on" || low == "yes") {
         return true;
     }
@@ -43,7 +47,7 @@ static bool ParseBool(std::string_view s, bool defaultVal) {
     return defaultVal;
 }
 
-static float ParseFloat(std::string_view s, float defaultVal) {
+float ParseFloat(std::string_view s, float defaultVal) {
     try {
         std::string str(Trim(s));
         if (str.empty()) {
@@ -56,32 +60,34 @@ static float ParseFloat(std::string_view s, float defaultVal) {
     }
 }
 
-static GUI::CRTMonitorType ParseMonitorType(std::string_view s, GUI::CRTMonitorType defaultVal) {
-    auto low = ToLower(Trim(s));
+CRTMonitorType ParseMonitorType(std::string_view s, CRTMonitorType defaultVal) {
+    const auto low = ToLower(Trim(s));
     if (low == "rgb" || low == "0") {
-        return GUI::CRTMonitorType::RGB;
+        return CRTMonitorType::RGB;
     }
     if (low == "green p1" || low == "green" || low == "1") {
-        return GUI::CRTMonitorType::GreenP1;
+        return CRTMonitorType::GreenP1;
     }
     if (low == "amber p3" || low == "amber" || low == "2") {
-        return GUI::CRTMonitorType::AmberP3;
+        return CRTMonitorType::AmberP3;
     }
     if (low == "white p4" || low == "white" || low == "3") {
-        return GUI::CRTMonitorType::WhiteP4;
+        return CRTMonitorType::WhiteP4;
     }
     return defaultVal;
 }
 
-static const char* MonitorTypeToString(GUI::CRTMonitorType type) {
+const char* MonitorTypeToString(CRTMonitorType type) {
     switch (type) {
-        case GUI::CRTMonitorType::RGB: return "RGB";
-        case GUI::CRTMonitorType::GreenP1: return "Green P1";
-        case GUI::CRTMonitorType::AmberP3: return "Amber P3";
-        case GUI::CRTMonitorType::WhiteP4: return "White P4";
+        case CRTMonitorType::RGB: return "RGB";
+        case CRTMonitorType::GreenP1: return "Green P1";
+        case CRTMonitorType::AmberP3: return "Amber P3";
+        case CRTMonitorType::WhiteP4: return "White P4";
         default: return "RGB";
     }
 }
+
+}  // namespace
 
 std::filesystem::path ConfigManager::GetConfigPath() {
     return Frontend::Platform::GetAppConfigDirectory() / "config.ini";
@@ -89,20 +95,18 @@ std::filesystem::path ConfigManager::GetConfigPath() {
 
 void ConfigManager::Init(AppState& state) {
     std::error_code ec;
-    auto configPath = GetConfigPath();
+    const auto configPath = GetConfigPath();
     if (std::filesystem::exists(configPath, ec)) {
         if (Load(state)) {
             Core::Logger::Info("Loaded configuration from {}", configPath.string());
         }
-    } else {
-        if (Save(state)) {
-            Core::Logger::Info("Created default configuration at {}", configPath.string());
-        }
+    } else if (Save(state)) {
+        Core::Logger::Info("Created default configuration at {}", configPath.string());
     }
 }
 
 bool ConfigManager::Save(const AppState& state) {
-    auto configPath = GetConfigPath();
+    const auto configPath = GetConfigPath();
     std::ofstream ofs(configPath);
     if (!ofs.is_open()) {
         Core::Logger::Warn("Failed to open {} for writing", configPath.string());
@@ -152,7 +156,7 @@ bool ConfigManager::Save(const AppState& state) {
 }
 
 bool ConfigManager::Load(AppState& state) {
-    auto configPath = GetConfigPath();
+    const auto configPath = GetConfigPath();
     std::ifstream ifs(configPath);
     if (!ifs.is_open()) {
         return false;
@@ -162,7 +166,7 @@ bool ConfigManager::Load(AppState& state) {
     std::string currentSection;
 
     while (std::getline(ifs, line)) {
-        auto trimmed = Trim(line);
+        const auto trimmed = Trim(line);
         if (trimmed.empty() || trimmed.starts_with('#') || trimmed.starts_with(';')) {
             continue;
         }
@@ -172,38 +176,25 @@ bool ConfigManager::Load(AppState& state) {
             continue;
         }
 
-        auto eqPos = trimmed.find('=');
+        const auto eqPos = trimmed.find('=');
         if (eqPos == std::string_view::npos) {
             continue;
         }
 
-        auto key = ToLower(Trim(trimmed.substr(0, eqPos)));
-        auto val = Trim(trimmed.substr(eqPos + 1));
+        const auto key = ToLower(Trim(trimmed.substr(0, eqPos)));
+        const auto val = Trim(trimmed.substr(eqPos + 1));
 
         if (currentSection == "emulation") {
             if (key == "cycle_accurate") {
                 state.emulation.cycleAccurate = ParseBool(val, state.emulation.cycleAccurate);
-                if (state.backend) {
-                    bool cycleOverridden = state.backend->GetCartridge().config.cycleAccurate.has_value();
-                    if (!cycleOverridden) {
-                        state.backend->SetCycleAccurate(state.emulation.cycleAccurate);
-                    }
-                }
             } else if (key == "force_load_savestate") {
                 state.emulation.forceLoadSaveState = ParseBool(val, state.emulation.forceLoadSaveState);
             } else if (key == "auto_reload") {
                 state.emulation.autoReload = ParseBool(val, state.emulation.autoReload);
-                ConfigPlatform::SetAutoReload(state, state.emulation.autoReload);
             } else if (key == "sd_latency") {
                 state.emulation.sdLatencyEnabled = ParseBool(val, state.emulation.sdLatencyEnabled);
-                if (state.backend) {
-                    state.backend->GetSDCard().SetReadLatencyEnabled(state.emulation.sdLatencyEnabled);
-                }
             } else if (key == "ram_power_on_pattern") {
                 state.emulation.ramPowerOnPattern = ParseBool(val, state.emulation.ramPowerOnPattern);
-                if (state.backend) {
-                    state.backend->GetRAM().SetPowerOnPattern(state.emulation.ramPowerOnPattern);
-                }
             } else if (key == "sid_phase_trigger") {
                 state.emulation.sidPhaseTrigger = ParseBool(val, state.emulation.sidPhaseTrigger);
             } else if (key == "sid_adsr_warning") {
@@ -256,9 +247,6 @@ bool ConfigManager::Load(AppState& state) {
                 state.crt.monitorType = ParseMonitorType(val, state.crt.monitorType);
             } else if (key == "raster_beam") {
                 state.crt.rasterBeam = ParseBool(val, state.crt.rasterBeam);
-                if (state.backend) {
-                    state.backend->SetRasterBeamSlowMotion(state.crt.rasterBeam);
-                }
             }
         }
     }
@@ -267,12 +255,13 @@ bool ConfigManager::Load(AppState& state) {
     return true;
 }
 
-void ConfigManager::CheckAutoReload(AppState& state) {
-    auto configPath = GetConfigPath();
+bool ConfigManager::CheckAutoReload(AppState& state) {
+    const auto configPath = GetConfigPath();
     if (ConfigPlatform::CheckFileModified(configPath)) {
         Core::Logger::Info("External change detected in {}. Reloading...", configPath.string());
-        Load(state);
+        return Load(state);
     }
+    return false;
 }
 
 }  // namespace Control

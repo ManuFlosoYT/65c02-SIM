@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "ProcessRunner.h"
 #include "CompilerVFS.h"
 #include <fstream>
@@ -50,4 +49,3 @@ int ProcessRunner::PlatformRunCommand(const std::string& cmd, const std::string&
 
     return static_cast<int>(exitCode);
 }
-#endif

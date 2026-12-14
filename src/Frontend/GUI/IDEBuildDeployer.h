@@ -1,31 +1,48 @@
 #pragma once
 
-#include <cstdint>
+#include <cstddef>
+#include <expected>
 #include <string>
 #include <vector>
 
-#ifndef TARGET_WASM
 #include "Frontend/Compiler/CompilerFrontend.h"
-#endif
 
 namespace Control {
 struct AppState;
-}
+class SessionController;
+}  // namespace Control
 
 namespace GUI {
 
-class IDEBuildDeployer {
-public:
-    static bool SaveCurrentFileForCompile(Control::AppState& state);
+class IDEDocumentStore;
 
-#ifndef TARGET_WASM
-    static CompilerFrontend::BuildResult CompileCurrentFile(Control::AppState& state);
-    static void HandleCompileAndRun(Control::AppState& state);
-    static void HandleCompileAndExport(Control::AppState& state);
-#endif
-
-    static bool ExportBinary(Control::AppState& state, const std::string& exportPath);
-    static bool ExportApp(Control::AppState& state, const std::string& exportPath);
+struct BuildDeployResult {
+    bool isMicroDosApp = false;
+    std::string artifactPath;
+    size_t loadedSymbolCount = 0;
+    std::vector<CompilerFrontend::Diagnostic> diagnostics;
 };
 
-} // namespace GUI
+class IDEBuildService {
+public:
+    [[nodiscard]] static std::expected<void, std::string> SaveCurrentFileForCompile(Control::AppState& state,
+                                                                                    IDEDocumentStore& docs);
+
+    [[nodiscard]] static CompilerFrontend::BuildResult CompileCurrentFile(Control::AppState& state,
+                                                                          IDEDocumentStore& docs);
+
+    [[nodiscard]] static std::expected<BuildDeployResult, std::string> CompileAndRun(
+        Control::AppState& state,
+        Control::SessionController& session,
+        IDEDocumentStore& docs);
+
+    [[nodiscard]] static std::expected<bool, std::string> CompileForExport(Control::AppState& state,
+                                                                           IDEDocumentStore& docs);
+
+    [[nodiscard]] static std::expected<std::string, std::string> ExportArtifact(
+        const Control::AppState& state,
+        const std::string& path,
+        bool isMicroDosApp);
+};
+
+}  // namespace GUI

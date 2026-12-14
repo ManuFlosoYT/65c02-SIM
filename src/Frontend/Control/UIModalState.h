@@ -68,6 +68,9 @@ struct PopupState {
     bool sdCardMountSentinelWarning = false;
     bool showCartridgeSavePrompt = false;
     bool showCartridgeLoaded = false;
+    bool showErrorLoadingRom = false;
+    bool showErrorSavingState = false;
+    bool showSavestateFeedback = false;
     PendingCartridgeAction pendingCartridgeAction = PendingCartridgeAction::None;
     bool backendFrozen = false;
     bool watchdogTracking = false;

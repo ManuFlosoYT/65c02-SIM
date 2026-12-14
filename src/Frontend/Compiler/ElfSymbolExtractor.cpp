@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "ElfSymbolExtractor.h"
 #include "CompilerFrontend.h"
 #include "ToolchainLocator.h"
@@ -66,5 +65,3 @@ bool ElfSymbolExtractor::GenerateDbgFromMap(const std::string& mapPath, const st
     }
     return id > 0;
 }
-
-#endif

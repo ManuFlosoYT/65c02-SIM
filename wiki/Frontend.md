@@ -14,12 +14,13 @@ The **65c02-SIM** frontend delivers a responsive, multi-window graphical interfa
 
 ```
 +-----------------------------------------------------------------------------------+
-|                                  Main Thread (SDL3)                               |
+|                     Main Thread — Frontend::FrontendApplication                   |
 |                                                                                   |
-|  [SDL3 Event Loop] ---> [Dear ImGui Frame] ---> [OpenGL 3.3 Render Pipeline]      |
-|                                  |                        |                       |
-|                                  v                        v                       |
-|                          [Control::AppState]    [GLPostProcessPass (CRT FBOs)]    |
+|  [PlatformAppRuntime] ---> [ILayoutStrategy / Stateful Panels] ---> [OpenGL 3.3]  |
+|           |                              |                                |       |
+|           v                              v                                v       |
+|  [Platform Capabilities &]   [Control::SessionController /]     [CRTFilter &]     |
+|  [FileTransfer (_Default/Wasm)] [Settings / Recording / AppState] [DebugTexture2D] |
 +-----------------------------------------------------------------------------------+
                                    |                             |
                        Atomic Sync / SPSC Queues        PBO Frame Grabber
@@ -40,11 +41,10 @@ To support emulation speeds exceeding **10,000,000 instructions per second (10 M
 
 ### 2.1 Main Thread vs. Emulation Thread
 
-1. **Main UI Thread (`main.cpp`)**:
-   - Manages the SDL3 window, OS event pump, and ImGui input handling.
-   - Executes the 60 Hz display refresh synchronized with host V-Sync (`SDL_GL_SetSwapInterval(1)`).
-   - Issues OpenGL draw commands for Dear ImGui draw lists and CRT post-processing passes.
-   - Throttles rendering during idle emulator states (`SDL_WaitEventTimeout`) to eliminate unnecessary host GPU/CPU load.
+1. **Main UI Thread ([`FrontendApplication`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/FrontendApplication.h) via `main.cpp`)**:
+   - Serves as the single Composition Root owning `Control::AppState`, controllers (`SessionController`, `SettingsController`, `RecordingController`), `DebuggerHost`, and all stateful UI panels.
+   - Delegates OS/Web differences at compile time via CMake-selected translation units (`*_Default.cpp` / `*_Wasm.cpp` for `PlatformAppRuntime`, `PlatformCapabilities`, `PlatformFileTransfer`, `GLShaderDialect`, `SDKManager`, `UpdateChecker`, etc.).
+   - Executes the 60 Hz display refresh synchronized with host V-Sync (`SDL_GL_SetSwapInterval(1)`) and throttles rendering during idle emulator states (`SDL_WaitEventTimeout`) inside `PlatformAppRuntime_Default.cpp`.
 
 2. **Emulation Thread ([`EmulationEngine`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/EmulationEngine.h)):**
    - Runs continuously in a dedicated `std::thread` executing precise 10ms execution slices (`EmulateSlice`).
@@ -88,87 +88,96 @@ sequenceDiagram
 
 ---
 
-## 3. Central State Architecture: `Control::AppState`
+## 3. Central State & Controller Architecture (`Control/`)
 
-All shared configuration, window visibility toggles, telemetry caches, and subsystem pointers are aggregated into [`Control::AppState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/AppState.h):
+Shared frontend data is stored in [`Control::AppState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/AppState.h), strictly decoupled from `GUI/`, SDL3, and ImGui. All lifecycle orchestration and business rules live in dedicated `Control/` controllers:
 
 ```cpp
 struct AppState {
-    Emulator emulator;               // Emulation core instance
+    std::unique_ptr<Backend::IEmulatorBackend> backend; // Emulation backend interface
+    Backend::BackendErrorState lastBackendError;
     ROMState rom;                    // Loaded binary, paths, and debug symbols
     ScriptState script;              // Active script file and console status
-    EmulationState emulation;        // Speed, cycle-accuracy, and peripheral toggles
-    DebuggerState debugger;          // Active debugger mode (0-9) and heatmap toggles
+    EmulationState emulation;        // Speed, cycle-accuracy, peripheral & recording toggles
     UpdateState update;              // GitHub HTTPS update status
-    CRTSettings crt;                 // Real-time CRT filter shader parameters
-    RenderState render;              // GL textures, UI scale factor, FBOs
-    PopupState popups;               // Modal dialogues and cartridge SD save alerts
+    CRTParams crt;                   // Unified CRT shader & raster beam parameters
+    RenderState render;              // GL render targets, UI scale, CRT clock & layout state
+    PopupState popups;               // Modal flags, cartridge SD prompts & watchdog state
     SDKState sdk;                    // Built-in SDK demo ROMs and assets
-    IDEState ide;                    // Integrated IDE buffers and toolchain state
-    NetworkSnifferState sniffer;     // ESP8266 traffic sniffer state and packet logs
-    ScannerState scanner;            // Memory cheat engine search criteria & candidate list
+    IDEState ide;                    // Integrated IDE buffer, output log, and IDEMode
+    Hardware::ScannerState scanner;  // Memory scanner search criteria & candidate list
+    NetworkSnifferState sniffer;     // ESP8266 traffic sniffer filter state
+    BackendStatus backendStatus;
+    int cachedSidSampleRate = 48000;
+    DebuggerState debugger;          // Active debugger mode (0-9) and heatmap toggles
     bool requestExit = false;        // Application termination request
-    GUI::CRTFilter crtFilter;        // Post-processing OpenGL pipeline
 };
 ```
 
-### Key Sub-States
+### Key Controllers & Sub-States
 
-| Sub-State Struct | Source Header | Responsibilities |
+| Component | Source Header | Responsibilities |
 | :--- | :--- | :--- |
-| [`ROMState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Holds binary ROM path, loaded status, symbol table (`SymbolTable`), and raw file payload. |
-| [`EmulationState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Target IPS (default 1,000,000), peripheral enable flags (`gpuEnabled`, `espEnabled`, `sdEnabled`), cycle accuracy mode, auto-reload file watcher, and media recording configuration. |
-| [`IDEState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/IDEState.h) | `IDEState.h` | Open status, source code buffer, compiler diagnostic output, current file path, and active mode (`IDEMode::C`, `ASM`, `MicroDOS`, `MIDI`). |
-| [`DebuggerState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Debugger window open toggle and active view mode ([`DebuggerMode`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) enum with 10 modules). |
-| [`CRTSettings`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/AppState.h) | `AppState.h` | Boolean toggles for 20 shader effects, monitor phosphor type (`RGB`, `GreenP1`, `AmberP3`, `WhiteP4`), gamma curve, and time uniforms. |
-| [`PopupState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Modal dialogues, cartridge SD save alerts, and the 5-second backend freeze watchdog state (`backendFrozen`, `UpdateWatchdog`). |
+| [`SessionController`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/SessionController.h) | `SessionController.h` | Owns backend creation/teardown, ROM/cartridge loading (via `RomCartridgeLoaderService`), reset/eject workflows, savestates, scripts, and SD card image/folder mounting. |
+| [`SettingsController`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/SettingsController.h) | `SettingsController.h` | Applies settings to backend, tracks dirty state for auto-save (`ConfigManager`), manages default resets, safe SD mutations, and cartridge manifest/ZIP/URL export. |
+| [`RecordingController`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/RecordingController.h) | `RecordingController.h` | Owns `MediaExporter`, enforces recording format invariants (`NormalizeSettings`), and streams audio/video frames safely across backend resets. |
+| [`SymbolLoaderService`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/SymbolLoaderService.h) | `SymbolLoaderService.h` | Loads `.dbg`/`.elf` symbols from disk or memory and synchronizes them with `SubroutineProfiler`. |
+| [`ROMState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) & [`EmulationState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Holds binary ROM payload/symbols, target IPS, peripheral flags, cycle accuracy, and recording settings. |
+| [`CRTParams`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/CRTParams.h) | `CRTParams.h` | Unified shader parameters for 20 CRT effects, phosphor monitor type (`RGB`, `GreenP1`, `AmberP3`, `WhiteP4`), gamma curve, and `operator==` comparison. |
+| [`PopupState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Modal dialog triggers, cartridge SD save alerts, and the 5-second backend freeze watchdog state (`backendFrozen`, `UpdateWatchdog`). |
 
 ---
 
-## 4. UI Modules Breakdown
+## 4. UI Modules Breakdown (GRASP Stateful Panels & Polymorphism)
 
-Window rendering is organized into modular drawing routines dispatched from [`Frontend::DrawGUIWindows()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/UIModules.cpp):
+Workspace rendering is dispatched from [`Frontend::DrawGUIWindows()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/UIModules.cpp) into [`GUI::ILayoutStrategy`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/Layout/LayoutStrategy.h) (`DesktopLayout` and `CompactTabbedLayout`, including `IDEMode::MIDI`), passing `WorkspacePanels` composed of owned stateful panel objects (without mutable `static` locals):
 
 ```
 Frontend/GUI/
-├── ControlWindow.cpp        ← Master emulation controls, speed sliders & Registers Section
-├── ConsoleWindow.cpp        ← Interactive VT100 terminal & ACIA bridge
-├── RegistersWindow.cpp      ← CPU register inspector & status flag bitfield (embedded in Control)
-├── LCDWindow.cpp            ← HD44780 2x16 character display
-├── SIDViewerWindow.cpp      ← 3-voice SID synthesizer oscilloscope & ADSR
-├── ScriptConsoleWindow.cpp  ← Custom scripting language console output
-├── IDEWindow.cpp            ← Integrated C/ASM source code IDE
+├── ControlWindow.cpp          ← ControlPanel: master controls, recording setup & DebuggerHost trigger
+├── ConsoleWindow.cpp          ← ConsolePanel + ConsoleViewState: VT100 terminal & ACIA bridge
+├── RegistersWindow.cpp        ← Narrow passive CPU register & flag inspector
+├── LCDWindow.cpp              ← Narrow passive HD44780 2x16 character display
+├── SIDViewerWindow.cpp        ← SIDViewerPanel + SIDAudioAnalyzer: 3-voice oscilloscope, FFT & tracker
+├── ScriptConsoleWindow.cpp    ← Narrow passive script console view
+├── IDEWindow.cpp              ← IDEPanel + IDEDocumentStore + IDEBuildService + SourceHoverInspector
 ├── MIDI/
-│   └── MIDIWorkspaceWindow  ← Multi-track piano roll & tracker (active in IDEMode::MIDI)
+│   ├── MIDIWorkspaceWindow.cpp← MIDIWorkspacePanel (session, audio engine & preset repository)
+│   ├── PianoRollController.cpp← Coordinate transforms, 7-state drag FSM & note editing
+│   └── PianoRollRenderer.cpp  ← ImDrawList piano roll, keyboard, ruler & velocity lane rendering
 ├── Video/
-│   ├── VRAMViewerWindow.cpp ← 100x75 GPU frame buffer viewer & palette inspector
-│   ├── CRTFilter.cpp        ← Multi-pass GLSL post-processing controller
-│   └── GLPostProcessPass.cpp← FBO ping-pong texture manager
-└── Debugger/                ← Integrated Hardware Debugger Suite (10 modules)
+│   ├── VRAMViewerWindow.cpp   ← VRAMViewerPanel (owns CRTFilter)
+│   ├── CRTFilter.cpp          ← Multi-pass GLSL post-processing controller
+│   ├── GLPostProcessPass.cpp  ← FBO ping-pong manager (uses GL::AdaptShaderSource)
+│   └── DebugTexture2D.cpp     ← RAII 256x256 RGBA OpenGL texture helper for debugger maps
+└── Debugger/
+    ├── DebuggerHost.cpp       ← Polymorphic host managing 10 IDebuggerPanel instances
+    ├── DebugExecutionController.cpp / MemoryLayoutController.cpp
+    └── *Window.cpp            ← 10 concrete IDebuggerPanel implementations
 ```
 
-### 4.1 ControlWindow — Master Emulation Controls
+### 4.1 ControlPanel — Master Emulation Controls
 Provides primary execution controls:
 - **Run / Pause**: Toggles background execution slice scheduling.
 - **Step**: Executes exactly one 65C02 instruction step, completing internal cycle ticks.
-- **Reset**: Fires a hardware reset vector (`$FFFC-$FFFD`) and restores memory mapped registers.
+- **Reset**: Triggers `SessionController::PromptOrExecuteCartridgeAction` (honoring unsaved cartridge SD changes).
 - **Speed Limit (IPS)**: Real-time slider adjusting target speed from 10 Hz up to uncapped 50+ MHz.
-- **Performance Readout**: Displays actual real-world IPS achieved, CPU load %, and slice late penalties.
+- **Performance Readout**: Displays actual real-world IPS achieved, CPU load %, and slice late penalties via `FormatRuntimeStatsTooltip`.
 - **Peripheral Toggles**: Immediate hot-plug toggles for GPU, SID, ESP8266 WiFi, and SD Card.
 - **Registers Dashboard ([`RegistersWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/RegistersWindow.cpp))**: Embedded section displaying 16-bit `PC` and `SP`, 8-bit `A`, `X`, `Y`, colored flags (`NV-BDIZC`), and remaining cycle countdown.
 
 ### 4.2 LCDWindow — 2×16 Monospace Display
-Simulates a physical 2-line by 16-character liquid crystal display attached via VIA Port B. Renders ASCII characters and custom character generator RAM (CGRAM) glyphs using retro green/blue backlighting styles.
+Simulates a physical 2-line by 16-character liquid crystal display attached via VIA Port B using a narrow `Hardware::LCD::LCDSnapshot` view. Renders ASCII characters and custom character generator RAM (CGRAM) glyphs using retro green/blue backlighting styles.
 
-### 4.3 VRAMViewerWindow — Graphics Surface
-Displays the raw 100×75 VRAM surface generated by the GPU (`$2000-$3FFF`).
+### 4.3 VRAMViewerPanel — Graphics Surface
+Displays the raw 100×75 VRAM surface generated by the GPU (`$2000-$3FFF`) and owns the `CRTFilter` post-processing instance.
 - **Memory Stride**: Renders using a 128-byte stride format matching physical hardware.
 - **Pixel Inspector**: Hover over any coordinate to view the exact memory address, offset, and RGB color components.
-- **Palette Controls**: Switch between direct color and indexed palettes.
+- **Image I/O**: Loads binary frames and exports BMP snapshots asynchronously via `PlatformFileTransfer`.
 
-### 4.4 SIDViewerWindow & MIDIWorkspaceWindow
-- **SIDViewerWindow ([`SIDViewerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/SIDViewerWindow.cpp))**: Displays real-time hardware status of the MOS 6581 / 8580 SID sound generator (voice frequencies, pulse width duty cycles, ADSR envelopes, filter cutoff/resonance).
-- **MIDIWorkspaceWindow ([`MIDIWorkspaceWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/MIDI/MIDIWorkspaceWindow.h))**: Specialized workspace rendered when `state.ide.mode == Control::IDEMode::MIDI`, enabling piano roll editing and interactive audio synthesis alongside the SID viewer.
+### 4.4 SIDViewerPanel & MIDIWorkspacePanel
+- **SIDViewerPanel ([`SIDViewerWindow.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/SIDViewerWindow.cpp))**: Displays real-time hardware status of the MOS 6581 / 8580 SID sound generator (voice frequencies, pulse width duty cycles, ADSR envelopes, FFT spectrum, and filter cutoff/resonance).
+- **MIDIWorkspacePanel ([`MIDIWorkspaceWindow.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/GUI/MIDI/MIDIWorkspaceWindow.h))**: Specialized workspace rendered by `ILayoutStrategy` when `state.ide.mode == Control::IDEMode::MIDI`, delegating interaction to `PianoRollController`, rendering to `PianoRollRenderer`, and preset I/O to `MIDIPresetRepository`.
 
 ---
 
@@ -268,7 +277,7 @@ The `uMonitorType` uniform shifts the spectral output to replicate historic moni
 
 ## 7. Media Recording Pipeline
 
-The frontend includes a high-throughput, multi-track multimedia exporter ([`MediaExporter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/MediaExporter.h) & [`FFmpegEncoder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/FFmpegEncoder.h)) powered by **FFmpeg** (`libavcodec`, `libavformat`, `libswscale`, `libavutil`).
+The frontend includes a high-throughput, multi-track multimedia exporter ([`RecordingController.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/RecordingController.h), [`MediaExporter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/MediaExporter.h) & [`FFmpegEncoder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/FFmpegEncoder.h)) powered by **FFmpeg** (`libavcodec`, `libavformat`, `libswscale`, `libavutil`).
 
 ### 7.1 Pipeline Architecture
 

@@ -4,7 +4,7 @@
 #include <span>
 #include <string>
 #include <vector>
-#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/GLPboFrameGrabber.h"
 
 struct AVFormatContext;

@@ -4,11 +4,13 @@
 #include <string>
 
 #include "Frontend/Control/AppState.h"
+#include "Frontend/Control/SessionController.h"
+#include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
-namespace Frontend {
+namespace GUI {
 
-void DrawBackendErrorPopup(Control::AppState& state) {
+void DrawBackendErrorPopup(Control::AppState& state, Control::SessionController& session) {
     if (!state.lastBackendError.active) {
         return;
     }
@@ -38,7 +40,7 @@ void DrawBackendErrorPopup(Control::AppState& state) {
                                     ? "No stack trace available."
                                     : state.lastBackendError.stackTrace;
 
-        ImGui::InputTextMultiline("##error_stacktrace", traceText.data(), traceText.size(),
+        ImGui::InputTextMultiline("##error_stacktrace", traceText.data(), traceText.size() + 1,
                                   boxSize, ImGuiInputTextFlags_ReadOnly);
 
         ImGui::Spacing();
@@ -48,7 +50,7 @@ void DrawBackendErrorPopup(Control::AppState& state) {
         if (ImGui::Button("Copy Error")) {
             std::string payload = "Summary: " + state.lastBackendError.summary +
                                   "\n\nStack Trace:\n" + state.lastBackendError.stackTrace;
-            ImGui::SetClipboardText(payload.c_str());
+            Frontend::Platform::SetClipboardText(payload);
         }
 
         ImGui::SameLine();
@@ -66,7 +68,7 @@ void DrawBackendErrorPopup(Control::AppState& state) {
 
         ImGui::SameLine();
         if (ImGui::Button("Restart Backend")) {
-            if (state.RecreateBackend(state.cachedSidSampleRate)) {
+            if (session.RecreateBackend(state.cachedSidSampleRate)) {
                 state.lastBackendError.Clear();
                 ImGui::CloseCurrentPopup();
             }
@@ -82,4 +84,4 @@ void DrawBackendErrorPopup(Control::AppState& state) {
     }
 }
 
-}  // namespace Frontend
+}  // namespace GUI

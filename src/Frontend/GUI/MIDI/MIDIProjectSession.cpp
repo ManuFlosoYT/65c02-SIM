@@ -1,12 +1,9 @@
 #include "Frontend/GUI/MIDI/MIDIProjectSession.h"
-#include "Frontend/GUI/MIDI/MIDIAudioEngine.h"
-#include "Frontend/GUI/MIDI/MIDISoundBank.h"
-#include "Frontend/Control/AppState.h"
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <filesystem>
+#include <format>
 
 namespace GUI::MIDI {
 
@@ -18,14 +15,16 @@ void MIDIProjectSession::PushUndoState() {
     redoStack_.clear();
 }
 
-void MIDIProjectSession::RecomputeAllocation(Control::AppState& state, MIDIAudioEngine& audioEngine) {
-    Hardware::SIDModel model = state.backend ? state.backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
-    MIDIFile::ComputeVoicePreviewAllocation(project_, model);
+double MIDIProjectSession::RecomputeAllocation(Hardware::SIDModel chipModel) {
+    MIDIFile::ComputeVoicePreviewAllocation(project_, chipModel);
     const double totalBeats = std::max(16.0, std::ceil(project_.GetTotalDurationBeats() / 4.0) * 4.0);
-    audioEngine.SetLoopRegion(0.0, totalBeats);
+    if (onLoopRegionChanged_) {
+        onLoopRegionChanged_(0.0, totalBeats);
+    }
+    return totalBeats;
 }
 
-void MIDIProjectSession::PerformUndo(Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::PerformUndo(Hardware::SIDModel chipModel) {
     if (undoStack_.empty()) {
         return;
     }
@@ -35,12 +34,12 @@ void MIDIProjectSession::PerformUndo(Control::AppState& state, MIDIAudioEngine& 
     if (selectedTrackIndex_ >= project_.tracks.size()) {
         selectedTrackIndex_ = project_.tracks.empty() ? 0 : project_.tracks.size() - 1;
     }
-    lastSyncedTrackIdx_ = 999999;
-    RecomputeAllocation(state, audioEngine);
+    ++projectRevision_;
+    RecomputeAllocation(chipModel);
     statusLog_ = "Undo performed.";
 }
 
-void MIDIProjectSession::PerformRedo(Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::PerformRedo(Hardware::SIDModel chipModel) {
     if (redoStack_.empty()) {
         return;
     }
@@ -50,8 +49,8 @@ void MIDIProjectSession::PerformRedo(Control::AppState& state, MIDIAudioEngine& 
     if (selectedTrackIndex_ >= project_.tracks.size()) {
         selectedTrackIndex_ = project_.tracks.empty() ? 0 : project_.tracks.size() - 1;
     }
-    lastSyncedTrackIdx_ = 999999;
-    RecomputeAllocation(state, audioEngine);
+    ++projectRevision_;
+    RecomputeAllocation(chipModel);
     statusLog_ = "Redo performed.";
 }
 
@@ -76,7 +75,7 @@ void MIDIProjectSession::CopySelectedNotes() {
     }
 }
 
-void MIDIProjectSession::PasteNotes(Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::PasteNotes(double playheadBeats, Hardware::SIDModel chipModel) {
     if (copiedNotes_.empty() || selectedTrackIndex_ >= project_.tracks.size()) {
         return;
     }
@@ -85,7 +84,7 @@ void MIDIProjectSession::PasteNotes(Control::AppState& state, MIDIAudioEngine& a
     for (auto& note : track.notes) {
         note.selected = false;
     }
-    const double baseBeat = audioEngine.GetPlayheadBeats();
+    const double baseBeat = std::max(0.0, playheadBeats);
     for (const auto& src : copiedNotes_) {
         MIDINote pasted = src;
         pasted.id = project_.nextNoteId++;
@@ -93,11 +92,11 @@ void MIDIProjectSession::PasteNotes(Control::AppState& state, MIDIAudioEngine& a
         pasted.selected = true;
         track.notes.push_back(pasted);
     }
-    RecomputeAllocation(state, audioEngine);
+    RecomputeAllocation(chipModel);
     statusLog_ = std::format("Pasted {} note(s) at beat {:.2f}.", copiedNotes_.size(), baseBeat);
 }
 
-void MIDIProjectSession::DeleteSelectedNotes(Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::DeleteSelectedNotes(Hardware::SIDModel chipModel) {
     if (selectedTrackIndex_ >= project_.tracks.size()) {
         return;
     }
@@ -110,11 +109,11 @@ void MIDIProjectSession::DeleteSelectedNotes(Control::AppState& state, MIDIAudio
     const auto oldCount = track.notes.size();
     std::erase_if(track.notes, [](const MIDINote& n) { return n.selected; });
     const auto removed = oldCount - track.notes.size();
-    RecomputeAllocation(state, audioEngine);
+    RecomputeAllocation(chipModel);
     statusLog_ = std::format("Deleted {} selected note(s).", removed);
 }
 
-void MIDIProjectSession::AddTrack(Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::AddTrack(Hardware::SIDModel chipModel) {
     PushUndoState();
     MIDITrack newTrack;
     const int nextNum = static_cast<int>(project_.tracks.size()) + 1;
@@ -135,11 +134,11 @@ void MIDIProjectSession::AddTrack(Control::AppState& state, MIDIAudioEngine& aud
     newTrack.program = 80;
     project_.tracks.push_back(std::move(newTrack));
     selectedTrackIndex_ = project_.tracks.size() - 1;
-    lastSyncedTrackIdx_ = 999999;
-    RecomputeAllocation(state, audioEngine);
+    ++projectRevision_;
+    RecomputeAllocation(chipModel);
 }
 
-void MIDIProjectSession::RemoveTrack(Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::RemoveTrack(Hardware::SIDModel chipModel) {
     if (project_.tracks.size() <= 1) {
         return;
     }
@@ -148,11 +147,11 @@ void MIDIProjectSession::RemoveTrack(Control::AppState& state, MIDIAudioEngine& 
     if (selectedTrackIndex_ >= project_.tracks.size()) {
         selectedTrackIndex_ = project_.tracks.size() - 1;
     }
-    lastSyncedTrackIdx_ = 999999;
-    RecomputeAllocation(state, audioEngine);
+    ++projectRevision_;
+    RecomputeAllocation(chipModel);
 }
 
-void MIDIProjectSession::ClearTrackNotes(std::size_t trackIdx, Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::ClearTrackNotes(std::size_t trackIdx, Hardware::SIDModel chipModel) {
     if (trackIdx >= project_.tracks.size()) {
         return;
     }
@@ -160,12 +159,12 @@ void MIDIProjectSession::ClearTrackNotes(std::size_t trackIdx, Control::AppState
     if (!trk.notes.empty()) {
         PushUndoState();
         trk.notes.clear();
-        RecomputeAllocation(state, audioEngine);
+        RecomputeAllocation(chipModel);
         statusLog_ = "Cleared all notes in active track.";
     }
 }
 
-void MIDIProjectSession::SetMainTrack(std::size_t trackIdx, Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::SetMainTrack(std::size_t trackIdx, Hardware::SIDModel chipModel) {
     PushUndoState();
     if (trackIdx < project_.tracks.size()) {
         auto& track = project_.tracks.at(trackIdx);
@@ -178,36 +177,54 @@ void MIDIProjectSession::SetMainTrack(std::size_t trackIdx, Control::AppState& s
             project_.SetMainTrack(trackIdx);
         }
     }
-    RecomputeAllocation(state, audioEngine);
+    RecomputeAllocation(chipModel);
 }
 
-void MIDIProjectSession::InitDefaultProject(Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::InitDefaultProject(Hardware::SIDModel chipModel) {
     PushUndoState();
     project_.InitDefaultProject();
     selectedTrackIndex_ = 0;
-    lastSyncedTrackIdx_ = 999999;
-    RecomputeAllocation(state, audioEngine);
+    ++projectRevision_;
+    RecomputeAllocation(chipModel);
     statusLog_ = "Initialized new 3-track SID MIDI project.";
 }
 
-bool MIDIProjectSession::LoadFromFile(const std::string& filePath, Control::AppState& state, MIDIAudioEngine& audioEngine) {
+void MIDIProjectSession::ApplyLoadedProject(MIDIProject loaded, const std::string& displayName,
+                                              Hardware::SIDModel chipModel) {
+    PushUndoState();
+    project_ = std::move(loaded);
+    selectedTrackIndex_ = 0;
+    for (std::size_t idx = 0; idx < project_.tracks.size(); ++idx) {
+        if (project_.tracks.at(idx).isMainTrack) {
+            selectedTrackIndex_ = idx;
+            break;
+        }
+    }
+    ++projectRevision_;
+    RecomputeAllocation(chipModel);
+    statusLog_ = std::format("Loaded '{}' ({} tracks, {:.0f} BPM)",
+                             std::filesystem::path(displayName).filename().string(), project_.tracks.size(),
+                             project_.bpm);
+}
+
+bool MIDIProjectSession::LoadFromFile(const std::string& filePath, Hardware::SIDModel chipModel) {
     MIDIProject loaded;
     std::string err;
     if (MIDIFile::LoadFromFile(filePath, loaded, err)) {
-        PushUndoState();
-        project_ = std::move(loaded);
-        selectedTrackIndex_ = 0;
-        for (std::size_t idx = 0; idx < project_.tracks.size(); ++idx) {
-            if (project_.tracks.at(idx).isMainTrack) {
-                selectedTrackIndex_ = idx;
-                break;
-            }
-        }
-        lastSyncedTrackIdx_ = 999999;
-        RecomputeAllocation(state, audioEngine);
-        statusLog_ = std::format("Loaded '{}' ({} tracks, {:.0f} BPM)",
-                                 std::filesystem::path(filePath).filename().string(), project_.tracks.size(),
-                                 project_.bpm);
+        ApplyLoadedProject(std::move(loaded), filePath, chipModel);
+        return true;
+    }
+    statusLog_ = "Failed to load MIDI: " + err;
+    return false;
+}
+
+bool MIDIProjectSession::LoadFromBytes(const std::vector<std::uint8_t>& data, const std::string& displayName,
+                                       Hardware::SIDModel chipModel) {
+    MIDIProject loaded;
+    std::string err;
+    if (MIDIFile::ParseFromBytes(data, loaded, err)) {
+        loaded.filePath = displayName;
+        ApplyLoadedProject(std::move(loaded), displayName, chipModel);
         return true;
     }
     statusLog_ = "Failed to load MIDI: " + err;

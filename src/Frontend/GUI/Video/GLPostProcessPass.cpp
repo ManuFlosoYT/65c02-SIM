@@ -3,6 +3,7 @@
 #include <bit>
 #include <string>
 #include <utility>
+#include "Frontend/GL/GLShaderDialect.h"
 #include "Hardware/Core/Logger.h"
 
 namespace GUI {
@@ -34,22 +35,8 @@ GLPostProcessPass& GLPostProcessPass::operator=(GLPostProcessPass&& other) noexc
 
 GLuint GLPostProcessPass::CompileShader(const char* vertSrc, const char* fragSrc) {
     auto compile = [](GLenum type, const char* src) -> GLuint {
-        const char* shaderSourcePtr = nullptr;
-#ifdef TARGET_WASM
-        std::string finalSrc = "#version 300 es\nprecision highp float;\n";
-        std::string s = src;
-        size_t verPos = s.find("#version");
-        if (verPos != std::string::npos) {
-            size_t lineEnd = s.find('\n', verPos);
-            if (lineEnd != std::string::npos) {
-                s.erase(verPos, lineEnd - verPos + 1);
-            }
-        }
-        finalSrc += s;
-        shaderSourcePtr = finalSrc.c_str();
-#else
-        shaderSourcePtr = src;
-#endif
+        const std::string adaptedSource = Frontend::GL::AdaptShaderSource(src, type == GL_FRAGMENT_SHADER);
+        const char* shaderSourcePtr = adaptedSource.c_str();
         GLuint shaderId = glCreateShader(type);
         glShaderSource(shaderId, 1, &shaderSourcePtr, nullptr);
         glCompileShader(shaderId);

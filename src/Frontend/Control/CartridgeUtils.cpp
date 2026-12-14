@@ -1,12 +1,14 @@
 #include "Frontend/Control/CartridgeUtils.h"
-#include "Hardware/Core/Console.h"
-#include "Frontend/GUI/Video/VRAMViewerWindow.h"
+
+#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/SymbolLoaderService.h"
 #include "Hardware/Core/CartridgeLoader.h"
+#include "Hardware/Core/Console.h"
 
 namespace Control {
 
 void ApplyCartridgeConfig(AppState& state, const Core::Cartridge& cart) {
-    Console::Clear();
+    ::Console::Clear();
     if (!state.backend) {
         return;
     }
@@ -25,7 +27,7 @@ void ApplyCartridgeConfig(AppState& state, const Core::Cartridge& cart) {
     state.emulation.espEnabled = cart.config.espEnabled.value_or(false);
     state.backend->GetSID().EnableSound(cart.config.sidEnabled.value_or(true));
     state.backend->GetSID().SetModel(cart.config.sidModel.value_or(Hardware::SIDModel::MOS8580));
-    
+
     state.backend->SetTargetIPS(state.emulation.instructionsPerFrame);
     state.backend->SetGPUEnabled(state.emulation.gpuEnabled);
     state.backend->SetSDEnabled(state.emulation.sdEnabled);
@@ -36,16 +38,15 @@ void ApplyCartridgeConfig(AppState& state, const Core::Cartridge& cart) {
     if (!cart.sdCardPath.empty()) {
         state.backend->GetSDCard().Mount(cart.sdCardPath);
     }
-    
+
     if (!cart.vramData.empty() && state.emulation.gpuEnabled) {
-        ::GUI::ForceRefreshVRAM(state);
+        state.render.vramNeedsRefresh = true;
     }
 
     state.rom.symbols.Clear();
     if (!cart.dbgFilePath.empty()) {
-        state.rom.symbols.LoadFromFile(cart.dbgFilePath);
-        state.backend->GetSubroutineProfiler().SetSymbolTable(&state.rom.symbols);
+        SymbolLoaderService::LoadFromFile(state, cart.dbgFilePath);
     }
 }
 
-} // namespace Control
+}  // namespace Control

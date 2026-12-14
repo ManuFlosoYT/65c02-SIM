@@ -6,9 +6,33 @@
 
 namespace Control {
 struct AppState;
+class RecordingController;
+class SessionController;
+class SettingsController;
 }  // namespace Control
 
 namespace GUI {
+
+class ConsolePanel;
+class ControlPanel;
+class DebuggerHost;
+class IDEPanel;
+class MIDIWorkspacePanel;
+class SIDViewerPanel;
+class VRAMViewerPanel;
+
+struct WorkspacePanels {
+    Control::SessionController& session;
+    Control::SettingsController& settings;
+    Control::RecordingController& recording;
+    DebuggerHost& debuggerHost;
+    ControlPanel& controlPanel;
+    ConsolePanel& consolePanel;
+    SIDViewerPanel& sidPanel;
+    VRAMViewerPanel& vramPanel;
+    IDEPanel& idePanel;
+    MIDIWorkspacePanel& midiPanel;
+};
 
 struct WindowSlot {
     ImVec2 pos{};
@@ -46,6 +70,7 @@ public:
         ImGuiIO& io, ImGuiStyle& style) const = 0;
 
     virtual void DrawWorkspace(Control::AppState& state,
+                               WorkspacePanels& panels,
                                const LayoutMetrics& metrics,
                                ImGuiWindowFlags baseFlags) const = 0;
 };

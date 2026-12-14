@@ -74,7 +74,7 @@ void MIDISequencerTransport::StepSequencerSlice(Hardware::SID& sid, const MIDIPr
                     const double noteStartSec = project.BeatsToSeconds(note.startBeat);
                     double noteEndSec = project.BeatsToSeconds(note.startBeat + note.durationBeats);
                     if (isPercussion) {
-                        const SIDPatchParams& params = MIDISoundBank::GetInstrumentParams(
+                        const SIDPatchParams params = MIDISoundBank::GetInstrumentParams(
                             track.program, track.channel, note.pitch, note.velocity, sid.GetModel(),
                             track.customWaveOverride);
                         const double drumMaxEndSec =
@@ -99,7 +99,7 @@ void MIDISequencerTransport::StepSequencerSlice(Hardware::SID& sid, const MIDIPr
             }
 
             double noteEndSec = project.BeatsToSeconds(note.startBeat + note.durationBeats);
-            const SIDPatchParams& params = MIDISoundBank::GetInstrumentParams(
+            const SIDPatchParams params = MIDISoundBank::GetInstrumentParams(
                 track.program, track.channel, note.pitch, note.velocity, sid.GetModel(),
                 track.customWaveOverride);
 

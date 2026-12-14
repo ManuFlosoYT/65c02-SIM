@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "ProcessRunner.h"
 #include "CompilerVFS.h"
 #include <algorithm>
@@ -24,5 +23,3 @@ int ProcessRunner::RunCommand(const std::string& cmd, std::string& output) {
     output = ReadFile(tempLog);
     return result;
 }
-
-#endif

@@ -1,9 +1,19 @@
 #pragma once
 
-#include "Frontend/Control/AppState.h"
+#include <string_view>
+
+#include "Frontend/GUI/Debugger/IDebuggerPanel.h"
 
 namespace GUI {
 
-void DrawDisassemblerContent(Control::AppState& state);
+class DisassemblerPanel final : public IDebuggerPanel {
+public:
+    [[nodiscard]] Control::DebuggerMode Mode() const noexcept override { return Control::DebuggerMode::Disassembly; }
+    [[nodiscard]] std::string_view Title() const noexcept override { return "Disassembly"; }
+    void Draw(DebuggerContext& ctx) override;
+
+private:
+    bool showHybrid_ = true;
+};
 
 }  // namespace GUI

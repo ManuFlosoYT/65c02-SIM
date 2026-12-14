@@ -1,22 +1,25 @@
 #include "Frontend/GUI/Debugger/NetworkSnifferWindow.h"
-#include "Frontend/GUI/Debugger/TrafficPayloadFormatter.h"
 
 #include <imgui.h>
 
-#include <cctype>
+#include <array>
 #include <format>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/AppState.h"
+#include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/Debugger/TrafficPayloadFormatter.h"
 #include "Frontend/GUI/Style/Style.h"
-#include "Hardware/Comm/ESP8266/ESP8266.h"
 
 namespace GUI {
 
 namespace {
 
 void DrawDirectionBadge(Hardware::TrafficDirection dir) {
-    ImVec4 color;
+    ImVec4 color{};
     const char* text = "";
     switch (dir) {
         case Hardware::TrafficDirection::TX:
@@ -57,9 +60,30 @@ const char* ChannelToString(Hardware::TrafficChannel ch) {
     return "Unknown";
 }
 
+void DrawHexDump(std::string_view data, size_t bytesPerLine = 16) {
+    if (data.empty()) {
+        ImGui::TextDisabled("Empty payload");
+        return;
+    }
+
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
+    const auto lines = TrafficPayloadFormatter::FormatHexDumpLines(data, bytesPerLine);
+    for (const auto& line : lines) {
+        ImGui::TextUnformatted(line.c_str());
+    }
+    ImGui::PopStyleColor();
+}
+
 }  // namespace
 
-void DrawNetworkSnifferContent(Control::AppState& state) {
+void NetworkSnifferPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
+    lastEsp_ = nullptr;
+    lastVersion_ = UINT64_MAX;
+    cachedPackets_.clear();
+}
+
+void NetworkSnifferPanel::Draw(DebuggerContext& ctx) {
+    Control::AppState& state = ctx.state;
     if (!state.backend) {
         return;
     }
@@ -73,19 +97,18 @@ void DrawNetworkSnifferContent(Control::AppState& state) {
     }
     ImGui::SameLine();
 
-    bool isPaused = esp.IsSnifferPaused();
+    const bool isPaused = esp.IsSnifferPaused();
     if (ImGui::Button(isPaused ? "Resume Capture" : "Pause Capture")) {
         esp.SetSnifferPaused(!isPaused);
-        snifferState.paused = !isPaused;
     }
     ImGui::SameLine();
 
-    ImGui::SetNextItemWidth(120.0F * state.render.uiScale);
-    const char* filterItems[] = {"All", "TX", "RX", "NET TX", "NET RX"};
-    ImGui::Combo("Direction", &snifferState.filterDirection, filterItems, 5);
+    ImGui::SetNextItemWidth(120.0F * ctx.uiScale);
+    static constexpr std::array<const char*, 5> filterItems = {"All", "TX", "RX", "NET TX", "NET RX"};
+    ImGui::Combo("Direction", &snifferState.filterDirection, filterItems.data(), static_cast<int>(filterItems.size()));
     ImGui::SameLine();
 
-    ImGui::SetNextItemWidth(140.0F * state.render.uiScale);
+    ImGui::SetNextItemWidth(140.0F * ctx.uiScale);
     ImGui::InputTextWithHint("##Filter", "Filter text...", snifferState.searchFilter,
                              sizeof(snifferState.searchFilter));
     ImGui::SameLine();
@@ -96,24 +119,20 @@ void DrawNetworkSnifferContent(Control::AppState& state) {
     bool bridgeEnabled = state.backend->IsACIAESPBridge();
     if (ImGui::Checkbox("Bridge ACIA <-> ESP8266", &bridgeEnabled)) {
         state.backend->SetACIAESPBridge(bridgeEnabled);
-        snifferState.aciaBridgeEnabled = bridgeEnabled;
     }
     ImGui::EndGroup();
 
     ImGui::Separator();
 
-    static const Hardware::ESP8266* lastEsp = nullptr;
-    static uint64_t lastVersion = UINT64_MAX;
-    static std::vector<Hardware::TrafficPacket> cachedPackets;
-    if (lastEsp != &esp) {
-        lastEsp = &esp;
-        lastVersion = UINT64_MAX;
-        cachedPackets.clear();
+    if (lastEsp_ != &esp) {
+        lastEsp_ = &esp;
+        lastVersion_ = UINT64_MAX;
+        cachedPackets_.clear();
     }
-    esp.GetTrafficLogger().GetTrafficLogIfChanged(lastVersion, cachedPackets);
-    const auto& packets = cachedPackets;
+    esp.GetTrafficLogger().GetTrafficLogIfChanged(lastVersion_, cachedPackets_);
+    const auto& packets = cachedPackets_;
 
-    std::string_view searchStr = snifferState.searchFilter;
+    const std::string_view searchStr = snifferState.searchFilter;
     std::vector<size_t> filteredIndices;
     filteredIndices.reserve(packets.size());
 
@@ -140,9 +159,9 @@ void DrawNetworkSnifferContent(Control::AppState& state) {
         filteredIndices.push_back(i);
     }
 
-    float availH = ImGui::GetContentRegionAvail().y;
-    float tableH = availH * 0.58F;
-    float inspectH = availH - tableH - 8.0F;
+    const float availH = ImGui::GetContentRegionAvail().y;
+    const float tableH = availH * 0.58F;
+    const float inspectH = availH - tableH - 8.0F;
 
     if (ImGui::BeginChild("PacketTableRegion", ImVec2(0, tableH), ImGuiChildFlags_Borders)) {
         constexpr ImGuiTableFlags tableFlags =
@@ -162,8 +181,8 @@ void DrawNetworkSnifferContent(Control::AppState& state) {
                 ImGui::TableNextRow();
 
                 ImGui::TableNextColumn();
-                std::string idStr = std::format("{}", idx + 1);
-                bool isSelected = (snifferState.selectedPacketIndex == static_cast<int>(idx));
+                const std::string idStr = std::format("{}", idx + 1);
+                const bool isSelected = (snifferState.selectedPacketIndex == static_cast<int>(idx));
                 if (ImGui::Selectable(idStr.c_str(), isSelected,
                                       ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
                     snifferState.selectedPacketIndex = static_cast<int>(idx);
@@ -224,7 +243,7 @@ void DrawNetworkSnifferContent(Control::AppState& state) {
                 if (ImGui::BeginTabItem("Hex Dump")) {
                     ImGui::BeginChild("HexChild", ImVec2(0, 0), ImGuiChildFlags_None,
                                       ImGuiWindowFlags_HorizontalScrollbar);
-                    TrafficPayloadFormatter::DrawHexDump(sel.payload);
+                    DrawHexDump(sel.payload);
                     ImGui::EndChild();
                     ImGui::EndTabItem();
                 }

@@ -2,10 +2,13 @@
 
 #include <array>
 #include <cstdint>
-#include "Frontend/Control/AppState.h"
 #include "Frontend/GUI/MIDI/MIDIFile.h"
 #include "Frontend/GUI/MIDI/MIDISequencerTransport.h"
 #include "Frontend/GUI/MIDI/SIDLiveSynthesizer.h"
+
+namespace Backend {
+class IEmulatorBackend;
+}
 
 namespace GUI::MIDI {
 
@@ -13,17 +16,17 @@ class MIDIAudioEngine {
    public:
     MIDIAudioEngine() = default;
 
-    void Update(Control::AppState& state, const MIDIProject& project, float deltaSeconds);
+    void Update(Backend::IEmulatorBackend* backend, const MIDIProject& project, float deltaSeconds);
 
-    void TriggerAuditionNote(Control::AppState& state, int channel, int program, int note, int velocity,
+    void TriggerAuditionNote(Backend::IEmulatorBackend* backend, int channel, int program, int note, int velocity,
                              std::uint8_t customWaveOverride = 0,
                              MIDITrackRole role = MIDITrackRole::Melody);
-    void ReleaseAuditionNote(Control::AppState& state);
+    void ReleaseAuditionNote(Backend::IEmulatorBackend* backend);
 
-    void Play(Control::AppState& state, const MIDIProject& project);
-    void Pause(Control::AppState& state);
-    void Stop(Control::AppState& state);
-    void Reset(Control::AppState& state);
+    void Play(Backend::IEmulatorBackend* backend, const MIDIProject& project);
+    void Pause(Backend::IEmulatorBackend* backend);
+    void Stop(Backend::IEmulatorBackend* backend);
+    void Reset(Backend::IEmulatorBackend* backend);
     void Reset();
     void AllNotesOff(Hardware::SID& sid);
 
@@ -64,7 +67,7 @@ class MIDIAudioEngine {
     double auditionElapsedSec_ = 0.0;
     bool auditionReleased_ = false;
 
-    void EnsureSIDReady(Control::AppState& state);
+    void EnsureSIDReady(Backend::IEmulatorBackend* backend);
 };
 
 }  // namespace GUI::MIDI

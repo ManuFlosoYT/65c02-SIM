@@ -1,8 +1,6 @@
 #pragma once
 #include <string>
 
-#ifndef TARGET_WASM
-
 class CompilerVFS {
 public:
     static void Initialize();
@@ -14,7 +12,6 @@ public:
 private:
     static std::string tempDir;
     static std::string compilerPath;
+    static bool initialized;
 };
-
-#endif
 

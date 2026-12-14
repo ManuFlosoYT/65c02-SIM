@@ -1,14 +1,10 @@
 #pragma once
 
-#include <imgui.h>
-
-#include "Frontend/Control/AppState.h"
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
+#include "Hardware/Video/LCD.h"
 
 namespace GUI {
 
-using namespace Control;
-
-void DrawLCDWindow(Control::AppState& state, const GUI::WindowSlot& slot);
+void DrawLCDWindow(const Hardware::LCD::LCDSnapshot& snapshot, float uiScale, const WindowSlot& slot);
 
 }  // namespace GUI

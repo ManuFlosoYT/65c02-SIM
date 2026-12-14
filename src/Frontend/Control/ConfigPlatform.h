@@ -1,30 +1,33 @@
 #pragma once
 
-#include "Frontend/Control/AppState.h"
 #include <chrono>
 #include <filesystem>
 #include <memory>
+
+namespace Backend {
+class IEmulatorBackend;
+}
 
 namespace Control {
 
 class IConfigPlatform {
 public:
     virtual ~IConfigPlatform() = default;
-    virtual void SetAutoReload(AppState& state, bool enabled) = 0;
+    virtual void SetAutoReload(Backend::IEmulatorBackend* backend, bool enabled) = 0;
     virtual bool CheckFileModified(const std::filesystem::path& path) = 0;
     virtual void UpdateFileTimestamp(const std::filesystem::path& path) = 0;
 };
 
 class NullConfigPlatform final : public IConfigPlatform {
 public:
-    void SetAutoReload(AppState&, bool) override {}
+    void SetAutoReload(Backend::IEmulatorBackend*, bool) override {}
     bool CheckFileModified(const std::filesystem::path&) override { return false; }
     void UpdateFileTimestamp(const std::filesystem::path&) override {}
 };
 
 class DesktopConfigPlatform final : public IConfigPlatform {
 public:
-    void SetAutoReload(AppState& state, bool enabled) override;
+    void SetAutoReload(Backend::IEmulatorBackend* backend, bool enabled) override;
     bool CheckFileModified(const std::filesystem::path& path) override;
     void UpdateFileTimestamp(const std::filesystem::path& path) override;
 
@@ -37,8 +40,8 @@ class ConfigPlatform {
 public:
     static ConfigPlatform& Instance();
 
-    static void SetAutoReload(AppState& state, bool enabled) {
-        Instance().m_impl->SetAutoReload(state, enabled);
+    static void SetAutoReload(Backend::IEmulatorBackend* backend, bool enabled) {
+        Instance().m_impl->SetAutoReload(backend, enabled);
     }
 
     static bool CheckFileModified(const std::filesystem::path& path) {

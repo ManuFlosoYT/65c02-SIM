@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "CompilerDiagnosticParser.h"
 #include <algorithm>
 #include <cctype>
@@ -92,5 +91,3 @@ std::vector<CompilerFrontend::Diagnostic> CompilerDiagnosticParser::ParseDiagnos
 
     return diagnostics;
 }
-
-#endif

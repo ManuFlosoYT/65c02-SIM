@@ -1,16 +1,14 @@
 #include "Frontend/GUI/UpdatePopup.h"
 
-#include "Frontend/Platform/PlatformUtils.h"
-
+#include <imgui.h>
 #include <string>
 
-using namespace Control;
-using namespace Core;
-using namespace Hardware;
+#include "Frontend/Control/AppState.h"
+#include "Frontend/Platform/PlatformUtils.h"
 
 namespace GUI {
 
-void DrawUpdatePopup(AppState& state) {
+void DrawUpdatePopup(Control::AppState& state) {
     if (state.update.available && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("Update Available")) && !ImGui::IsPopupOpen("Update Available")) {
         ImGui::OpenPopup("Update Available");
     }

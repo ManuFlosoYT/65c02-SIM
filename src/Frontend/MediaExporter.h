@@ -10,7 +10,7 @@
 #include <memory>
 #include <chrono>
 
-#include "Frontend/Control/AppState.h"
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/GLPboFrameGrabber.h"
 #include "Frontend/FFmpegEncoder.h"
 #include "Hardware/Core/SPSCQueue.h"
@@ -28,14 +28,14 @@ public:
     MediaExporter& operator=(MediaExporter&&) = delete;
 
     bool Initialize(const std::string& filename,
-                     int rawW, int rawH,
-                     int processedW, int processedH,
-                     const AudioParams& audioParams,
-                     Control::RecordingType type,
-                     Control::VideoFormat format,
-                     Control::AudioFormat audioFormat,
-                     bool recordRaw,
-                     bool recordProcessed);
+                    int rawW, int rawH,
+                    int processedW, int processedH,
+                    const AudioParams& audioParams,
+                    Control::RecordingType type,
+                    Control::VideoFormat format,
+                    Control::AudioFormat audioFormat,
+                    bool recordRaw,
+                    bool recordProcessed);
 
     void PushFrames(uint32_t texRaw, uint32_t texProcessed, bool emulationPaused);
     void PushAudio(std::span<const int16_t> samples);

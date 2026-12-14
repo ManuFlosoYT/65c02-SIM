@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "ProcessRunner.h"
 #include "CompilerVFS.h"
 #include <cctype>
@@ -77,4 +76,3 @@ int ProcessRunner::PlatformRunCommand(const std::string& cmd, const std::string&
     posix_spawn_file_actions_destroy(&actions);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
-#endif

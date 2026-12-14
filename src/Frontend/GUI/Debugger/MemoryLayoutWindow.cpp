@@ -1,89 +1,48 @@
 #include "Frontend/GUI/Debugger/MemoryLayoutWindow.h"
-#include "Frontend/GUI/Style/Style.h"
 
-#include "Frontend/GL/GLLoader.h"
 #include <imgui.h>
 
 #include <algorithm>
-#include <array>
-#include <cmath>
-#include <iomanip>
-#include <sstream>
+#include <format>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/AppState.h"
+#include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/Debugger/MemoryLayoutController.h"
+#include "Frontend/GUI/Style/Style.h"
+#include "Frontend/Platform/PlatformCapabilities.h"
+
 using namespace Control;
 using namespace Hardware;
-using namespace Core;
 
 namespace GUI {
 
 namespace {
 
-void UpdateMemoryLayoutTexture(AppState& state, const std::vector<DeviceRegistration>& devices,
-                               std::array<unsigned char, 256ULL * 256ULL * 3ULL>& pixels) {
-    pixels.fill(0);
-
-    for (const auto& reg : devices) {
-        if (!reg.enabled || reg.isVirtual) {
-            continue;
-        }
-
-        ImVec4 color = Theme::GetDeviceColor(reg.device->GetName());
-        auto red = static_cast<unsigned char>(color.x * 255.0F);
-        auto green = static_cast<unsigned char>(color.y * 255.0F);
-        auto blue = static_cast<unsigned char>(color.z * 255.0F);
-
-        for (int addr = reg.startAddress; addr <= static_cast<int>(reg.endAddress); ++addr) {
-            std::size_t idx = static_cast<std::size_t>(addr) * 3U;
-            if (pixels.at(idx) != 0 || pixels.at(idx + 1) != 0 || pixels.at(idx + 2) != 0) {
-                pixels.at(idx) = static_cast<unsigned char>((pixels.at(idx) + red) / 2);
-                pixels.at(idx + 1) = static_cast<unsigned char>((pixels.at(idx + 1) + green) / 2);
-                pixels.at(idx + 2) = static_cast<unsigned char>((pixels.at(idx + 2) + blue) / 2);
-            } else {
-                pixels.at(idx) = red;
-                pixels.at(idx + 1) = green;
-                pixels.at(idx + 2) = blue;
-            }
-        }
-    }
-
-    if (state.render.layoutTexture == 0) {
-        glGenTextures(1, &state.render.layoutTexture);
-        glBindTexture(GL_TEXTURE_2D, state.render.layoutTexture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 256, 256, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
-    }
-    glBindTexture(GL_TEXTURE_2D, state.render.layoutTexture);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 256, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
+constexpr uint32_t PackRGBA(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) noexcept {
+    return static_cast<uint32_t>(r) |
+           (static_cast<uint32_t>(g) << 8U) |
+           (static_cast<uint32_t>(b) << 16U) |
+           (static_cast<uint32_t>(a) << 24U);
 }
 
-void DrawMemoryLayoutTooltip(const std::vector<DeviceRegistration>& devices, float imgSizeX, float imgSizeY) {
-    ImVec2 mousePos = ImGui::GetMousePos();
-    ImVec2 imgPos = ImGui::GetItemRectMin();
-
-    int memX = static_cast<int>((mousePos.x - imgPos.x) / imgSizeX * 256.0F);
-    int memY = static_cast<int>((mousePos.y - imgPos.y) / imgSizeY * 256.0F);
-    memX = std::clamp(memX, 0, 255);
-    memY = std::clamp(memY, 0, 255);
-
-    Word addr = static_cast<Word>((memY << 8) | memX);
+void DrawMemoryLayoutTooltip(std::span<const DeviceRegistration> devices, float imgSizeX, float imgSizeY) {
+    const auto maybeAddr = ScreenPosToMemoryAddress(ImGui::GetMousePos(), ImGui::GetItemRectMin(), ImVec2(imgSizeX, imgSizeY));
+    if (!maybeAddr) {
+        return;
+    }
+    const Word addr = *maybeAddr;
 
     if (ImGui::BeginItemTooltip()) {
-        std::ostringstream addrBuf;
-        addrBuf << "Address: 0x" << std::uppercase << std::setfill('0') << std::setw(4) << std::hex << addr;
-        ImGui::TextUnformatted(addrBuf.str().c_str());
+        ImGui::TextUnformatted(std::format("Address: 0x{:04X}", addr).c_str());
 
         for (const auto& reg : devices) {
             if (reg.enabled && !reg.isVirtual && addr >= reg.startAddress && addr <= reg.endAddress) {
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::GetDeviceColor(reg.device->GetName()));
-
-                std::ostringstream txtBuf;
-                txtBuf << "- " << reg.device->GetName();
-                ImGui::TextUnformatted(txtBuf.str().c_str());
-
+                ImGui::Text("- %s", reg.device->GetName().c_str());
                 ImGui::PopStyleColor();
             }
         }
@@ -91,11 +50,54 @@ void DrawMemoryLayoutTooltip(const std::vector<DeviceRegistration>& devices, flo
     }
 }
 
-void DrawMappedDevicesTable(AppState& state, std::vector<DeviceRegistration>& devices, bool& layoutDirty) {
+}  // namespace
+
+void MemoryLayoutPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
+    editDevices_.clear();
+    lastBusDevices_.clear();
+    layoutDirty_ = true;
+    collisionError_.clear();
+    showCollisionError_ = false;
+}
+
+void MemoryLayoutPanel::RebuildTexture() {
+    pixels_.fill(PackRGBA(0, 0, 0));
+
+    for (const auto& reg : editDevices_) {
+        if (!reg.enabled || reg.isVirtual || reg.device == nullptr) {
+            continue;
+        }
+
+        const ImVec4 color = Theme::GetDeviceColor(reg.device->GetName());
+        const auto red = static_cast<uint8_t>(color.x * 255.0F);
+        const auto green = static_cast<uint8_t>(color.y * 255.0F);
+        const auto blue = static_cast<uint8_t>(color.z * 255.0F);
+
+        for (int addr = reg.startAddress; addr <= static_cast<int>(reg.endAddress); ++addr) {
+            const uint32_t existing = pixels_[static_cast<size_t>(addr)];
+            if ((existing & 0x00FFFFFFU) != 0U) {
+                const auto prevR = static_cast<uint8_t>(existing & 0xFFU);
+                const auto prevG = static_cast<uint8_t>((existing >> 8U) & 0xFFU);
+                const auto prevB = static_cast<uint8_t>((existing >> 16U) & 0xFFU);
+                pixels_[static_cast<size_t>(addr)] = PackRGBA(
+                    static_cast<uint8_t>((prevR + red) / 2U),
+                    static_cast<uint8_t>((prevG + green) / 2U),
+                    static_cast<uint8_t>((prevB + blue) / 2U));
+            } else {
+                pixels_[static_cast<size_t>(addr)] = PackRGBA(red, green, blue);
+            }
+        }
+    }
+
+    layoutTexture_.Upload(pixels_);
+}
+
+void MemoryLayoutPanel::DrawMappedDevicesTable(DebuggerContext& ctx) {
+    AppState& state = ctx.state;
     ImGui::TextUnformatted("Hardware Components");
     ImGui::Separator();
 
-    bool isCartridgeLoaded = state.backend->GetCartridge().loaded;
+    const bool isCartridgeLoaded = state.backend->GetCartridge().loaded;
     if (isCartridgeLoaded) {
         ImGui::BeginDisabled(true);
     }
@@ -110,7 +112,8 @@ void DrawMappedDevicesTable(AppState& state, std::vector<DeviceRegistration>& de
         ImGui::TableHeadersRow();
 
         int devIdx = 0;
-        for (auto& reg : devices) {
+        const bool espSupported = Frontend::Platform::SupportsESP8266();
+        for (auto& reg : editDevices_) {
             if (reg.isVirtual) {
                 devIdx++;
                 continue;
@@ -118,30 +121,28 @@ void DrawMappedDevicesTable(AppState& state, std::vector<DeviceRegistration>& de
             ImGui::PushID(devIdx);
             ImGui::TableNextRow();
 
-            bool isESP = (reg.device->GetName() == "ESP8266");
-#ifdef TARGET_WASM
-            if (isESP) {
+            const bool isESP =
+                MemoryLayoutController::ClassifyDevice(*state.backend, reg.device) == ManagedDeviceKind::ESP8266;
+            const bool disableESP = isESP && !espSupported;
+            if (disableESP) {
                 ImGui::BeginDisabled(true);
             }
-#endif
 
             ImGui::TableSetColumnIndex(0);
             ImGui::TextUnformatted(reg.device->GetName().c_str());
-#ifdef TARGET_WASM
-            if (isESP && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            if (disableESP && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                 ImGui::SetTooltip("The ESP8266 WiFi chip is only supported in native/local builds.");
             }
-#endif
 
             ImGui::TableSetColumnIndex(1);
             int base = reg.startAddress;
             ImGui::PushItemWidth(-FLT_MIN);
             if (ImGui::DragInt("##base", &base, 1.0F, 0, 0xFFFF, "0x%04X")) {
-                int size = (reg.endAddress - reg.startAddress) + 1;
+                const int size = (reg.endAddress - reg.startAddress) + 1;
                 base = std::clamp(base, 0, 0x10000 - size);
                 reg.startAddress = static_cast<Word>(base);
                 reg.endAddress = static_cast<Word>(base + size - 1);
-                layoutDirty = true;
+                layoutDirty_ = true;
             }
             ImGui::PopItemWidth();
 
@@ -149,38 +150,31 @@ void DrawMappedDevicesTable(AppState& state, std::vector<DeviceRegistration>& de
             int size = (reg.endAddress - reg.startAddress) + 1;
             ImGui::PushItemWidth(-FLT_MIN);
             if (ImGui::DragInt("##size", &size, 1.0F, 1, 0x10000, "0x%04X")) {
-                int maxSize = 0x10000 - static_cast<int>(reg.startAddress);
+                const int maxSize = 0x10000 - static_cast<int>(reg.startAddress);
                 size = std::clamp(size, 1, maxSize);
                 reg.endAddress = static_cast<Word>(reg.startAddress + size - 1);
-                layoutDirty = true;
+                layoutDirty_ = true;
             }
             ImGui::PopItemWidth();
 
             ImGui::TableSetColumnIndex(3);
-            if (ImGui::Checkbox("##en", &reg.enabled)) {
-                if (reg.device->GetName() == "SD Card") {
-                    state.backend->SetSDEnabled(reg.enabled);
-                    state.emulation.sdEnabled = reg.enabled;
-                } else if (reg.device->GetName() == "ESP8266") {
-                    state.backend->SetESPEnabled(reg.enabled);
-                    state.emulation.espEnabled = reg.enabled;
-                }
-                layoutDirty = true;
+            bool enabled = reg.enabled;
+            if (ImGui::Checkbox("##en", &enabled)) {
+                MemoryLayoutController::SetDeviceEnabled(state, reg, enabled);
+                layoutDirty_ = true;
             }
 
             ImGui::TableSetColumnIndex(4);
             if (ImGui::Checkbox("##ign", &reg.ignoreCollision)) {
-                layoutDirty = true;
+                layoutDirty_ = true;
             }
 
             ImGui::TableSetColumnIndex(5);
             ImGui::ColorButton("##device_color", Theme::GetDeviceColor(reg.device->GetName()), ImGuiColorEditFlags_NoTooltip);
 
-#ifdef TARGET_WASM
-            if (isESP) {
+            if (disableESP) {
                 ImGui::EndDisabled();
             }
-#endif
 
             ImGui::PopID();
             devIdx++;
@@ -193,26 +187,22 @@ void DrawMappedDevicesTable(AppState& state, std::vector<DeviceRegistration>& de
     }
 }
 
-}  // namespace
-
-void DrawMemoryLayoutWindow(AppState& state) {
+void MemoryLayoutPanel::Draw(DebuggerContext& ctx) {
+    AppState& state = ctx.state;
     if (!state.backend) {
         return;
     }
+
     Bus& bus = state.backend->GetMem();
-    static std::vector<DeviceRegistration> editDevices;
-    static std::vector<DeviceRegistration> lastBusDevices;
-    static bool layoutDirty = true;
-    if (lastBusDevices != bus.GetRegisteredDevices()) {
-        lastBusDevices = bus.GetRegisteredDevices();
-        editDevices = lastBusDevices;
-        layoutDirty = true;
+    if (lastBusDevices_ != bus.GetRegisteredDevices()) {
+        lastBusDevices_ = bus.GetRegisteredDevices();
+        editDevices_ = lastBusDevices_;
+        layoutDirty_ = true;
     }
 
-    static std::array<unsigned char, 256ULL * 256ULL * 3ULL> pixels{};
-    if (layoutDirty) {
-        UpdateMemoryLayoutTexture(state, editDevices, pixels);
-        layoutDirty = false;
+    if (layoutDirty_) {
+        RebuildTexture();
+        layoutDirty_ = false;
     }
 
     ImGui::Columns(2, "LayoutColumns", true);
@@ -223,48 +213,30 @@ void DrawMemoryLayoutWindow(AppState& state) {
     float mapSize = ImGui::GetContentRegionAvail().x;
     mapSize = std::min(mapSize, ImGui::GetContentRegionAvail().y - 40.0F);
 
-    ImGui::Image((ImTextureID)(intptr_t)state.render.layoutTexture,
-                 ImVec2(mapSize, mapSize));
+    ImGui::Image(layoutTexture_.ImGuiTextureId(), ImVec2(mapSize, mapSize));
 
     if (ImGui::IsItemHovered()) {
-        DrawMemoryLayoutTooltip(editDevices, mapSize, mapSize);
+        DrawMemoryLayoutTooltip(editDevices_, mapSize, mapSize);
     }
 
     ImGui::NextColumn();
 
-    DrawMappedDevicesTable(state, editDevices, layoutDirty);
+    DrawMappedDevicesTable(ctx);
 
     ImGui::Spacing();
     ImGui::Separator();
 
-    static std::array<char, 256> collisionError{};
-    static bool showCollisionError = false;
-
-    bool isCartridgeLoaded = state.backend->GetCartridge().loaded;
+    const bool isCartridgeLoaded = state.backend->GetCartridge().loaded;
     if (isCartridgeLoaded) {
         ImGui::BeginDisabled(true);
     }
 
     if (ImGui::Button("Apply & Reset Emulator", ImVec2(-1, 40))) {
-        bool wasRunning = !state.backend->IsPaused();
-        if (wasRunning) {
-            state.backend->Pause();
-        }
-
-        try {
-            state.backend->WaitUntilSafeToMutate();
-            bus.GetRegisteredDevices() = editDevices;
-            lastBusDevices = editDevices;
-            bus.RebuildDeviceMap();
-            state.backend->GetCPU().Reset();
-            state.backend->GetCPU().PC = static_cast<uint16_t>(bus.ReadDirect(0xFFFC) | (bus.ReadDirect(0xFFFD) << 8));
-            state.backend->GetCPU().UpdatePagePtr(bus);
-            if (wasRunning) {
-                state.backend->Resume();
-            }
-        } catch (const std::runtime_error& e) {
-            strncpy(collisionError.data(), e.what(), 255);
-            showCollisionError = true;
+        if (auto result = MemoryLayoutController::ApplyDeviceLayout(*state.backend, editDevices_); !result) {
+            collisionError_ = result.error();
+            showCollisionError_ = true;
+        } else {
+            lastBusDevices_ = bus.GetRegisteredDevices();
         }
     }
 
@@ -278,19 +250,19 @@ void DrawMemoryLayoutWindow(AppState& state) {
         }
     }
 
-    if (showCollisionError) {
+    if (showCollisionError_) {
         ImGui::OpenPopup("Collision Error");
-        showCollisionError = false;
+        showCollisionError_ = false;
     }
 
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
     if (ImGui::BeginPopupModal("Collision Error", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.0F, 0.0F, 1.0F));
         ImGui::TextUnformatted("Hardware Configuration Error:");
         ImGui::PopStyleColor();
         ImGui::PushTextWrapPos(0.0F);
-        ImGui::TextUnformatted(collisionError.data());
+        ImGui::TextUnformatted(collisionError_.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         if (ImGui::Button("OK", ImVec2(120, 0))) {

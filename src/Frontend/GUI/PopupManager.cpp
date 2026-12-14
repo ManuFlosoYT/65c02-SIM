@@ -1,25 +1,25 @@
 #include "Frontend/GUI/PopupManager.h"
-#include <filesystem>
-#include <format>
-#include <memory>
+
 #include <imgui.h>
+#include <format>
+#include <string>
+
 #include "Frontend/Control/AppState.h"
-#include "Frontend/Control/CartridgeUtils.h"
-#include "Frontend/Control/SDUtils.h"
-#include "Hardware/Core/Logger.h"
-#include "Hardware/Core/CartridgeLoader.h"
-#include "Hardware/Core/Console.h"
-#ifndef TARGET_WASM
-#include "Frontend/GUI/CustomFileDialog.h"
-#endif
+#include "Frontend/Control/SessionController.h"
+#include "Hardware/Core/Emulator/SavestateManager.h"
 
-using namespace Control;
-using namespace Core;
+namespace GUI::PopupManager {
 
-namespace Frontend {
+namespace {
 
-static void DrawROMAndStatePopups(AppState& state) {
+void DrawROMAndStatePopups(Control::AppState& state) {
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+
+    if (state.popups.showErrorLoadingRom &&
+        (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("ErrorLoadingROM"))) {
+        ImGui::OpenPopup("ErrorLoadingROM");
+        state.popups.showErrorLoadingRom = false;
+    }
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
     if (ImGui::BeginPopupModal("ErrorLoadingROM", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
@@ -28,6 +28,12 @@ static void DrawROMAndStatePopups(AppState& state) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    }
+
+    if (state.popups.showErrorSavingState &&
+        (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("ErrorSavingState"))) {
+        ImGui::OpenPopup("ErrorSavingState");
+        state.popups.showErrorSavingState = false;
     }
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
@@ -39,14 +45,20 @@ static void DrawROMAndStatePopups(AppState& state) {
         ImGui::EndPopup();
     }
 
+    if (state.popups.showSavestateFeedback &&
+        (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("SavestateFeedback"))) {
+        ImGui::OpenPopup("SavestateFeedback");
+        state.popups.showSavestateFeedback = false;
+    }
+
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
     if (ImGui::BeginPopupModal("SavestateFeedback", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        auto result = state.backend ? state.backend->GetLastLoadResult() : SavestateLoadResult::GenericError;
-        if (result == SavestateLoadResult::VersionMismatch || result == SavestateLoadResult::HashMismatch) {
+        auto result = state.backend ? state.backend->GetLastLoadResult() : Core::SavestateLoadResult::GenericError;
+        if (result == Core::SavestateLoadResult::VersionMismatch || result == Core::SavestateLoadResult::HashMismatch) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 1.0F, 0.0F, 1.0F));
             ImGui::TextUnformatted("Warning: Savestate compatibility issue");
             ImGui::PopStyleColor();
-            if (result == SavestateLoadResult::VersionMismatch) {
+            if (result == Core::SavestateLoadResult::VersionMismatch) {
                 ImGui::TextUnformatted("Version mismatch detected:");
                 ImGui::Bullet();
                 std::string savedVer = state.backend ? state.backend->GetLastLoadVersion() : "unknown";
@@ -61,7 +73,7 @@ static void DrawROMAndStatePopups(AppState& state) {
             ImGui::TextUnformatted(
                 "The state was loaded, but some things might not work "
                 "correctly.");
-        } else if (result == SavestateLoadResult::StructuralError) {
+        } else if (result == Core::SavestateLoadResult::StructuralError) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.0F, 0.0F, 1.0F));
             ImGui::TextUnformatted("Error: Failed to load state");
             ImGui::PopStyleColor();
@@ -79,7 +91,7 @@ static void DrawROMAndStatePopups(AppState& state) {
     }
 }
 
-static void DrawSDCardPopups(AppState& state) {
+void DrawSDCardPopups(Control::AppState& state, Control::SessionController& session) {
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
 
     if (state.popups.sdCardDisabled && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("SD Card Disabled"))) {
@@ -132,16 +144,12 @@ static void DrawSDCardPopups(AppState& state) {
         ImGui::TextUnformatted("Without this file, file deletions on the host will be restricted to prevent accidental data loss.");
         ImGui::Spacing();
         if (ImGui::Button("Create .65C02_SIM_mount & Allow Deletion")) {
-            const auto& pending = state.popups.sdCardPendingMountFolder;
-            GUI::CreateMountSentinel(pending);
-            GUI::MountFolder(state, state.popups.sdCardPendingMountFolder, true);
-            state.popups.sdCardPendingMountFolder.clear();
+            session.ConfirmMountFolder(true);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Mount with Deletions Restricted")) {
-            GUI::MountFolder(state, state.popups.sdCardPendingMountFolder, false);
-            state.popups.sdCardPendingMountFolder.clear();
+            session.ConfirmMountFolder(false);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -153,7 +161,7 @@ static void DrawSDCardPopups(AppState& state) {
     }
 }
 
-static void DrawCartridgePopups(AppState& state) {
+void DrawCartridgePopups(Control::AppState& state, Control::SessionController& session) {
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     if (state.popups.showCartridgeLoaded && (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsPopupOpen("Cartridge Loaded"))) {
         ImGui::OpenPopup("Cartridge Loaded");
@@ -163,9 +171,8 @@ static void DrawCartridgePopups(AppState& state) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
 
     if (ImGui::BeginPopupModal("Cartridge Loaded", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        static const Core::Cartridge emptyCart;
-        const auto& cart = state.backend ? state.backend->GetCartridge() : emptyCart;
-        if (cart.loaded) {
+        if (state.backend && state.backend->GetCartridge().loaded) {
+            const auto& cart = state.backend->GetCartridge();
             std::string nameLine = "Name: " + cart.metadata.name;
             std::string authorLine = "Author: " + cart.metadata.author;
             std::string versionLine = "Version: " + cart.metadata.version;
@@ -201,12 +208,12 @@ static void DrawCartridgePopups(AppState& state) {
         float btnWidth = (availWidth - spacing * 2.0F) / 3.0F;
 
         if (ImGui::Button("Save", ImVec2(btnWidth, 0))) {
-            Frontend::ConfirmCartridgeAction(state, true);
+            session.ConfirmCartridgeAction(true);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Don't Save", ImVec2(btnWidth, 0))) {
-            Frontend::ConfirmCartridgeAction(state, false);
+            session.ConfirmCartridgeAction(false);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -218,7 +225,7 @@ static void DrawCartridgePopups(AppState& state) {
     }
 }
 
-static void DrawBackendFrozenPopup(AppState& state) {
+void DrawBackendFrozenPopup(Control::AppState& state, Control::SessionController& session) {
     if (!state.popups.backendFrozen) {
         return;
     }
@@ -242,7 +249,7 @@ static void DrawBackendFrozenPopup(AppState& state) {
 
         if (ImGui::Button("Restart Backend", ImVec2(140.0F * state.render.uiScale, 0.0F))) {
             state.popups.ResetWatchdog();
-            Frontend::ExecuteReset(state);
+            session.ExecuteReset();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -255,170 +262,13 @@ static void DrawBackendFrozenPopup(AppState& state) {
     }
 }
 
-void DrawPopups(AppState& state) {
+}  // namespace
+
+void Draw(Control::AppState& state, Control::SessionController& session) {
     DrawROMAndStatePopups(state);
-    DrawSDCardPopups(state);
-    DrawCartridgePopups(state);
-    DrawBackendFrozenPopup(state);
+    DrawSDCardPopups(state, session);
+    DrawCartridgePopups(state, session);
+    DrawBackendFrozenPopup(state, session);
 }
 
-bool ShouldPromptCartridgeSDSave(const Control::AppState& state) {
-    if (!state.backend) {
-        return false;
-    }
-    const auto& cart = state.backend->GetCartridge();
-    return cart.loaded && !cart.sdCardPath.empty() && state.backend->GetSDCard().IsMounted() &&
-           state.backend->GetSDCard().IsModified();
-}
-
-void ExecuteReset(Control::AppState& state) {
-    state.popups.ResetWatchdog();
-    bool wasRunning = state.backend && !state.backend->IsPaused();
-
-    if (state.backend && state.backend->GetCartridge().loaded && !state.backend->GetCartridge().sdCardPath.empty() &&
-        state.backend->GetSDCard().IsMounted() && state.backend->GetSDCard().IsModified()) {
-        Core::CartridgeLoader::SaveSDToZip(state.backend->GetCartridge());
-        state.backend->GetSDCard().SetModified(false);
-    }
-
-    static const Core::Cartridge emptyCart;
-    Core::Cartridge cart = state.backend ? state.backend->GetCartridge() : emptyCart;
-    bool hadCartridge = cart.loaded;
-    std::string romBin = state.rom.bin;
-    std::vector<uint8_t> romData = state.rom.data;
-    bool hadRom = state.rom.loaded;
-
-    state.RecreateBackend(state.cachedSidSampleRate, /*reloadRom=*/false);
-
-    Console::Clear();
-    if (state.crtFilter.IsInitialized()) {
-        state.crtFilter.Reset();
-    }
-    state.render.lastDisplayTex = 0;
-
-    if (state.rom.symbols.GetSymbolCount() > 0 && state.backend) {
-        state.backend->GetSubroutineProfiler().SetSymbolTable(&state.rom.symbols);
-    }
-
-    if (hadCartridge) {
-#ifndef TARGET_WASM
-        if (!cart.sourceZipPath.empty() && std::filesystem::exists(cart.sourceZipPath)) {
-            std::string errorMsg;
-            Core::Cartridge freshCart;
-            if (Core::CartridgeLoader::Load(cart.sourceZipPath, freshCart, errorMsg)) {
-                cart = std::move(freshCart);
-            }
-        }
-#endif
-        Control::ApplyCartridgeConfig(state, cart);
-        std::string errorMsg;
-        if (state.backend) {
-            state.backend->InitFromMemory(cart.romData, cart.romFileName, errorMsg);
-        }
-    } else if (hadRom) {
-        std::string errorMsg;
-#ifdef TARGET_WASM
-        if (state.backend && !state.backend->InitFromMemory(romData, romBin, errorMsg)) {
-            state.rom.loaded = false;
-        }
-#else
-        bool initSuccess = false;
-        if (!romData.empty() && state.backend) {
-            initSuccess = state.backend->InitFromMemory(romData, romBin, errorMsg);
-        } else if (!romBin.empty() && state.backend) {
-            initSuccess = state.backend->Init(romBin, errorMsg);
-        }
-        if (!initSuccess) {
-            state.rom.loaded = false;
-            Frontend::CustomFileDialog::OpenDialog("ChooseFileDlgKey", "Choose File", "Supported Files (*.bin, *.65c){.bin,.65c,.c65},.bin,.65c,.*", ".");
-        }
-#endif
-    }
-
-    if (state.backend) {
-        state.backend->Start();
-
-        if (wasRunning) {
-            state.backend->Resume();
-            state.backend->GetSID().SetEmulationPaused(false);
-        }
-    }
-}
-
-void ExecuteEjectCartridge(Control::AppState& state) {
-    if (state.backend) {
-        state.backend->GetSDCard().Unmount();
-        state.backend->ClearCartridge();
-        state.backend->SetGPUEnabled(false);
-        state.backend->SetESPEnabled(false);
-        state.backend->SetSDEnabled(false);
-        state.backend->SetCycleAccurate(true);
-        state.backend->SetTargetIPS(1000000);
-        state.backend->Reset();
-        state.backend->Pause();
-    }
-    state.emulation.gpuEnabled = false;
-    state.emulation.espEnabled = false;
-    state.emulation.sdEnabled = false;
-    state.emulation.cycleAccurate = true;
-    state.emulation.instructionsPerFrame = 1000000;
-    state.rom.symbols.Clear();
-    state.rom.loaded = false;
-    state.rom.bin = "";
-}
-
-void PromptOrExecuteCartridgeAction(Control::AppState& state, Control::PendingCartridgeAction action) {
-    if (Frontend::ShouldPromptCartridgeSDSave(state)) {
-        if (state.backend) {
-            state.backend->Pause();
-        }
-        state.popups.showCartridgeSavePrompt = true;
-        state.popups.pendingCartridgeAction = action;
-        return;
-    }
-
-    switch (action) {
-        case Control::PendingCartridgeAction::Reset:
-            Frontend::ExecuteReset(state);
-            break;
-        case Control::PendingCartridgeAction::Eject:
-            Frontend::ExecuteEjectCartridge(state);
-            break;
-        case Control::PendingCartridgeAction::Exit:
-            state.requestExit = true;
-            break;
-        case Control::PendingCartridgeAction::None:
-            break;
-    }
-}
-
-void ConfirmCartridgeAction(Control::AppState& state, bool saveChanges) {
-    if (saveChanges && state.backend) {
-        const auto& cart = state.backend->GetCartridge();
-        if (cart.loaded && !cart.sdCardPath.empty()) {
-            Core::CartridgeLoader::SaveSDToZip(cart);
-        }
-    }
-    if (state.backend) {
-        state.backend->GetSDCard().SetModified(false);
-    }
-
-    auto action = state.popups.pendingCartridgeAction;
-    state.popups.pendingCartridgeAction = Control::PendingCartridgeAction::None;
-
-    switch (action) {
-        case Control::PendingCartridgeAction::Reset:
-            Frontend::ExecuteReset(state);
-            break;
-        case Control::PendingCartridgeAction::Eject:
-            Frontend::ExecuteEjectCartridge(state);
-            break;
-        case Control::PendingCartridgeAction::Exit:
-            state.requestExit = true;
-            break;
-        case Control::PendingCartridgeAction::None:
-            break;
-    }
-}
-
-}  // namespace Frontend
+}  // namespace GUI::PopupManager

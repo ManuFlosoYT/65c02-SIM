@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "CompilerFrontend.h"
 #include "CompilerVFS.h"
 #include "ToolchainLocator.h"
@@ -88,12 +87,8 @@ CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const st
 
     std::string linkScript = tempDir + "/link.ld";
     if (type == BuildType::MicroDOS) {
-        std::string cleanCode = LinkerScriptGenerator::StripComments(code);
-        bool hasGpu = cleanCode.find("--gpu") != std::string::npos || cleanCode.find("GPU.h") != std::string::npos ||
-                      cleanCode.find("Mouse.h") != std::string::npos || cleanCode.find("Font5x5.h") != std::string::npos ||
-                      cleanCode.find("Font3x5.h") != std::string::npos;
         size_t numOverlays = LinkerScriptGenerator::DetectOverlayCount(code);
-        WriteTextFile(linkScript, LinkerScriptGenerator::GenerateAppLinkerScript(hasGpu, numOverlays));
+        WriteTextFile(linkScript, LinkerScriptGenerator::GenerateAppLinkerScript(res.hardware.gpu, numOverlays));
     } else {
         WriteTextFile(linkScript, LinkerScriptGenerator::GenerateLinkerScript(code));
     }
@@ -188,4 +183,3 @@ CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const st
     res.diagnostics = ParseDiagnostics(res.log);
     return res;
 }
-#endif

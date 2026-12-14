@@ -4,8 +4,6 @@
 #include <string_view>
 #include "CompilerFrontend.h"
 
-#ifndef TARGET_WASM
-
 class LinkerScriptGenerator {
 public:
     struct AppLinkerOptions {
@@ -20,5 +18,3 @@ public:
     static std::string GenerateAppLinkerScript(bool hasGpu = false, size_t numOverlays = 0);
     static std::string GenerateAppLinkerScript(const AppLinkerOptions& options);
 };
-
-#endif

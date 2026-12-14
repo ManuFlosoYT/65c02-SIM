@@ -54,7 +54,17 @@ struct EmulationState {
     bool isRecordingVideo = false;
     std::string recordingVideoPath;
     RecordingSettings recordingSettings;
-};
 
+    [[nodiscard]] constexpr bool PersistentSettingsEqual(const EmulationState& other) const noexcept {
+        return cycleAccurate == other.cycleAccurate &&
+               forceLoadSaveState == other.forceLoadSaveState &&
+               autoReload == other.autoReload &&
+               sdLatencyEnabled == other.sdLatencyEnabled &&
+               ramPowerOnPattern == other.ramPowerOnPattern &&
+               sidPhaseTrigger == other.sidPhaseTrigger &&
+               sidADSRWarning == other.sidADSRWarning &&
+               vramPixelInspector == other.vramPixelInspector;
+    }
+};
 
 }  // namespace Control

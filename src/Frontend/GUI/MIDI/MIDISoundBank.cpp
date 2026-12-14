@@ -253,9 +253,9 @@ bool MIDISoundBank::ReloadFromJsonFile(const std::string& jsonPath) {
     return loaded;
 }
 
-const SIDPatchParams& MIDISoundBank::GetInstrumentParams(int program, int channel, int note, int velocity,
-                                                          Hardware::SIDModel chip,
-                                                          std::uint8_t customWaveOverride) {
+SIDPatchParams MIDISoundBank::GetInstrumentParams(int program, int channel, int note, int velocity,
+                                                  Hardware::SIDModel chip,
+                                                  std::uint8_t customWaveOverride) {
     EnsureLoaded();
     const FlatSoundBankTables& tables = GetFlatTables();
     const bool isDrum = (channel == 9);
@@ -281,8 +281,7 @@ const SIDPatchParams& MIDISoundBank::GetInstrumentParams(int program, int channe
         return *basePtr;
     }
 
-    thread_local SIDPatchParams customParams;
-    customParams = *basePtr;
+    SIDPatchParams customParams = *basePtr;
     customParams.waveMask = customWaveOverride;
     if (chip == Hardware::SIDModel::MOS6581 && (customParams.waveMask & SID_WAVE_NOISE) != 0 &&
         customParams.waveMask != SID_WAVE_NOISE) {

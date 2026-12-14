@@ -1,9 +1,121 @@
 #include "Frontend/GUI/SIDAudioAnalyzer.h"
+
+#include <algorithm>
 #include <cmath>
 #include <numbers>
-#include <algorithm>
+
+#include "Hardware/Audio/SIDWaveTables.h"
 
 namespace GUI {
+
+float SIDAudioAnalyzer::SidFrequencyToHz(uint16_t sidFreq) noexcept {
+    return static_cast<float>(sidFreq) * (1000000.0F / 16777216.0F);
+}
+
+std::optional<int> SIDAudioAnalyzer::FrequencyToMidiNote(uint16_t sidFreq) noexcept {
+    if (sidFreq == 0) {
+        return std::nullopt;
+    }
+    const float freqHz = SidFrequencyToHz(sidFreq);
+    if (freqHz < 16.0F) {
+        return std::nullopt;
+    }
+    return static_cast<int>(std::round(69.0F + (12.0F * std::log2(freqHz / 440.0F))));
+}
+
+void SIDAudioAnalyzer::SynthesizeVoiceWaveform(const Hardware::SID& sid,
+                                               int voiceIndex,
+                                               double sidTime,
+                                               bool shouldUpdate,
+                                               bool phaseTrigger,
+                                               std::array<float, WAVE_POINTS>& outPoints) {
+    if (!noiseInitialized_) {
+        for (size_t v = 0; v < 3; ++v) {
+            for (size_t n = 0; n < WAVE_POINTS; ++n) {
+                noiseBuffer_.at(v).at(n) = noiseDist_(randomGenerator_);
+            }
+        }
+        noiseInitialized_ = true;
+    }
+
+    const auto& voice = sid.GetVoice(voiceIndex);
+    constexpr float speed = 2.0F;
+    const float freqScale = 1.0F + (static_cast<float>(voice.frequency) / 4000.0F);
+    const auto envLevel = static_cast<float>(voice.env.level) / 255.0F;
+
+    for (size_t nIdx = 0; nIdx < WAVE_POINTS; ++nIdx) {
+        const float timeRatio = static_cast<float>(nIdx) / static_cast<float>(WAVE_POINTS - 1);
+        const float phaseOffset = phaseTrigger ? 0.0F : static_cast<float>(sidTime * speed * freqScale);
+        float phase = (timeRatio * freqScale) - phaseOffset;
+        phase -= std::floor(phase);
+
+        float val = 0.0F;
+        if (voice.frequency > 0 && envLevel > 0.0F && (voice.control & 0x08) == 0) {
+            const uint8_t waveControl = (voice.control >> 4) & 0x0F;
+            const bool noiseOn = (waveControl & 0x08) != 0;
+            const bool pulseOn = (waveControl & 0x04) != 0;
+            const bool sawOn = (waveControl & 0x02) != 0;
+            const bool triOn = (waveControl & 0x01) != 0;
+
+            if (waveControl == 0) {
+                val = 0.0F;
+            } else if (noiseOn) {
+                if (shouldUpdate) {
+                    noiseBuffer_.at(static_cast<size_t>(voiceIndex)).at(nIdx) = noiseDist_(randomGenerator_);
+                }
+                if (sid.GetModel() == Hardware::SIDModel::MOS6581 && waveControl != 0x08) {
+                    val = 0.0F;
+                } else {
+                    val = noiseBuffer_.at(static_cast<size_t>(voiceIndex)).at(nIdx);
+                }
+            } else {
+                const auto acc = static_cast<uint32_t>(phase * 16777216.0F) & 0xFFFFFFU;
+                const auto ix = static_cast<uint16_t>(acc >> 12U);
+                const uint16_t pulseOutput = (ix >= (voice.pulseWidth & 0xFFFU)) ? 0xFFFU : 0U;
+                const uint32_t msb = acc & 0x800000U;
+                const uint16_t tri = ((acc ^ (msb != 0 ? 0xFFFFFFU : 0U)) >> 11U) & 0xFFFU;
+                const uint16_t saw = ix;
+                uint16_t out = 0;
+
+                if (sid.GetModel() == Hardware::SIDModel::MOS6581) {
+                    if (waveControl == 0x01) {
+                        out = tri;
+                    } else if (waveControl == 0x02) {
+                        out = saw;
+                    } else if (waveControl == 0x04) {
+                        out = pulseOutput;
+                    } else if (waveControl == 0x03) {
+                        out = static_cast<uint16_t>(Hardware::wave6581__ST[ix]) << 4U;
+                    } else if (waveControl == 0x05) {
+                        out = static_cast<uint16_t>(
+                            (static_cast<uint16_t>(Hardware::wave6581_P_T[ix]) << 4U) & pulseOutput);
+                    } else if (waveControl == 0x06) {
+                        out = static_cast<uint16_t>(
+                            (static_cast<uint16_t>(Hardware::wave6581_PS_[ix]) << 4U) & pulseOutput);
+                    } else if (waveControl == 0x07) {
+                        out = static_cast<uint16_t>(
+                            (static_cast<uint16_t>(Hardware::wave6581_PST[ix]) << 4U) & pulseOutput);
+                    }
+                } else {
+                    out = 0xFFFU;
+                    if (triOn) {
+                        out &= tri;
+                    }
+                    if (sawOn) {
+                        out &= saw;
+                    }
+                    if (pulseOn) {
+                        out &= pulseOutput;
+                    }
+                }
+
+                val = (static_cast<float>(out) / 2047.5F) - 1.0F;
+            }
+            val *= envLevel;
+        }
+        outPoints.at(nIdx) = val;
+    }
+}
 
 void SIDAudioAnalyzer::ComputeFFT(std::span<std::complex<float>> a) {
     const size_t n = a.size();
@@ -33,7 +145,8 @@ void SIDAudioAnalyzer::ComputeFFT(std::span<std::complex<float>> a) {
     }
 }
 
-void SIDAudioAnalyzer::ComputeVoiceShares(const Hardware::SID& sid, std::array<std::array<float, 3>, NUM_BANDS>& voiceShares) {
+void SIDAudioAnalyzer::ComputeVoiceShares(const Hardware::SID& sid,
+                                          std::array<std::array<float, 3>, NUM_BANDS>& voiceShares) {
     std::array<std::array<float, 3>, NUM_BANDS> energy{};
     for (int v = 0; v < 3; ++v) {
         if (sid.IsVoiceMuted(v)) {
@@ -59,7 +172,7 @@ void SIDAudioAnalyzer::ComputeVoiceShares(const Hardware::SID& sid, std::array<s
             continue;
         }
 
-        const float freqHz = static_cast<float>(voice.frequency) * (1000000.0F / 16777216.0F);
+        const float freqHz = SidFrequencyToHz(voice.frequency);
         if (freqHz < 16.0F) {
             continue;
         }
@@ -113,8 +226,10 @@ void SIDAudioAnalyzer::ComputeVoiceShares(const Hardware::SID& sid, std::array<s
     }
 }
 
-void SIDAudioAnalyzer::ProcessFFT(const Hardware::SID& sid, std::array<float, NUM_BANDS>& spectrumOut,
-                                  std::array<std::array<float, 3>, NUM_BANDS>& voiceSharesOut, bool should_update) {
+void SIDAudioAnalyzer::ProcessFFT(const Hardware::SID& sid,
+                                  std::array<float, NUM_BANDS>& spectrumOut,
+                                  std::array<std::array<float, 3>, NUM_BANDS>& voiceSharesOut,
+                                  bool should_update) {
     if (!should_update) {
         for (size_t i = 0; i < NUM_BANDS; ++i) {
             smoothedSpectrum.at(i) *= 0.88F;
@@ -172,8 +287,12 @@ void SIDAudioAnalyzer::UpdatePeakHold(const std::array<float, NUM_BANDS>& spectr
     }
 }
 
-SIDAudioAnalyzer::FilterResponse SIDAudioAnalyzer::ComputeFilterResponse(uint16_t fc, uint8_t res, Hardware::SIDModel model,
-                                                                        bool modeLP, bool modeBP, bool modeHP) {
+SIDAudioAnalyzer::FilterResponse SIDAudioAnalyzer::ComputeFilterResponse(uint16_t fc,
+                                                                         uint8_t res,
+                                                                         Hardware::SIDModel model,
+                                                                         bool modeLP,
+                                                                         bool modeBP,
+                                                                         bool modeHP) {
     FilterResponse resp;
     const double fcScaled = static_cast<double>(fc) / 2047.0;
     double cutoffHz = (model == Hardware::SIDModel::MOS6581) ? (30.0 + (12000.0 * fcScaled * fcScaled * fcScaled))
@@ -224,4 +343,4 @@ SIDAudioAnalyzer::FilterResponse SIDAudioAnalyzer::ComputeFilterResponse(uint16_
     return resp;
 }
 
-} // namespace GUI
+}  // namespace GUI

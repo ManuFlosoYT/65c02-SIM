@@ -1,4 +1,7 @@
 #include "Frontend/FFmpegEncoder.h"
+
+#include <span>
+
 #include "Hardware/Core/Logger.h"
 
 FFmpegEncoder::FFmpegEncoder() = default;

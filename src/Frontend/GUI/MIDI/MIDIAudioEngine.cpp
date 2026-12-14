@@ -3,17 +3,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
 
 namespace GUI::MIDI {
 
-void MIDIAudioEngine::EnsureSIDReady(Control::AppState& state) {
-    if (!state.backend) {
+void MIDIAudioEngine::EnsureSIDReady(Backend::IEmulatorBackend* backend) {
+    if (backend == nullptr) {
         return;
     }
-    state.backend->Pause();
-    state.backend->WaitUntilSafeToMutate();
-    Hardware::SID& sid = state.backend->GetSID();
+    backend->Pause();
+    backend->WaitUntilSafeToMutate();
+    Hardware::SID& sid = backend->GetSID();
     if (!sid.IsSoundEnabled()) {
         sid.EnableSound(true);
     }
@@ -27,17 +28,17 @@ void MIDIAudioEngine::EnsureSIDReady(Control::AppState& state) {
     }
 }
 
-void MIDIAudioEngine::TriggerAuditionNote(Control::AppState& state, int channel, int program, int note, int velocity,
-                                         std::uint8_t customWaveOverride, MIDITrackRole role) {
-    if (!state.backend) {
+void MIDIAudioEngine::TriggerAuditionNote(Backend::IEmulatorBackend* backend, int channel, int program, int note,
+                                          int velocity, std::uint8_t customWaveOverride, MIDITrackRole role) {
+    if (backend == nullptr) {
         return;
     }
-    state.backend->Pause();
+    backend->Pause();
     synth_.ResetRegCache();
-    EnsureSIDReady(state);
-    Hardware::SID& sid = state.backend->GetSID();
+    EnsureSIDReady(backend);
+    Hardware::SID& sid = backend->GetSID();
 
-    const SIDPatchParams& params =
+    const SIDPatchParams params =
         MIDISoundBank::GetInstrumentParams(program, channel, note, velocity, sid.GetModel(), customWaveOverride);
 
     int voiceIdx = 0;
@@ -63,57 +64,57 @@ void MIDIAudioEngine::TriggerAuditionNote(Control::AppState& state, int channel,
     sid.Clock(256U);
 }
 
-void MIDIAudioEngine::ReleaseAuditionNote(Control::AppState& state) {
+void MIDIAudioEngine::ReleaseAuditionNote(Backend::IEmulatorBackend* backend) {
     if (!auditionActive_) {
         return;
     }
     auditionReleased_ = true;
-    if (auditionElapsedSec_ >= 0.12 && state.backend) {
-        Hardware::SID& sid = state.backend->GetSID();
+    if (auditionElapsedSec_ >= 0.12 && backend != nullptr) {
+        Hardware::SID& sid = backend->GetSID();
         synth_.TriggerVoiceNoteOff(sid, auditionVoiceIndex_);
         auditionActive_ = false;
         auditionReleased_ = false;
     }
 }
 
-void MIDIAudioEngine::Play(Control::AppState& state, const MIDIProject& project) {
-    if (!state.backend) {
+void MIDIAudioEngine::Play(Backend::IEmulatorBackend* backend, const MIDIProject& project) {
+    if (backend == nullptr) {
         return;
     }
-    state.backend->Pause();
+    backend->Pause();
     synth_.ResetRegCache();
-    EnsureSIDReady(state);
+    EnsureSIDReady(backend);
     transport_.Play(project);
 }
 
-void MIDIAudioEngine::Pause(Control::AppState& state) {
+void MIDIAudioEngine::Pause(Backend::IEmulatorBackend* backend) {
     transport_.Pause();
-    if (!state.backend) {
+    if (backend == nullptr) {
         return;
     }
-    Hardware::SID& sid = state.backend->GetSID();
+    Hardware::SID& sid = backend->GetSID();
     AllNotesOff(sid);
-    sid.SetEmulationPaused(state.backend->IsPaused());
-    sid.SetCpuClockRate(static_cast<double>(state.backend->GetTargetIPS()));
+    sid.SetEmulationPaused(backend->IsPaused());
+    sid.SetCpuClockRate(static_cast<double>(backend->GetTargetIPS()));
 }
 
-void MIDIAudioEngine::Stop(Control::AppState& state) {
+void MIDIAudioEngine::Stop(Backend::IEmulatorBackend* backend) {
     transport_.Stop();
     auditionActive_ = false;
     auditionReleased_ = false;
     synth_.ResetRegCache();
-    if (!state.backend) {
+    if (backend == nullptr) {
         return;
     }
-    Hardware::SID& sid = state.backend->GetSID();
+    Hardware::SID& sid = backend->GetSID();
     AllNotesOff(sid);
-    sid.SetEmulationPaused(state.backend->IsPaused());
-    sid.SetCpuClockRate(static_cast<double>(state.backend->GetTargetIPS()));
+    sid.SetEmulationPaused(backend->IsPaused());
+    sid.SetCpuClockRate(static_cast<double>(backend->GetTargetIPS()));
 }
 
-void MIDIAudioEngine::Reset(Control::AppState& state) {
+void MIDIAudioEngine::Reset(Backend::IEmulatorBackend* backend) {
     synth_.ResetRegCache();
-    Stop(state);
+    Stop(backend);
 }
 
 void MIDIAudioEngine::Reset() {
@@ -130,13 +131,13 @@ void MIDIAudioEngine::SetPlayheadBeats(double beats) {
     transport_.SetPlayheadBeats(beats, synth_);
 }
 
-void MIDIAudioEngine::Update(Control::AppState& state, const MIDIProject& project, float deltaSeconds) {
-    if (!IsActive() || !state.backend) {
+void MIDIAudioEngine::Update(Backend::IEmulatorBackend* backend, const MIDIProject& project, float deltaSeconds) {
+    if (!IsActive() || backend == nullptr) {
         return;
     }
 
-    EnsureSIDReady(state);
-    Hardware::SID& sid = state.backend->GetSID();
+    EnsureSIDReady(backend);
+    Hardware::SID& sid = backend->GetSID();
 
     const double clampedDelta = static_cast<double>(std::clamp(deltaSeconds, 0.001F, 0.050F));
     constexpr double SLICE_SEC = 0.001;

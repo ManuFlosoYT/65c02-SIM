@@ -1,12 +1,11 @@
 #pragma once
 
-#include <imgui.h>
-#include "Frontend/Control/AppState.h"
+namespace Control {
+struct AppState;
+}  // namespace Control
 
 namespace GUI {
 
-using namespace Control;
-
-void DrawSDKUpdatePopup(AppState& state);
+void DrawSDKUpdatePopup(Control::AppState& state);
 
 }  // namespace GUI

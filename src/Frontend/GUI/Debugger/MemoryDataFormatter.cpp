@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <sstream>
+#include <utility>
 
 namespace GUI {
 
@@ -13,12 +14,12 @@ std::vector<DetectedAsciiString> MemoryDataFormatter::DetectAsciiStrings(const H
         std::swap(startAddr, endAddr);
     }
     std::vector<DetectedAsciiString> results;
-    int totalBytes = endAddr - startAddr + 1;
+    const int totalBytes = endAddr - startAddr + 1;
     int strStart = -1;
     std::string currentStr;
 
     for (int i = 0; i <= totalBytes; ++i) {
-        uint8_t byte = (i < totalBytes) ? bus.ReadDirect(static_cast<Hardware::Word>(startAddr + i)) : 0;
+        const uint8_t byte = (i < totalBytes) ? bus.ReadDirect(static_cast<Hardware::Word>(startAddr + i)) : 0;
         if (byte >= 32 && byte <= 126) {
             if (strStart == -1) {
                 strStart = i;
@@ -39,32 +40,35 @@ std::vector<DetectedAsciiString> MemoryDataFormatter::DetectAsciiStrings(const H
     return results;
 }
 
-std::string MemoryDataFormatter::FormatAsCArray(const Hardware::Bus& bus, uint16_t startAddr,
-                                                uint16_t endAddr, int mode, size_t maxPreviewItems) {
+std::string MemoryDataFormatter::FormatAsCArray(const Hardware::Bus& bus,
+                                                uint16_t startAddr,
+                                                uint16_t endAddr,
+                                                DataWidth width,
+                                                size_t maxPreviewItems) {
     if (startAddr > endAddr) {
         std::swap(startAddr, endAddr);
     }
-    int totalItems = (mode == 0) ? (endAddr - startAddr + 1) : ((endAddr - startAddr + 1) / 2);
+    const int totalItems = (width == DataWidth::Byte8) ? (endAddr - startAddr + 1) : ((endAddr - startAddr + 1) / 2);
     if (totalItems <= 0) {
         return "{ }";
     }
 
     std::ostringstream snippet;
     snippet << "{ ";
-    int previewCount = std::min(totalItems, static_cast<int>(maxPreviewItems));
+    const int previewCount = std::min(totalItems, static_cast<int>(maxPreviewItems));
     for (int i = 0; i < previewCount; ++i) {
         if (i > 0) {
             snippet << ", ";
         }
-        if (mode == 0) {
-            auto addr = static_cast<Hardware::Word>(startAddr + i);
-            auto val = static_cast<int8_t>(bus.ReadDirect(addr));
+        if (width == DataWidth::Byte8) {
+            const auto addr = static_cast<Hardware::Word>(startAddr + i);
+            const auto val = static_cast<int8_t>(bus.ReadDirect(addr));
             snippet << static_cast<int>(val);
         } else {
-            auto addr = static_cast<Hardware::Word>(startAddr + (i * 2));
-            uint8_t low = bus.ReadDirect(addr);
-            uint8_t high = bus.ReadDirect(static_cast<Hardware::Word>(addr + 1));
-            auto val = static_cast<int16_t>(low | (high << 8));
+            const auto addr = static_cast<Hardware::Word>(startAddr + (i * 2));
+            const uint8_t low = bus.ReadDirect(addr);
+            const uint8_t high = bus.ReadDirect(static_cast<Hardware::Word>(addr + 1));
+            const auto val = static_cast<int16_t>(low | (high << 8));
             snippet << static_cast<int>(val);
         }
     }

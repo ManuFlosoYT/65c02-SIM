@@ -74,9 +74,9 @@ class MIDISoundBank {
     static void EnsureLoaded();
     static bool ReloadFromJsonFile(const std::string& jsonPath);
 
-    static const SIDPatchParams& GetInstrumentParams(int program, int channel, int note, int velocity,
-                                                     Hardware::SIDModel chip = Hardware::SIDModel::MOS8580,
-                                                     std::uint8_t customWaveOverride = 0);
+    static SIDPatchParams GetInstrumentParams(int program, int channel, int note, int velocity,
+                                              Hardware::SIDModel chip = Hardware::SIDModel::MOS8580,
+                                              std::uint8_t customWaveOverride = 0);
 
     static const std::vector<MelodicPresetInfo>& GetMelodicPresets();
     static const std::vector<PercussionKitInfo>& GetPercussionKits();

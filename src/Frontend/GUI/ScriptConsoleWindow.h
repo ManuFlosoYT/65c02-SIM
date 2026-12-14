@@ -1,12 +1,15 @@
 #pragma once
 
-#include <imgui.h>
+namespace Backend {
+class IEmulatorBackend;
+}  // namespace Backend
 
 namespace Control {
-struct AppState;
-}
+struct ScriptState;
+}  // namespace Control
 
 namespace GUI {
-void DrawScriptConsoleWindow(Control::AppState& state, const ImVec2& work_pos, const ImVec2& work_size,
-                             float top_section_height, ImGuiWindowFlags window_flags);
+
+void DrawScriptConsoleWindow(Backend::IEmulatorBackend* backend, Control::ScriptState& script, float uiScale = 1.0F);
+
 }  // namespace GUI

@@ -4,8 +4,6 @@
 #include <cstdint>
 #include "Hardware/Core/SymbolTable.h"
 
-#ifndef TARGET_WASM
-
 class CompilerFrontend {
 public:
     enum class BuildType : std::uint8_t {
@@ -50,5 +48,3 @@ private:
     static std::string GenerateLinkerScript(const std::string& code);
     static std::string GenerateAppLinkerScript();
 };
-
-#endif

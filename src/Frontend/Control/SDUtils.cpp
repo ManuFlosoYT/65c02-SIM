@@ -1,31 +1,23 @@
 #include "Frontend/Control/SDUtils.h"
-#include "Hardware/Storage/FAT16Utils.h"
-#include "Hardware/Core/IBusDevice.h"
+
 #include <filesystem>
 #include <fstream>
 
-namespace GUI {
+#include "Frontend/Control/AppState.h"
+#include "Hardware/Storage/FAT16Utils.h"
 
-bool IsSDCardEnabled(Control::AppState& state) {
-    if (!state.backend) {
-        return false;
-    }
-    auto& bus = state.backend->GetMem();
-    const auto& devices = bus.GetRegisteredDevices();
-    for (const auto& reg : devices) {
-        if (reg.device == static_cast<Hardware::IBusDevice*>(&state.backend->GetSDCard())) {
-            return reg.enabled;
-        }
-    }
-    return false;
+namespace Control {
+
+bool IsSDCardEnabled(const AppState& state) {
+    return state.backend != nullptr && state.backend->IsSDEnabled();
 }
 
 bool CreateFAT16Image(const std::string& path) {
     return Hardware::Storage::CreateFAT16Image(path);
 }
 
-bool MountFolder(Control::AppState& state, const std::string& folderPath, bool allowDeletion) {
-    if (!IsSDCardEnabled(state) || !state.backend) {
+bool MountFolder(AppState& state, const std::string& folderPath, bool allowDeletion) {
+    if (!IsSDCardEnabled(state)) {
         return false;
     }
     return state.backend->GetSDCard().MountFolder(folderPath, allowDeletion);
@@ -45,4 +37,4 @@ bool CreateMountSentinel(const std::string& folderPath) {
     }
 }
 
-}  // namespace GUI
+}  // namespace Control

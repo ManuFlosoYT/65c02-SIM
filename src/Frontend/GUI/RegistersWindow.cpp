@@ -1,16 +1,17 @@
 #include "Frontend/GUI/RegistersWindow.h"
 
+#include <imgui.h>
 #include <format>
+#include <string>
 
 #include "Frontend/GUI/Style/Style.h"
-
-using namespace Control;
-using namespace Core;
-using namespace Hardware;
+#include "Hardware/CPU/CPU.h"
 
 namespace GUI {
 
-static void DrawFlagBadge(const char* label, bool active) {
+namespace {
+
+void DrawFlagBadge(const char* label, bool active) {
     constexpr ImVec2 badgeSize(20.0F, 20.0F);
     constexpr float rounding = 4.0F;
 
@@ -33,14 +34,16 @@ static void DrawFlagBadge(const char* label, bool active) {
     ImGui::Dummy(badgeSize);
 }
 
-void DrawRegistersSection(AppState& state) {
-    static const Hardware::CPU dummyCpu{};
-    const bool disabled = !state.backend;
+}  // namespace
+
+void DrawRegistersSection(const Hardware::CPU* cpu, float uiScale) {
+    const Hardware::CPU defaultCpu{};
+    const bool disabled = (cpu == nullptr);
     if (disabled) {
         ImGui::BeginDisabled(true);
     }
-    const float scale = state.render.uiScale;
-    const auto& cpu = state.backend ? state.backend->GetCPU() : dummyCpu;
+    const Hardware::CPU& regs = cpu != nullptr ? *cpu : defaultCpu;
+
     auto printHex16 = [](const char* prefix, uint16_t val) {
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
         ImGui::TextUnformatted(prefix);
@@ -62,38 +65,38 @@ void DrawRegistersSection(AppState& state) {
         ImGui::PopStyleColor();
     };
 
-    printHex16("PC: ", cpu.PC);
-    ImGui::SameLine(0.0F, 16.0F * scale);
-    printHex16("SP: ", cpu.SP);
-    ImGui::SameLine(0.0F, 16.0F * scale);
-    printHex8("A:  ", cpu.A);
-    ImGui::SameLine(0.0F, 16.0F * scale);
-    printHex8("X:  ", cpu.X);
-    ImGui::SameLine(0.0F, 16.0F * scale);
-    printHex8("Y:  ", cpu.Y);
-    ImGui::SameLine(0.0F, 16.0F * scale);
+    printHex16("PC: ", regs.PC);
+    ImGui::SameLine(0.0F, 16.0F * uiScale);
+    printHex16("SP: ", regs.SP);
+    ImGui::SameLine(0.0F, 16.0F * uiScale);
+    printHex8("A:  ", regs.A);
+    ImGui::SameLine(0.0F, 16.0F * uiScale);
+    printHex8("X:  ", regs.X);
+    ImGui::SameLine(0.0F, 16.0F * uiScale);
+    printHex8("Y:  ", regs.Y);
+    ImGui::SameLine(0.0F, 16.0F * uiScale);
 
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
     ImGui::TextUnformatted("Flags:");
     ImGui::PopStyleColor();
-    ImGui::SameLine(0.0F, 8.0F * scale);
+    ImGui::SameLine(0.0F, 8.0F * uiScale);
     ImGui::BeginGroup();
-    DrawFlagBadge("N", cpu.N != 0);
-    ImGui::SameLine(0.0F, 4.0F * scale);
-    DrawFlagBadge("V", cpu.V != 0);
-    ImGui::SameLine(0.0F, 4.0F * scale);
-    DrawFlagBadge("B", cpu.B != 0);
-    ImGui::SameLine(0.0F, 4.0F * scale);
-    DrawFlagBadge("D", cpu.D != 0);
-    ImGui::SameLine(0.0F, 4.0F * scale);
-    DrawFlagBadge("I", cpu.I != 0);
-    ImGui::SameLine(0.0F, 4.0F * scale);
-    DrawFlagBadge("Z", cpu.Z != 0);
-    ImGui::SameLine(0.0F, 4.0F * scale);
-    DrawFlagBadge("C", cpu.C != 0);
+    DrawFlagBadge("N", regs.N != 0);
+    ImGui::SameLine(0.0F, 4.0F * uiScale);
+    DrawFlagBadge("V", regs.V != 0);
+    ImGui::SameLine(0.0F, 4.0F * uiScale);
+    DrawFlagBadge("B", regs.B != 0);
+    ImGui::SameLine(0.0F, 4.0F * uiScale);
+    DrawFlagBadge("D", regs.D != 0);
+    ImGui::SameLine(0.0F, 4.0F * uiScale);
+    DrawFlagBadge("I", regs.I != 0);
+    ImGui::SameLine(0.0F, 4.0F * uiScale);
+    DrawFlagBadge("Z", regs.Z != 0);
+    ImGui::SameLine(0.0F, 4.0F * uiScale);
+    DrawFlagBadge("C", regs.C != 0);
     ImGui::EndGroup();
     if (ImGui::BeginItemTooltip()) {
-        std::string valStr = std::format("0x{:02X}", static_cast<int>(cpu.GetStatus()));
+        std::string valStr = std::format("0x{:02X}", static_cast<int>(regs.GetStatus()));
         ImGui::TextUnformatted(valStr.c_str());
         ImGui::EndTooltip();
     }

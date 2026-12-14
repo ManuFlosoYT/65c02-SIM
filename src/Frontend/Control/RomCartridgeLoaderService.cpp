@@ -1,15 +1,17 @@
 #include "Frontend/Control/RomCartridgeLoaderService.h"
 #include "Frontend/Control/AppState.h"
 #include "Frontend/Control/CartridgeUtils.h"
+#include "Frontend/Control/SessionController.h"
 #include "Hardware/Core/CartridgeLoader.h"
 #include "Hardware/Core/Console.h"
 #include "Hardware/Core/Logger.h"
 
 namespace Control {
 
-bool LoadBinaryRom(AppState& state, const std::string& path, const std::vector<uint8_t>& data) {
+bool LoadBinaryRom(SessionController& session, const std::string& path, const std::vector<uint8_t>& data) {
+    AppState& state = session.State();
     if (!state.backend) {
-        if (!state.CreateBackend(state.cachedSidSampleRate)) {
+        if (!session.CreateBackend(state.cachedSidSampleRate)) {
             return false;
         }
     }
@@ -25,11 +27,11 @@ bool LoadBinaryRom(AppState& state, const std::string& path, const std::vector<u
 
     if (!success) {
         Core::Logger::Error("Failed to load ROM: {}", errorMsg);
-        state.TriggerBackendError(errorMsg, false);
+        session.TriggerBackendError(errorMsg, false);
         return false;
     }
 
-    Console::Clear();
+    ::Console::Clear();
     state.rom.bin = path;
     state.rom.loaded = true;
     state.rom.symbols.Clear();
@@ -38,9 +40,10 @@ bool LoadBinaryRom(AppState& state, const std::string& path, const std::vector<u
     return true;
 }
 
-bool LoadCartridge(AppState& state, const std::string& path, const std::vector<uint8_t>& data) {
+bool LoadCartridge(SessionController& session, const std::string& path, const std::vector<uint8_t>& data) {
+    AppState& state = session.State();
     if (!state.backend) {
-        if (!state.CreateBackend(state.cachedSidSampleRate)) {
+        if (!session.CreateBackend(state.cachedSidSampleRate)) {
             return false;
         }
     }
@@ -56,14 +59,14 @@ bool LoadCartridge(AppState& state, const std::string& path, const std::vector<u
 
     if (!loaded) {
         Core::Logger::Error("Failed to load cartridge: {}", errorMsg);
-        state.TriggerBackendError(errorMsg, false);
+        session.TriggerBackendError(errorMsg, false);
         return false;
     }
 
     Control::ApplyCartridgeConfig(state, cart);
     if (!state.backend->InitFromMemory(cart.romData, cart.romFileName, errorMsg)) {
         Core::Logger::Error("Failed to init cartridge ROM: {}", errorMsg);
-        state.TriggerBackendError(errorMsg, false);
+        session.TriggerBackendError(errorMsg, false);
         return false;
     }
 

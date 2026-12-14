@@ -1,17 +1,18 @@
 #pragma once
 
-#include "Frontend/Control/AppState.h"
 #include <filesystem>
 
 namespace Control {
+
+struct AppState;
 
 class ConfigManager {
 public:
     static void Init(AppState& state);
     static bool Load(AppState& state);
     static bool Save(const AppState& state);
-    static void CheckAutoReload(AppState& state);
-    static std::filesystem::path GetConfigPath();
+    [[nodiscard]] static bool CheckAutoReload(AppState& state);
+    [[nodiscard]] static std::filesystem::path GetConfigPath();
 };
 
 }  // namespace Control

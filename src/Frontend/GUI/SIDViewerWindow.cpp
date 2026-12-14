@@ -1,22 +1,18 @@
 #include "Frontend/GUI/SIDViewerWindow.h"
-#include "Frontend/GUI/SIDAudioAnalyzer.h"
+
+#include <imgui.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <complex>
 #include <format>
-#include <numbers>
-#include <random>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "Frontend/GUI/MIDI/MIDIWorkspaceWindow.h"
+#include "Frontend/Control/AppState.h"
 #include "Frontend/GUI/Style/Style.h"
-#include "Hardware/Audio/SIDWaveTables.h"
 
 using namespace Control;
 using namespace Core;
@@ -24,13 +20,26 @@ using namespace Hardware;
 
 namespace GUI {
 
-static constexpr std::array<ImU32, 3> VOICE_COLORS = {
+namespace {
+
+constexpr std::array<ImU32, 3> VOICE_COLORS = {
     IM_COL32(79, 195, 247, 240),
     IM_COL32(255, 183, 77, 240),
     IM_COL32(240, 98, 146, 240)
 };
 
-static void DrawMuteSoloButtons(Hardware::SID& sid, int voiceIndex) {
+struct SpectrumBarStyle {
+    float barHeight = 14.0F;
+    float verticalPad = 1.0F;
+    float minBarHeight = 1.5F;
+    float minPeakHeight = 1.0F;
+    float peakLineThickness = 1.0F;
+    int peakLineAlpha = 200;
+    bool drawBorder = false;
+    float dummyExtraHeight = 0.0F;
+};
+
+void DrawMuteSoloButtons(Hardware::SID& sid, int voiceIndex) {
     ImGui::PushID(voiceIndex);
     bool isMuted = sid.IsVoiceMuted(voiceIndex);
     bool isSolo = sid.IsVoiceSolo(voiceIndex);
@@ -85,116 +94,7 @@ static void DrawMuteSoloButtons(Hardware::SID& sid, int voiceIndex) {
     ImGui::PopID();
 }
 
-static void DrawVoiceWaveform(Hardware::SID& sid, int voiceIndex, double sid_time, bool should_update, bool phase_trigger) {
-    const auto& voice = sid.GetVoice(voiceIndex);
-
-    ImGui::BeginGroup();
-    ImGui::TextColored(ImColor(VOICE_COLORS.at(voiceIndex)).Value, "V%d", voiceIndex + 1);
-    ImGui::SameLine(0.0F, 4.0F);
-    DrawMuteSoloButtons(sid, voiceIndex);
-
-    constexpr size_t WAVE_POINTS = 80;
-    static std::array<std::array<float, WAVE_POINTS>, 3> noise_buffer{};
-    static bool initialized = false;
-    static std::mt19937 randomGenerator{std::random_device{}()};
-    static std::uniform_real_distribution<float> dist(-1.0F, 1.0F);
-
-    if (!initialized) {
-        for (size_t voiceIdx = 0; voiceIdx < 3; voiceIdx++) {
-            for (size_t nIdx = 0; nIdx < WAVE_POINTS; nIdx++) {
-                noise_buffer.at(voiceIdx).at(nIdx) = dist(randomGenerator);
-            }
-        }
-        initialized = true;
-    }
-
-    std::array<float, WAVE_POINTS> points{};
-    double time = sid_time;
-    float speed = 2.0F;
-    float freqScale = 1.0F + (static_cast<float>(voice.frequency) / 4000.0F);
-    auto envLevel = static_cast<float>(voice.env.level) / 255.0F;
-
-    for (size_t nIdx = 0; nIdx < WAVE_POINTS; nIdx++) {
-        float timeRatio = static_cast<float>(nIdx) / static_cast<float>(WAVE_POINTS - 1);
-        float phaseOffset = phase_trigger ? 0.0F : static_cast<float>(time * speed * freqScale);
-        float phase = (timeRatio * freqScale) - phaseOffset;
-        phase -= std::floor(phase);
-
-        float val = 0.0F;
-        if (voice.frequency > 0 && envLevel > 0.0F && (voice.control & 0x08) == 0) {
-            uint8_t waveControl = (voice.control >> 4) & 0x0F;
-            bool noiseOn = (waveControl & 0x08) != 0;
-            bool pulseOn = (waveControl & 0x04) != 0;
-            bool sawOn = (waveControl & 0x02) != 0;
-            bool triOn = (waveControl & 0x01) != 0;
-
-            if (waveControl == 0) {
-                val = 0.0F;
-            } else if (noiseOn) {
-                if (should_update) {
-                    noise_buffer.at(static_cast<size_t>(voiceIndex)).at(nIdx) = dist(randomGenerator);
-                }
-                if (sid.GetModel() == SIDModel::MOS6581 && waveControl != 0x08) {
-                    val = 0.0F;
-                } else {
-                    val = noise_buffer.at(static_cast<size_t>(voiceIndex)).at(nIdx);
-                }
-            } else {
-                auto acc = static_cast<uint32_t>(phase * 16777216.0F) & 0xFFFFFF;
-                auto ix = static_cast<uint16_t>(acc >> 12);
-                uint16_t pulseOutput = (ix >= (voice.pulseWidth & 0xFFF)) ? 0xFFF : 0;
-                uint32_t msb = acc & 0x800000;
-                uint16_t tri = ((acc ^ (msb != 0 ? 0xFFFFFF : 0)) >> 11) & 0xFFF;
-                uint16_t saw = ix;
-                uint16_t out = 0;
-
-                if (sid.GetModel() == SIDModel::MOS6581) {
-                    if (waveControl == 0x01) {
-                        out = tri;
-                    } else if (waveControl == 0x02) {
-                        out = saw;
-                    } else if (waveControl == 0x04) {
-                        out = pulseOutput;
-                    } else if (waveControl == 0x03) {
-                        out = static_cast<uint16_t>(wave6581__ST[ix]) << 4U;
-                    } else if (waveControl == 0x05) {
-                        out = static_cast<uint16_t>((static_cast<uint16_t>(wave6581_P_T[ix]) << 4U) & pulseOutput);
-                    } else if (waveControl == 0x06) {
-                        out = static_cast<uint16_t>((static_cast<uint16_t>(wave6581_PS_[ix]) << 4U) & pulseOutput);
-                    } else if (waveControl == 0x07) {
-                        out = static_cast<uint16_t>((static_cast<uint16_t>(wave6581_PST[ix]) << 4U) & pulseOutput);
-                    }
-                } else {
-                    out = 0xFFF;
-                    if (triOn) {
-                        out &= tri;
-                    }
-                    if (sawOn) {
-                        out &= saw;
-                    }
-                    if (pulseOn) {
-                        out &= pulseOutput;
-                    }
-                }
-
-                val = (static_cast<float>(out) / 2047.5F) - 1.0F;
-            }
-            val *= envLevel;
-        }
-        points.at(nIdx) = val;
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-    ImGui::PushStyleColor(ImGuiCol_PlotLines, ImColor(VOICE_COLORS.at(voiceIndex)).Value);
-    ImGui::BeginChild(ImGui::GetID(voiceIndex), ImVec2(210.0F, 30.0F), 0, ImGuiWindowFlags_NoInputs);
-    ImGui::PlotLines("##Wave", points.data(), static_cast<int>(WAVE_POINTS), 0, nullptr, -1.1F, 1.1F, ImVec2(210.0F, 30.0F));
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-    ImGui::EndGroup();
-}
-
-[[nodiscard]] static std::string GetWaveformText(uint8_t control) {
+[[nodiscard]] std::string GetWaveformText(uint8_t control) {
     std::string wave;
     if ((control & 0x10) != 0) {
         wave += "TRI";
@@ -223,13 +123,13 @@ static void DrawVoiceWaveform(Hardware::SID& sid, int voiceIndex, double sid_tim
     return wave;
 }
 
-static void DrawColoredText(const ImVec4& color, std::string_view text) {
+void DrawColoredText(const ImVec4& color, std::string_view text) {
     ImGui::PushStyleColor(ImGuiCol_Text, color);
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
     ImGui::PopStyleColor();
 }
 
-static void DrawControlBadge(const char* label, bool active) {
+void DrawControlBadge(const char* label, bool active) {
     if (active) {
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentActive);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentActive);
@@ -254,7 +154,7 @@ static void DrawControlBadge(const char* label, bool active) {
     ImGui::PopStyleColor(5);
 }
 
-static void DrawVoiceADSR(const Oscillator& voice, int voiceIndex) {
+void DrawVoiceADSR(const Oscillator& voice, int voiceIndex) {
     const ImVec2 size(240.0F, 26.0F);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 p1 = ImVec2(p0.x + size.x, p0.y + size.y);
@@ -347,7 +247,7 @@ static void DrawVoiceADSR(const Oscillator& voice, int voiceIndex) {
         } else if (voice.env.state == ADSREnvelope::SUSTAIN) {
             drawList->AddLine(ImVec2(x0, y0), ImVec2(x1, yPeak), activeColor, 2.0F);
             drawList->AddLine(ImVec2(x1, yPeak), ImVec2(x2, ySus), activeColor, 2.0F);
-            drawList->AddLine(ImVec2(x2, ySus), ImVec2(curX, ySus), activeColor, 2.0F);
+            drawList->AddLine(ImVec2(x2, ySus), ImVec2(curX, curY), activeColor, 2.0F);
         } else if (voice.env.state == ADSREnvelope::RELEASE) {
             drawList->AddLine(ImVec2(x0, y0), ImVec2(x1, yPeak), activeColor, 2.0F);
             drawList->AddLine(ImVec2(x1, yPeak), ImVec2(x2, ySus), activeColor, 2.0F);
@@ -363,26 +263,211 @@ static void DrawVoiceADSR(const Oscillator& voice, int voiceIndex) {
     ImGui::Dummy(size);
 }
 
-static void DrawVoiceADSRWarning(const Hardware::SID& sid, int voiceIndex, bool enabled) {
+void DrawPianoRoll(const Hardware::SID& sid) {
+    const float fullAvailW = ImGui::GetContentRegionAvail().x;
+    ImGui::TextUnformatted("Piano Roll:");
+
+    static constexpr const char* NOTE_NAMES[12] = {
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+    };
+
+    std::array<int, 3> activeNotes = {-1, -1, -1};
+    for (int v = 0; v < 3; ++v) {
+        ImGui::SameLine(0.0F, 28.0F);
+        const auto& voice = sid.GetVoice(v);
+        if (voice.frequency > 0 && voice.env.level > 0 && (voice.control & 0x08) == 0) {
+            if (const auto note = SIDAudioAnalyzer::FrequencyToMidiNote(voice.frequency)) {
+                activeNotes.at(v) = *note;
+            }
+        }
+        if (activeNotes.at(v) >= 0) {
+            int noteVal = activeNotes.at(v);
+            int nInOct = ((noteVal % 12) + 12) % 12;
+            int oct = (noteVal / 12) - 1;
+            float freqHz = SIDAudioAnalyzer::SidFrequencyToHz(voice.frequency);
+            ImGui::TextColored(ImColor(VOICE_COLORS.at(v)).Value, "V%d: %s%d (%.0fHz)",
+                               v + 1, NOTE_NAMES[nInOct], oct, freqHz);
+        } else {
+            ImGui::TextColored(Theme::TextSecondary, "V%d: ---", v + 1);
+        }
+    }
+
+    constexpr int START_NOTE = 24;
+    constexpr int NUM_WHITE_KEYS = 35;
+    const float totalPianoW = fullAvailW;
+    const float keyStep = totalPianoW / static_cast<float>(NUM_WHITE_KEYS);
+    constexpr float whiteKeyH = 20.0F;
+    const float blackKeyW = std::max(5.0F, std::round(keyStep * 0.58F));
+    constexpr float blackKeyH = 12.0F;
+
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+    static constexpr std::array<int, 12> NOTE_TO_WHITE = {
+        0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6
+    };
+
+    for (int i = 0; i < NUM_WHITE_KEYS; ++i) {
+        float x0 = p0.x + std::round(static_cast<float>(i) * keyStep);
+        float x1 = (i == NUM_WHITE_KEYS - 1) ? (p0.x + totalPianoW)
+                                             : (p0.x + std::round(static_cast<float>(i + 1) * keyStep));
+        drawList->AddRectFilled(ImVec2(x0, p0.y), ImVec2(x1, p0.y + whiteKeyH), IM_COL32(230, 230, 230, 255));
+        drawList->AddRect(ImVec2(x0, p0.y), ImVec2(x1, p0.y + whiteKeyH), IM_COL32(60, 60, 60, 255));
+    }
+
+    for (int oct = 0; oct < 5; ++oct) {
+        int baseW = oct * 7;
+        const std::array<int, 5> blackOffsets = {0, 1, 3, 4, 5};
+        for (int b : blackOffsets) {
+            float kx = p0.x + std::round((static_cast<float>(baseW + b) * keyStep) + (keyStep * 0.68F));
+            ImVec2 kp0(kx, p0.y);
+            ImVec2 kp1(kx + blackKeyW, p0.y + blackKeyH);
+            drawList->AddRectFilled(kp0, kp1, IM_COL32(35, 35, 35, 255));
+        }
+    }
+
+    for (int v = 0; v < 3; ++v) {
+        int note = activeNotes.at(v);
+        if (note < START_NOTE || note >= (START_NOTE + 60)) {
+            continue;
+        }
+        int relNote = note - START_NOTE;
+        int oct = relNote / 12;
+        int nInOct = relNote % 12;
+        int whiteIdx = NOTE_TO_WHITE.at(nInOct);
+
+        if (whiteIdx >= 0) {
+            int keyIdx = (oct * 7) + whiteIdx;
+            float x0 = p0.x + std::round(static_cast<float>(keyIdx) * keyStep);
+            float x1 = (keyIdx == NUM_WHITE_KEYS - 1) ? (p0.x + totalPianoW)
+                                                      : (p0.x + std::round(static_cast<float>(keyIdx + 1) * keyStep));
+            drawList->AddRectFilled(ImVec2(x0, p0.y + blackKeyH), ImVec2(x1, p0.y + whiteKeyH), VOICE_COLORS.at(v));
+        } else {
+            int prevWhite = NOTE_TO_WHITE.at(nInOct - 1);
+            int keyIdx = (oct * 7) + prevWhite;
+            float kx = p0.x + std::round((static_cast<float>(keyIdx) * keyStep) + (keyStep * 0.68F));
+            drawList->AddRectFilled(ImVec2(kx, p0.y), ImVec2(kx + blackKeyW, p0.y + blackKeyH), VOICE_COLORS.at(v));
+        }
+    }
+
+    ImGui::Dummy(ImVec2(totalPianoW, whiteKeyH));
+}
+
+void DrawSpectrumBars(const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,
+                      const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
+                      std::array<float, SIDAudioAnalyzer::NUM_BANDS>& peakHold,
+                      std::array<float, SIDAudioAnalyzer::NUM_BANDS>& peakTimers,
+                      const SpectrumBarStyle& style) {
+    const float availW = ImGui::GetContentRegionAvail().x;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+    SIDAudioAnalyzer::UpdatePeakHold(spectrum, peakHold, peakTimers, ImGui::GetIO().DeltaTime);
+
+    drawList->AddRectFilled(p0, ImVec2(p0.x + availW, p0.y + style.barHeight), ImColor(Theme::Surface));
+    if (style.drawBorder) {
+        drawList->AddRect(p0, ImVec2(p0.x + availW, p0.y + style.barHeight), ImColor(Theme::BorderSubtle));
+    }
+
+    const float barW = (availW - 4.0F) / static_cast<float>(SIDAudioAnalyzer::NUM_BANDS);
+    const float maxH = style.barHeight - (style.verticalPad * 2.0F);
+    for (size_t i = 0; i < SIDAudioAnalyzer::NUM_BANDS; ++i) {
+        float val = spectrum.at(i);
+        float h = (val > 0.01F) ? std::max(style.minBarHeight, val * maxH) : 0.0F;
+        float bx0 = p0.x + 2.0F + (static_cast<float>(i) * barW);
+        float bx1 = bx0 + barW - 1.0F;
+        float by1 = p0.y + style.barHeight - style.verticalPad;
+
+        if (h > 0.0F) {
+            const auto& shares = voiceShares.at(i);
+            float curBottom = by1;
+            float topY = by1 - h;
+            for (size_t v = 0; v < 3; ++v) {
+                float segH = h * shares.at(v);
+                if (segH > 0.0F) {
+                    float nextY = (v == 2) ? topY : std::max(topY, curBottom - segH);
+                    drawList->AddRectFilled(ImVec2(bx0, nextY), ImVec2(bx1, curBottom), VOICE_COLORS.at(v));
+                    curBottom = nextY;
+                }
+            }
+        }
+
+        float peakH = std::clamp(peakHold.at(i) * maxH, 0.0F, maxH);
+        if (peakH > style.minPeakHeight) {
+            float peakY = by1 - peakH;
+            drawList->AddLine(ImVec2(bx0, peakY), ImVec2(bx1, peakY),
+                              IM_COL32(255, 255, 255, style.peakLineAlpha), style.peakLineThickness);
+        }
+    }
+    ImGui::Dummy(ImVec2(availW, style.barHeight + style.dummyExtraHeight));
+}
+
+bool DrawToggleButton(const char* label, bool active) {
+    if (active) {
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentActive);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentActive);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive);
+        ImGui::PushStyleColor(ImGuiCol_Border, Theme::AccentActive);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(Theme::LcdPetroleumBg).Value);
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::BorderSubtle);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::BorderSubtle);
+        ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
+    }
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0F);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0F, 1.5F));
+
+    bool clicked = ImGui::Button(label);
+
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(5);
+    return clicked;
+}
+
+}  // namespace
+
+void SIDViewerPanel::DrawVoiceWaveform(Hardware::SID& sid, int voiceIndex, bool shouldUpdate, bool phaseTrigger) {
+    ImGui::BeginGroup();
+    ImGui::TextColored(ImColor(VOICE_COLORS.at(voiceIndex)).Value, "V%d", voiceIndex + 1);
+    ImGui::SameLine(0.0F, 4.0F);
+    DrawMuteSoloButtons(sid, voiceIndex);
+
+    std::array<float, SIDAudioAnalyzer::WAVE_POINTS> points{};
+    audioAnalyzer_.SynthesizeVoiceWaveform(sid, voiceIndex, sidTime_, shouldUpdate, phaseTrigger, points);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+    ImGui::PushStyleColor(ImGuiCol_PlotLines, ImColor(VOICE_COLORS.at(voiceIndex)).Value);
+    ImGui::BeginChild(ImGui::GetID(voiceIndex), ImVec2(210.0F, 30.0F), 0, ImGuiWindowFlags_NoInputs);
+    ImGui::PlotLines("##Wave", points.data(), static_cast<int>(SIDAudioAnalyzer::WAVE_POINTS),
+                     0, nullptr, -1.1F, 1.1F, ImVec2(210.0F, 30.0F));
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    ImGui::EndGroup();
+}
+
+void SIDViewerPanel::DrawVoiceADSRWarning(const Hardware::SID& sid, int voiceIndex, bool enabled) {
     const auto& voice = sid.GetVoice(voiceIndex);
     const ImVec2 size(24.0F, 26.0F);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-    static std::array<uint64_t, 3> lastBugClock = {0, 0, 0};
-    static std::array<double, 3> bugAlertTime = {-10.0, -10.0, -10.0};
-
     const uint64_t currentBugClock = voice.GetADSRDelayBugClock();
     if (currentBugClock == 0) {
-        lastBugClock.at(voiceIndex) = 0;
-        bugAlertTime.at(voiceIndex) = -10.0;
-    } else if (currentBugClock != lastBugClock.at(voiceIndex)) {
-        lastBugClock.at(voiceIndex) = currentBugClock;
-        bugAlertTime.at(voiceIndex) = ImGui::GetTime();
+        lastBugClock_.at(voiceIndex) = 0;
+        bugAlertTime_.at(voiceIndex) = -10.0;
+    } else if (currentBugClock != lastBugClock_.at(voiceIndex)) {
+        lastBugClock_.at(voiceIndex) = currentBugClock;
+        bugAlertTime_.at(voiceIndex) = ImGui::GetTime();
     }
 
     const double now = ImGui::GetTime();
-    const bool isWarning = enabled && (now - bugAlertTime.at(voiceIndex) < 2.0);
+    const bool isWarning = enabled && (now - bugAlertTime_.at(voiceIndex) < 2.0);
 
     if (isWarning) {
         const bool blinkVisible = (static_cast<int>(now * 4.0) % 2 == 0);
@@ -414,7 +499,7 @@ static void DrawVoiceADSRWarning(const Hardware::SID& sid, int voiceIndex, bool 
     }
 }
 
-static void DrawVoiceParameters(const Hardware::SID& sid, int voiceIndex, bool showADSRWarning) {
+void SIDViewerPanel::DrawVoiceParameters(const Hardware::SID& sid, int voiceIndex, bool showADSRWarning) {
     const auto& voice = sid.GetVoice(voiceIndex);
     const ImVec4 voiceColor = ImColor(VOICE_COLORS.at(voiceIndex)).Value;
 
@@ -474,141 +559,10 @@ static void DrawVoiceParameters(const Hardware::SID& sid, int voiceIndex, bool s
     ImGui::EndGroup();
 }
 
-static void DrawPianoRoll(const Hardware::SID& sid) {
-    const float fullAvailW = ImGui::GetContentRegionAvail().x;
-    ImGui::TextUnformatted("Piano Roll:");
-
-    static constexpr const char* NOTE_NAMES[12] = {
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
-    };
-
-    std::array<int, 3> activeNotes = {-1, -1, -1};
-    for (int v = 0; v < 3; ++v) {
-        ImGui::SameLine(0.0F, 28.0F);
-        const auto& voice = sid.GetVoice(v);
-        if (voice.frequency > 0 && voice.env.level > 0 && (voice.control & 0x08) == 0) {
-            float freqHz = static_cast<float>(voice.frequency) * (1000000.0F / 16777216.0F);
-            if (freqHz >= 16.0F) {
-                activeNotes.at(v) = static_cast<int>(std::round(69.0F + (12.0F * std::log2(freqHz / 440.0F))));
-            }
-        }
-        if (activeNotes.at(v) >= 0) {
-            int noteVal = activeNotes.at(v);
-            int nInOct = ((noteVal % 12) + 12) % 12;
-            int oct = (noteVal / 12) - 1;
-            float freqHz = static_cast<float>(sid.GetVoice(v).frequency) * (1000000.0F / 16777216.0F);
-            ImGui::TextColored(ImColor(VOICE_COLORS.at(v)).Value, "V%d: %s%d (%.0fHz)", v + 1, NOTE_NAMES[nInOct], oct, freqHz);
-        } else {
-            ImGui::TextColored(Theme::TextSecondary, "V%d: ---", v + 1);
-        }
-    }
-
-    constexpr int START_NOTE = 24;
-    constexpr int NUM_WHITE_KEYS = 35;
-    const float totalPianoW = fullAvailW;
-    const float keyStep = totalPianoW / static_cast<float>(NUM_WHITE_KEYS);
-    constexpr float whiteKeyH = 20.0F;
-    const float blackKeyW = std::max(5.0F, std::round(keyStep * 0.58F));
-    constexpr float blackKeyH = 12.0F;
-
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-
-    static constexpr std::array<int, 12> NOTE_TO_WHITE = {
-        0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6
-    };
-
-    for (int i = 0; i < NUM_WHITE_KEYS; ++i) {
-        float x0 = p0.x + std::round(static_cast<float>(i) * keyStep);
-        float x1 = (i == NUM_WHITE_KEYS - 1) ? (p0.x + totalPianoW) : (p0.x + std::round(static_cast<float>(i + 1) * keyStep));
-        drawList->AddRectFilled(ImVec2(x0, p0.y), ImVec2(x1, p0.y + whiteKeyH), IM_COL32(230, 230, 230, 255));
-        drawList->AddRect(ImVec2(x0, p0.y), ImVec2(x1, p0.y + whiteKeyH), IM_COL32(60, 60, 60, 255));
-    }
-
-    for (int oct = 0; oct < 5; ++oct) {
-        int baseW = oct * 7;
-        const std::array<int, 5> blackOffsets = {0, 1, 3, 4, 5};
-        for (int b : blackOffsets) {
-            float kx = p0.x + std::round((static_cast<float>(baseW + b) * keyStep) + (keyStep * 0.68F));
-            ImVec2 kp0(kx, p0.y);
-            ImVec2 kp1(kx + blackKeyW, p0.y + blackKeyH);
-            drawList->AddRectFilled(kp0, kp1, IM_COL32(35, 35, 35, 255));
-        }
-    }
-
-    for (int v = 0; v < 3; ++v) {
-        int note = activeNotes.at(v);
-        if (note < START_NOTE || note >= (START_NOTE + 60)) {
-            continue;
-        }
-        int relNote = note - START_NOTE;
-        int oct = relNote / 12;
-        int nInOct = relNote % 12;
-        int whiteIdx = NOTE_TO_WHITE.at(nInOct);
-
-        if (whiteIdx >= 0) {
-            int keyIdx = (oct * 7) + whiteIdx;
-            float x0 = p0.x + std::round(static_cast<float>(keyIdx) * keyStep);
-            float x1 = (keyIdx == NUM_WHITE_KEYS - 1) ? (p0.x + totalPianoW) : (p0.x + std::round(static_cast<float>(keyIdx + 1) * keyStep));
-            drawList->AddRectFilled(ImVec2(x0, p0.y + blackKeyH), ImVec2(x1, p0.y + whiteKeyH), VOICE_COLORS.at(v));
-        } else {
-            int prevWhite = NOTE_TO_WHITE.at(nInOct - 1);
-            int keyIdx = (oct * 7) + prevWhite;
-            float kx = p0.x + std::round((static_cast<float>(keyIdx) * keyStep) + (keyStep * 0.68F));
-            drawList->AddRectFilled(ImVec2(kx, p0.y), ImVec2(kx + blackKeyW, p0.y + blackKeyH), VOICE_COLORS.at(v));
-        }
-    }
-
-    ImGui::Dummy(ImVec2(totalPianoW, whiteKeyH));
-}
-
-static void DrawCompactSpectrum(const std::array<float, 32>& spectrum,
-                                const std::array<std::array<float, 3>, 32>& voiceShares) {
-    const float availW = ImGui::GetContentRegionAvail().x;
-    constexpr float barH = 14.0F;
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-
-    static std::array<float, 32> compactPeakHold{};
-    static std::array<float, 32> compactPeakTimers{};
-    SIDAudioAnalyzer::UpdatePeakHold(spectrum, compactPeakHold, compactPeakTimers, ImGui::GetIO().DeltaTime);
-
-    drawList->AddRectFilled(p0, ImVec2(p0.x + availW, p0.y + barH), ImColor(Theme::Surface));
-    const float barW = (availW - 4.0F) / 32.0F;
-    const float maxH = barH - 2.0F;
-    for (size_t i = 0; i < 32; ++i) {
-        float val = spectrum.at(i);
-        float h = (val > 0.01F) ? std::max(1.5F, val * maxH) : 0.0F;
-        float bx0 = p0.x + 2.0F + (static_cast<float>(i) * barW);
-        float bx1 = bx0 + barW - 1.0F;
-        float by1 = p0.y + barH - 1.0F;
-
-        if (h > 0.0F) {
-            const auto& shares = voiceShares.at(i);
-            float curBottom = by1;
-            float topY = by1 - h;
-            for (size_t v = 0; v < 3; ++v) {
-                float segH = h * shares.at(v);
-                if (segH > 0.0F) {
-                    float nextY = (v == 2) ? topY : std::max(topY, curBottom - segH);
-                    drawList->AddRectFilled(ImVec2(bx0, nextY), ImVec2(bx1, curBottom), VOICE_COLORS.at(v));
-                    curBottom = nextY;
-                }
-            }
-        }
-
-        float peakH = std::clamp(compactPeakHold.at(i) * maxH, 0.0F, maxH);
-        if (peakH > 1.0F) {
-            float peakY = by1 - peakH;
-            drawList->AddLine(ImVec2(bx0, peakY), ImVec2(bx1, peakY), IM_COL32(255, 255, 255, 200), 1.0F);
-        }
-    }
-    ImGui::Dummy(ImVec2(availW, barH));
-}
-
-static void DrawFullSpectrogramTab(Hardware::SID& sid, const std::array<float, 32>& spectrum,
-                                   const std::array<std::array<float, 3>, 32>& voiceShares,
-                                   bool should_update) {
+void SIDViewerPanel::DrawFullSpectrogramTab(Hardware::SID& sid,
+                                            const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,
+                                            const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
+                                            bool shouldUpdate) {
     ImGui::PushID("FullSpectrogramTab");
     ImGui::TextUnformatted("Mute/Solo:");
     for (int v = 0; v < 3; ++v) {
@@ -621,78 +575,42 @@ static void DrawFullSpectrogramTab(Hardware::SID& sid, const std::array<float, 3
     ImGui::Separator();
 
     ImGui::TextUnformatted("Frequency Spectrum:");
-    const float availW = ImGui::GetContentRegionAvail().x;
-    const float barHeight = 42.0F;
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-
-    static std::array<float, 32> fullPeakHold{};
-    static std::array<float, 32> fullPeakTimers{};
-    SIDAudioAnalyzer::UpdatePeakHold(spectrum, fullPeakHold, fullPeakTimers, ImGui::GetIO().DeltaTime);
-
-    drawList->AddRectFilled(p0, ImVec2(p0.x + availW, p0.y + barHeight), ImColor(Theme::Surface));
-    drawList->AddRect(p0, ImVec2(p0.x + availW, p0.y + barHeight), ImColor(Theme::BorderSubtle));
-
-    const float barWidth = (availW - 4.0F) / 32.0F;
-    const float maxBarH = barHeight - 6.0F;
-    for (size_t i = 0; i < 32; ++i) {
-        float val = spectrum.at(i);
-        float h = (val > 0.01F) ? std::max(2.0F, val * maxBarH) : 0.0F;
-        float bx0 = p0.x + 2.0F + (static_cast<float>(i) * barWidth);
-        float bx1 = bx0 + barWidth - 1.0F;
-        float by1 = p0.y + barHeight - 3.0F;
-
-        if (h > 0.0F) {
-            const auto& shares = voiceShares.at(i);
-            float curBottom = by1;
-            float topY = by1 - h;
-            for (size_t v = 0; v < 3; ++v) {
-                float segH = h * shares.at(v);
-                if (segH > 0.0F) {
-                    float nextY = (v == 2) ? topY : std::max(topY, curBottom - segH);
-                    drawList->AddRectFilled(ImVec2(bx0, nextY), ImVec2(bx1, curBottom), VOICE_COLORS.at(v));
-                    curBottom = nextY;
-                }
-            }
-        }
-
-        float peakH = std::clamp(fullPeakHold.at(i) * maxBarH, 0.0F, maxBarH);
-        if (peakH > 1.5F) {
-            float peakY = by1 - peakH;
-            drawList->AddLine(ImVec2(bx0, peakY), ImVec2(bx1, peakY), IM_COL32(255, 255, 255, 210), 1.5F);
-        }
-    }
-    ImGui::Dummy(ImVec2(availW, barHeight + 4.0F));
+    constexpr SpectrumBarStyle fullStyle{
+        .barHeight = 42.0F,
+        .verticalPad = 3.0F,
+        .minBarHeight = 2.0F,
+        .minPeakHeight = 1.5F,
+        .peakLineThickness = 1.5F,
+        .peakLineAlpha = 210,
+        .drawBorder = true,
+        .dummyExtraHeight = 4.0F,
+    };
+    DrawSpectrumBars(spectrum, voiceShares, fullPeakHold_, fullPeakTimers_, fullStyle);
 
     ImGui::TextUnformatted("Waterfall Spectrogram (Time vs Freq):");
-    struct WaterfallCell {
-        float val = 0.0F;
-        std::array<float, 3> voiceShares{1.0F / 3.0F, 1.0F / 3.0F, 1.0F / 3.0F};
-    };
-    constexpr int WATERFALL_COLS = 32;
-    constexpr int WATERFALL_ROWS = 28;
-    static std::array<std::array<WaterfallCell, WATERFALL_COLS>, WATERFALL_ROWS> waterfallGrid{};
-    if (should_update) {
-        for (int r = WATERFALL_ROWS - 1; r > 0; --r) {
-            waterfallGrid.at(r) = waterfallGrid.at(r - 1);
+    if (shouldUpdate) {
+        for (int r = kWaterfallRows - 1; r > 0; --r) {
+            waterfallGrid_.at(r) = waterfallGrid_.at(r - 1);
         }
-        for (size_t c = 0; c < WATERFALL_COLS; ++c) {
-            waterfallGrid.at(0).at(c) = {spectrum.at(c), voiceShares.at(c)};
+        for (size_t c = 0; c < kWaterfallCols; ++c) {
+            waterfallGrid_.at(0).at(c) = {spectrum.at(c), voiceShares.at(c)};
         }
     }
 
+    const float availW = ImGui::GetContentRegionAvail().x;
     const ImVec2 wp0 = ImGui::GetCursorScreenPos();
     const float availH = ImGui::GetContentRegionAvail().y;
     const float totalWaterfallH = std::max(60.0F, availH - 4.0F);
-    const float cellW = availW / static_cast<float>(WATERFALL_COLS);
-    const float cellH = totalWaterfallH / static_cast<float>(WATERFALL_ROWS);
+    const float cellW = availW / static_cast<float>(kWaterfallCols);
+    const float cellH = totalWaterfallH / static_cast<float>(kWaterfallRows);
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
 
     drawList->AddRectFilled(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), ImColor(Theme::Surface));
     drawList->AddRect(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), ImColor(Theme::BorderSubtle));
 
-    for (int r = 0; r < WATERFALL_ROWS; ++r) {
-        for (size_t c = 0; c < WATERFALL_COLS; ++c) {
-            const auto& cell = waterfallGrid.at(r).at(c);
+    for (int r = 0; r < kWaterfallRows; ++r) {
+        for (size_t c = 0; c < kWaterfallCols; ++c) {
+            const auto& cell = waterfallGrid_.at(r).at(c);
             float val = cell.val;
             float cx0 = wp0.x + (static_cast<float>(c) * cellW);
             float cy0 = wp0.y + (static_cast<float>(r) * cellH);
@@ -722,34 +640,7 @@ static void DrawFullSpectrogramTab(Hardware::SID& sid, const std::array<float, 3
     ImGui::PopID();
 }
 
-static bool DrawToggleButton(const char* label, bool active) {
-    if (active) {
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentActive);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentActive);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive);
-        ImGui::PushStyleColor(ImGuiCol_Border, Theme::AccentActive);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(Theme::LcdPetroleumBg).Value);
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::BorderSubtle);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::BorderSubtle);
-        ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
-        ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
-    }
-
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0F);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0F, 1.5F));
-
-    bool clicked = ImGui::Button(label);
-
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(5);
-    return clicked;
-}
-
-static void DrawFilterAndRegistersTab(Hardware::SID& sid, bool should_update) {
-    (void)should_update;
+void SIDViewerPanel::DrawFilterAndRegistersTab(Hardware::SID& sid) {
     ImGui::PushID("FilterAndRegistersTab");
 
     const uint8_t reg15 = sid.GetRegister(0x15);
@@ -869,8 +760,7 @@ static void DrawFilterAndRegistersTab(Hardware::SID& sid, bool should_update) {
     ImGui::Separator();
     ImGui::Spacing();
 
-    static bool autoScroll = true;
-    ImGui::Checkbox("Auto-scroll", &autoScroll);
+    ImGui::Checkbox("Auto-scroll", &autoScroll_);
     ImGui::SameLine(0.0F, 12.0F);
     if (ImGui::Button("Clear")) {
         sid.ClearTrackerLog();
@@ -932,11 +822,9 @@ static void DrawFilterAndRegistersTab(Hardware::SID& sid, bool should_update) {
 
                     ImGui::TableNextColumn();
                     if (freqChanged) {
-                        const double hz = static_cast<double>(freq) * (1000000.0 / 16777216.0);
-                        if (freq > 0 && hz >= 16.0) {
-                            const int midiNote = static_cast<int>(std::round(69.0 + (12.0 * std::log2(hz / 440.0))));
-                            const int nInOct = ((midiNote % 12) + 12) % 12;
-                            const int oct = (midiNote / 12) - 1;
+                        if (const auto midiNote = SIDAudioAnalyzer::FrequencyToMidiNote(freq)) {
+                            const int nInOct = ((*midiNote % 12) + 12) % 12;
+                            const int oct = (*midiNote / 12) - 1;
                             DrawColoredText(voiceCol,
                                             std::format("{}{}", TRACKER_NOTE_NAMES.at(static_cast<size_t>(nInOct)), oct));
                         } else {
@@ -1035,12 +923,11 @@ static void DrawFilterAndRegistersTab(Hardware::SID& sid, bool should_update) {
             }
         }
 
-        static size_t lastFrameCount = 0;
-        if (autoScroll && !frames.empty() &&
-            (frames.size() > lastFrameCount || ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
+        if (autoScroll_ && !frames.empty() &&
+            (frames.size() > lastFrameCount_ || ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
             ImGui::SetScrollHereY(1.0F);
         }
-        lastFrameCount = frames.size();
+        lastFrameCount_ = frames.size();
 
         ImGui::EndTable();
     }
@@ -1048,14 +935,13 @@ static void DrawFilterAndRegistersTab(Hardware::SID& sid, bool should_update) {
     ImGui::PopID();
 }
 
-static void DrawSIDViewerContent(AppState& state, double sid_time, bool should_update) {
+void SIDViewerPanel::DrawContent(AppState& state, bool shouldUpdate) {
     if (!state.backend) {
         return;
     }
-    std::array<float, 32> spectrum{};
-    std::array<std::array<float, 3>, 32> voiceShares{};
-    static SIDAudioAnalyzer audioAnalyzer;
-    audioAnalyzer.ProcessFFT(state.backend->GetSID(), spectrum, voiceShares, should_update);
+    std::array<float, SIDAudioAnalyzer::NUM_BANDS> spectrum{};
+    std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS> voiceShares{};
+    audioAnalyzer_.ProcessFFT(state.backend->GetSID(), spectrum, voiceShares, shouldUpdate);
 
     bool trackerTabActive = false;
     if (ImGui::BeginTabBar("SIDViewerTabs")) {
@@ -1066,7 +952,7 @@ static void DrawSIDViewerContent(AppState& state, double sid_time, bool should_u
                     ImGui::Separator();
                 }
 
-                DrawVoiceWaveform(state.backend->GetSID(), voiceIndex, sid_time, should_update, state.emulation.sidPhaseTrigger);
+                DrawVoiceWaveform(state.backend->GetSID(), voiceIndex, shouldUpdate, state.emulation.sidPhaseTrigger);
                 ImGui::SameLine(0.0F, 28.0F);
                 DrawVoiceParameters(state.backend->GetSID(), voiceIndex, state.emulation.sidADSRWarning);
 
@@ -1076,19 +962,29 @@ static void DrawSIDViewerContent(AppState& state, double sid_time, bool should_u
             ImGui::Separator();
             DrawPianoRoll(state.backend->GetSID());
             ImGui::Spacing();
-            DrawCompactSpectrum(spectrum, voiceShares);
+            constexpr SpectrumBarStyle compactStyle{
+                .barHeight = 14.0F,
+                .verticalPad = 1.0F,
+                .minBarHeight = 1.5F,
+                .minPeakHeight = 1.0F,
+                .peakLineThickness = 1.0F,
+                .peakLineAlpha = 200,
+                .drawBorder = false,
+                .dummyExtraHeight = 0.0F,
+            };
+            DrawSpectrumBars(spectrum, voiceShares, compactPeakHold_, compactPeakTimers_, compactStyle);
 
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("FFT Spectrogram")) {
-            DrawFullSpectrogramTab(state.backend->GetSID(), spectrum, voiceShares, should_update);
+            DrawFullSpectrogramTab(state.backend->GetSID(), spectrum, voiceShares, shouldUpdate);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Filter & Registers")) {
             trackerTabActive = true;
-            DrawFilterAndRegistersTab(state.backend->GetSID(), should_update);
+            DrawFilterAndRegistersTab(state.backend->GetSID());
             ImGui::EndTabItem();
         }
 
@@ -1097,10 +993,11 @@ static void DrawSIDViewerContent(AppState& state, double sid_time, bool should_u
     state.backend->GetSID().SetTrackerLoggingEnabled(trackerTabActive);
 }
 
-void DrawSIDViewerWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
+void SIDViewerPanel::Draw(AppState& state, bool midiAudioActive, const WindowSlot& slot) {
     ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0F * state.render.uiScale, 2.0F * state.render.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(10.0F * state.render.uiScale, 2.0F * state.render.uiScale));
     ImGui::Begin("SID Viewer", nullptr, slot.flags | ImGuiWindowFlags_NoMove);
 
     state.render.sidWindowPos[0] = ImGui::GetWindowPos().x;
@@ -1108,15 +1005,13 @@ void DrawSIDViewerWindow(Control::AppState& state, const GUI::WindowSlot& slot) 
     state.render.sidWindowSize[0] = ImGui::GetWindowSize().x;
     state.render.sidWindowSize[1] = ImGui::GetWindowSize().y;
 
-    static double sid_time = 0.0;
-    const bool midiActive = (state.ide.open && state.ide.mode == Control::IDEMode::MIDI && GUI::IsMIDIAudioActive());
     const bool isRunningAndUnpaused = state.backend && state.backend->IsRunning() && !state.backend->IsPaused();
-    if (isRunningAndUnpaused || midiActive) {
-        sid_time += ImGui::GetIO().DeltaTime;
+    const bool shouldUpdate = isRunningAndUnpaused || midiAudioActive;
+    if (shouldUpdate) {
+        sidTime_ += ImGui::GetIO().DeltaTime;
     }
 
-    bool should_update = isRunningAndUnpaused || midiActive;
-    DrawSIDViewerContent(state, sid_time, should_update);
+    DrawContent(state, shouldUpdate);
 
     ImGui::End();
     ImGui::PopStyleVar();

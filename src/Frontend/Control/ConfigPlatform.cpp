@@ -1,10 +1,11 @@
 #include "Frontend/Control/ConfigPlatform.h"
+#include "Backend/IEmulatorBackend.h"
 
 namespace Control {
 
-void DesktopConfigPlatform::SetAutoReload(AppState& state, bool enabled) {
-    if (state.backend) {
-        state.backend->SetAutoReload(enabled);
+void DesktopConfigPlatform::SetAutoReload(Backend::IEmulatorBackend* backend, bool enabled) {
+    if (backend != nullptr) {
+        backend->SetAutoReload(enabled);
     }
 }
 

@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "Frontend/FFmpegEncoder.h"
 #include "Frontend/FFmpegRuntime.h"
 #include "Hardware/Core/Logger.h"
@@ -433,4 +432,3 @@ void FFmpegEncoder::Finalize() {
 
     if (audioFifo != nullptr) { av.av_audio_fifo_free(audioFifo); audioFifo = nullptr; }
 }
-#endif

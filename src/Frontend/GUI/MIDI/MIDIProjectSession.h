@@ -2,60 +2,62 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
-#include <array>
 #include "Frontend/GUI/MIDI/MIDIFile.h"
-
-namespace Control {
-struct AppState;
-}
+#include "Hardware/Audio/SID.h"
 
 namespace GUI::MIDI {
-class MIDIAudioEngine;
 
 class MIDIProjectSession {
 public:
     static constexpr std::size_t MAX_UNDO_STATES = 32;
+    using LoopRegionCallback = std::function<void(double startBeats, double endBeats)>;
 
     MIDIProjectSession() = default;
 
+    void SetLoopRegionCallback(LoopRegionCallback callback) { onLoopRegionChanged_ = std::move(callback); }
+
     void PushUndoState();
-    void PerformUndo(Control::AppState& state, MIDIAudioEngine& audioEngine);
-    void PerformRedo(Control::AppState& state, MIDIAudioEngine& audioEngine);
+    void PerformUndo(Hardware::SIDModel chipModel);
+    void PerformRedo(Hardware::SIDModel chipModel);
 
     void CopySelectedNotes();
-    void PasteNotes(Control::AppState& state, MIDIAudioEngine& audioEngine);
-    void DeleteSelectedNotes(Control::AppState& state, MIDIAudioEngine& audioEngine);
+    void PasteNotes(double playheadBeats, Hardware::SIDModel chipModel);
+    void DeleteSelectedNotes(Hardware::SIDModel chipModel);
 
-    void AddTrack(Control::AppState& state, MIDIAudioEngine& audioEngine);
-    void RemoveTrack(Control::AppState& state, MIDIAudioEngine& audioEngine);
-    void ClearTrackNotes(std::size_t trackIdx, Control::AppState& state, MIDIAudioEngine& audioEngine);
-    void SetMainTrack(std::size_t trackIdx, Control::AppState& state, MIDIAudioEngine& audioEngine);
+    void AddTrack(Hardware::SIDModel chipModel);
+    void RemoveTrack(Hardware::SIDModel chipModel);
+    void ClearTrackNotes(std::size_t trackIdx, Hardware::SIDModel chipModel);
+    void SetMainTrack(std::size_t trackIdx, Hardware::SIDModel chipModel);
 
-    void RecomputeAllocation(Control::AppState& state, MIDIAudioEngine& audioEngine);
+    double RecomputeAllocation(Hardware::SIDModel chipModel);
 
-    void InitDefaultProject(Control::AppState& state, MIDIAudioEngine& audioEngine);
-    bool LoadFromFile(const std::string& filePath, Control::AppState& state, MIDIAudioEngine& audioEngine);
+    void InitDefaultProject(Hardware::SIDModel chipModel);
+    bool LoadFromFile(const std::string& filePath, Hardware::SIDModel chipModel);
+    bool LoadFromBytes(const std::vector<std::uint8_t>& data, const std::string& displayName,
+                       Hardware::SIDModel chipModel);
     bool SaveToFile(const std::string& filePath);
 
-    [[nodiscard]] MIDIProject& GetProject() { return project_; }
-    [[nodiscard]] const MIDIProject& GetProject() const { return project_; }
+    [[nodiscard]] MIDIProject& GetProject() noexcept { return project_; }
+    [[nodiscard]] const MIDIProject& GetProject() const noexcept { return project_; }
 
-    [[nodiscard]] std::size_t GetSelectedTrackIndex() const { return selectedTrackIndex_; }
-    void SetSelectedTrackIndex(std::size_t idx) { selectedTrackIndex_ = idx; }
+    [[nodiscard]] std::size_t GetSelectedTrackIndex() const noexcept { return selectedTrackIndex_; }
+    void SetSelectedTrackIndex(std::size_t idx) noexcept { selectedTrackIndex_ = idx; }
 
-    [[nodiscard]] const std::vector<MIDINote>& GetCopiedNotes() const { return copiedNotes_; }
-    [[nodiscard]] bool CanUndo() const { return !undoStack_.empty(); }
-    [[nodiscard]] bool CanRedo() const { return !redoStack_.empty(); }
+    [[nodiscard]] const std::vector<MIDINote>& GetCopiedNotes() const noexcept { return copiedNotes_; }
+    [[nodiscard]] bool CanUndo() const noexcept { return !undoStack_.empty(); }
+    [[nodiscard]] bool CanRedo() const noexcept { return !redoStack_.empty(); }
 
-    [[nodiscard]] const std::string& GetStatusLog() const { return statusLog_; }
+    [[nodiscard]] const std::string& GetStatusLog() const noexcept { return statusLog_; }
     void SetStatusLog(std::string log) { statusLog_ = std::move(log); }
 
-    [[nodiscard]] std::array<char, 128>& GetTrackNameBuf() { return trackNameBuf_; }
-    [[nodiscard]] std::size_t& GetLastSyncedTrackIdx() { return lastSyncedTrackIdx_; }
+    [[nodiscard]] std::uint64_t GetProjectRevision() const noexcept { return projectRevision_; }
 
 private:
+    void ApplyLoadedProject(MIDIProject loaded, const std::string& displayName, Hardware::SIDModel chipModel);
+
     MIDIProject project_;
     std::size_t selectedTrackIndex_ = 0;
 
@@ -63,8 +65,8 @@ private:
     std::vector<MIDIProject> redoStack_;
     std::vector<MIDINote> copiedNotes_;
 
-    std::array<char, 128> trackNameBuf_{};
-    std::size_t lastSyncedTrackIdx_ = 999999;
+    LoopRegionCallback onLoopRegionChanged_;
+    std::uint64_t projectRevision_ = 0;
 
     std::string statusLog_ = "Ready — Click Piano Roll to place & audition SID notes.";
 };

@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "LinkerScriptGenerator.h"
 #include <algorithm>
 #include <array>
@@ -67,6 +66,8 @@ CompilerFrontend::HardwareRequirements LinkerScriptGenerator::DetectHardwareRequ
     CompilerFrontend::HardwareRequirements hw;
     hw.gpu = cleanCode.find("--gpu") != std::string::npos || cleanCode.find("GPU.h") != std::string::npos ||
              cleanCode.find("Mouse.h") != std::string::npos ||
+             cleanCode.find("Font5x5.h") != std::string::npos ||
+             cleanCode.find("Font3x5.h") != std::string::npos ||
              cleanCode.find("--double-buffer") != std::string::npos ||
              cleanCode.find("GPUDoubleBuffer.h") != std::string::npos;
     hw.sid = cleanCode.find("--sid") != std::string::npos || cleanCode.find("SID.h") != std::string::npos;
@@ -357,5 +358,3 @@ std::string LinkerScriptGenerator::GenerateAppLinkerScript(const AppLinkerOption
 
     return ld;
 }
-
-#endif

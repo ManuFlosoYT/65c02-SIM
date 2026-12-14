@@ -1,15 +1,13 @@
 #pragma once
 
-#include <cstdint>
+#include <TextEditor.h>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
-#include <optional>
-#include <TextEditor.h>
 
-#ifndef TARGET_WASM
 #include "Frontend/Compiler/CompilerFrontend.h"
-#endif
 
 namespace Control {
 struct AppState;
@@ -27,32 +25,41 @@ struct IDETab {
     bool requestSelect = false;
 };
 
-class IDEDocumentController {
+class IDEDocumentStore {
 public:
-    static std::vector<IDETab>& GetTabs();
-    static size_t& GetActiveTabIndex();
-    static uint32_t& GetNextTabId();
+    [[nodiscard]] std::vector<IDETab>& Tabs() noexcept { return tabs_; }
+    [[nodiscard]] const std::vector<IDETab>& Tabs() const noexcept { return tabs_; }
+    [[nodiscard]] size_t ActiveTabIndex() const noexcept { return activeTabIndex_; }
+    void SetActiveTabIndex(size_t index) noexcept { activeTabIndex_ = index; }
 
-    static void InitTabs(Control::AppState& state);
-    static void UpdateActiveTabLanguageDefinition(Control::AppState& state);
-    static void OpenLibInTab(const std::string& lib);
-    static void InsertIncludeInActiveTab(Control::AppState& state, const std::string& lib);
+    [[nodiscard]] IDETab* ActiveEditableTab() noexcept;
+    [[nodiscard]] const IDETab* ActiveEditableTab() const noexcept;
+    [[nodiscard]] bool CanSaveActiveTab() const noexcept;
+    [[nodiscard]] bool CanCompileActiveTab() const noexcept;
+
+    void InitTabs(Control::AppState& state);
+    void UpdateActiveTabLanguageDefinition(const Control::AppState& state);
+    void OpenLibInTab(const std::string& lib);
+    void InsertIncludeInActiveTab(Control::AppState& state, const std::string& lib);
+
+    void OpenDocument(Control::AppState& state, const std::string& filePath, const std::string& content);
+    bool SaveActiveDocument(Control::AppState& state, const std::string& filePath);
+    void CreateNewTab(Control::AppState& state);
+    void CloseTab(size_t index, Control::AppState& state);
+
+    [[nodiscard]] std::optional<size_t> FindTabForDiagnostic(const CompilerFrontend::Diagnostic& diag) const;
+    void ApplyDiagnosticsToTabs(const std::vector<CompilerFrontend::Diagnostic>& diags);
+    void JumpToDiagnostic(const CompilerFrontend::Diagnostic& diag);
+
     static std::string GetSanitizedTabCode(IDETab& tab);
     static TextEditor::LanguageDefinition GetMOSLanguageDefinition();
     static void SetEditorText(TextEditor& editor, const std::string& text);
 
-    static void OpenDocument(Control::AppState& state, const std::string& filePath, const std::string& content);
-    static bool SaveActiveDocument(Control::AppState& state, const std::string& filePath);
-    static void CreateNewTab(Control::AppState& state);
-    static void CloseTab(size_t index, Control::AppState& state);
-
-#ifndef TARGET_WASM
-    static std::vector<CompilerFrontend::Diagnostic>& GetLastDiagnostics();
-    static std::optional<size_t> FindTabForDiagnostic(const CompilerFrontend::Diagnostic& diag);
-    static void ApplyDiagnosticsToTabs(const std::vector<CompilerFrontend::Diagnostic>& diags);
-    static void JumpToDiagnostic(const CompilerFrontend::Diagnostic& diag);
-    static void ClearDiagnostics();
-#endif
+private:
+    std::vector<IDETab> tabs_;
+    size_t activeTabIndex_ = 0;
+    uint32_t nextTabId_ = 1;
+    bool initialized_ = false;
 };
 
-} // namespace GUI
+}  // namespace GUI
