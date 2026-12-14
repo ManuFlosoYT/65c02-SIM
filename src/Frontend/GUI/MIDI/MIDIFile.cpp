@@ -93,6 +93,332 @@ std::string CleanTrackName(std::string raw) {
     return raw;
 }
 
+struct PendingNoteOn {
+    std::uint64_t tick = 0;
+    int velocity = 100;
+};
+
+struct MTrkParseState {
+    std::uint64_t currentTick = 0;
+    std::uint8_t runningStatus = 0;
+
+    std::string trackName;
+    MIDITrackRole explicitRole = MIDITrackRole::Auto;
+    bool explicitMain = false;
+    std::uint8_t customWave = 0;
+
+    std::array<int, 16> channelProgram{};
+    int firstProgramChannel = 0;
+    bool hasAnyProgramChange = false;
+
+    std::array<std::array<std::vector<PendingNoteOn>, 128>, 16> activeNotes{};
+    std::array<std::vector<MIDINote>, 16> channelNotes{};
+};
+
+void FinishPendingNote(MTrkParseState& state, int ch, int pitch, std::uint64_t offTick,
+                       std::uint16_t tpqn, MIDIProject& outProject) {
+    auto& queue =
+        state.activeNotes.at(static_cast<std::size_t>(ch)).at(static_cast<std::size_t>(pitch));
+    if (queue.empty()) {
+        return;
+    }
+    const PendingNoteOn onEv = queue.front();
+    queue.erase(queue.begin());
+
+    MIDINote note;
+    note.id = outProject.nextNoteId++;
+    note.pitch = pitch;
+    note.velocity = onEv.velocity;
+    note.startBeat = static_cast<double>(onEv.tick) / static_cast<double>(tpqn);
+    const std::uint64_t diffTicks = (offTick > onEv.tick) ? (offTick - onEv.tick) : 0;
+    note.durationBeats =
+        std::max(0.0625, static_cast<double>(diffTicks) / static_cast<double>(tpqn));
+    state.channelNotes.at(static_cast<std::size_t>(ch)).push_back(note);
+}
+
+void SortNotesByBeatAndPitch(std::vector<MIDINote>& notes) {
+    std::sort(notes.begin(), notes.end(), [](const MIDINote& a, const MIDINote& b) {
+        if (std::abs(a.startBeat - b.startBeat) > 1e-6) {
+            return a.startBeat < b.startBeat;
+        }
+        return a.pitch < b.pitch;
+    });
+}
+
+enum class MetaEventResult : std::uint8_t { Continue, EndOfTrack, Truncated };
+
+MetaEventResult ParseMetaEvent(const std::vector<std::uint8_t>& data, std::size_t& pos,
+                               std::size_t chunkEnd, MTrkParseState& state,
+                               MIDIProject& outProject, bool& tempoFound) {
+    if (pos >= chunkEnd) {
+        return MetaEventResult::Truncated;
+    }
+    const std::uint8_t metaType = data[pos++];
+    std::uint32_t metaLen = 0;
+    if (!ReadVLQ(data, pos, chunkEnd, metaLen) || pos + metaLen > chunkEnd) {
+        return MetaEventResult::Truncated;
+    }
+
+    if (metaType == 0x01U || metaType == 0x03U) {
+        const std::string text(std::bit_cast<const char*>(&data[pos]), metaLen);
+        if (text.find(META_ROLE_MELODY) != std::string::npos ||
+            text.find("[MAIN]") != std::string::npos) {
+            state.explicitMain = true;
+            state.explicitRole = MIDITrackRole::Melody;
+        } else if (text.find(META_ROLE_BASS) != std::string::npos) {
+            state.explicitRole = MIDITrackRole::Bass;
+        } else if (text.find(META_ROLE_HARMONY) != std::string::npos) {
+            state.explicitRole = MIDITrackRole::Harmony;
+        }
+
+        if (text.starts_with(META_WAVE_PREFIX)) {
+            const std::string hexPart =
+                text.substr(std::char_traits<char>::length(META_WAVE_PREFIX));
+            char* endPtr = nullptr;
+            const unsigned long waveVal = std::strtoul(hexPart.c_str(), &endPtr, 0);
+            if (endPtr != hexPart.c_str()) {
+                state.customWave = static_cast<std::uint8_t>(waveVal & 0xFFU);
+            }
+        } else if (metaType == 0x03U && !text.starts_with("65C02_")) {
+            const std::string cleaned = CleanTrackName(text);
+            if (!cleaned.empty()) {
+                state.trackName = cleaned;
+            }
+        }
+    } else if (metaType == 0x51U && metaLen == 3 && !tempoFound) {
+        const std::uint32_t tempoUs =
+            (static_cast<std::uint32_t>(data[pos]) << 16U) |
+            (static_cast<std::uint32_t>(data[pos + 1]) << 8U) |
+            static_cast<std::uint32_t>(data[pos + 2]);
+        if (tempoUs > 0) {
+            outProject.bpm =
+                std::round((60000000.0 / static_cast<double>(tempoUs)) * 100.0) / 100.0;
+            tempoFound = true;
+        }
+    } else if (metaType == 0x58U && metaLen >= 2) {
+        outProject.timeSigNumerator = std::max(1, static_cast<int>(data[pos]));
+        outProject.timeSigDenominator = 1 << std::min<int>(data[pos + 1], 6);
+    } else if (metaType == 0x2FU) {
+        pos += metaLen;
+        return MetaEventResult::EndOfTrack;
+    }
+
+    pos += metaLen;
+    return MetaEventResult::Continue;
+}
+
+bool ParseChannelEvent(const std::vector<std::uint8_t>& data, std::size_t& pos,
+                       std::size_t chunkEnd, std::uint8_t status, MTrkParseState& state,
+                       std::uint16_t tpqn, MIDIProject& outProject) {
+    const auto msgType = static_cast<std::uint8_t>(status & 0xF0U);
+    const int ch = static_cast<int>(status & 0x0FU);
+
+    if (msgType == 0x80U) {
+        if (pos + 2 > chunkEnd) {
+            return false;
+        }
+        const int pitch = static_cast<int>(data[pos] & 0x7FU);
+        pos += 2;
+        FinishPendingNote(state, ch, pitch, state.currentTick, tpqn, outProject);
+    } else if (msgType == 0x90U) {
+        if (pos + 2 > chunkEnd) {
+            return false;
+        }
+        const int pitch = static_cast<int>(data[pos] & 0x7FU);
+        const int vel = static_cast<int>(data[pos + 1] & 0x7FU);
+        pos += 2;
+        if (vel == 0) {
+            FinishPendingNote(state, ch, pitch, state.currentTick, tpqn, outProject);
+        } else {
+            state.activeNotes.at(static_cast<std::size_t>(ch))
+                .at(static_cast<std::size_t>(pitch))
+                .push_back(PendingNoteOn{state.currentTick, vel});
+        }
+    } else if (msgType == 0xA0U || msgType == 0xB0U || msgType == 0xE0U) {
+        if (pos + 2 > chunkEnd) {
+            return false;
+        }
+        pos += 2;
+    } else if (msgType == 0xC0U) {
+        if (pos + 1 > chunkEnd) {
+            return false;
+        }
+        const int prog = static_cast<int>(data[pos] & 0x7FU);
+        ++pos;
+        state.channelProgram.at(static_cast<std::size_t>(ch)) = prog;
+        if (!state.hasAnyProgramChange) {
+            state.firstProgramChannel = ch;
+            state.hasAnyProgramChange = true;
+        }
+    } else if (msgType == 0xD0U) {
+        if (pos + 1 > chunkEnd) {
+            return false;
+        }
+        ++pos;
+    }
+    return true;
+}
+
+void FinalizeMTrkTracks(MTrkParseState& state, std::uint16_t mtrkIndex,
+                        std::uint16_t numTracksHeader, MIDIProject& outProject) {
+    std::vector<int> activeChannels;
+    for (int ch = 0; ch < 16; ++ch) {
+        if (!state.channelNotes.at(static_cast<std::size_t>(ch)).empty()) {
+            activeChannels.push_back(ch);
+        }
+    }
+
+    if (activeChannels.size() == 1) {
+        const int ch = activeChannels.front();
+        MIDITrack track;
+        track.channel = ch;
+        track.program = state.channelProgram.at(static_cast<std::size_t>(ch));
+        track.name = state.trackName.empty()
+                         ? ((ch == 9)
+                                ? "Drums (Ch 10)"
+                                : ("Track " + std::to_string(outProject.tracks.size() + 1)))
+                         : state.trackName;
+        track.role = (ch == 9) ? MIDITrackRole::Percussion : state.explicitRole;
+        track.isMainTrack = state.explicitMain && (ch != 9);
+        track.customWaveOverride = state.customWave;
+        track.notes = std::move(state.channelNotes.at(static_cast<std::size_t>(ch)));
+        SortNotesByBeatAndPitch(track.notes);
+        outProject.tracks.push_back(std::move(track));
+    } else if (activeChannels.size() > 1) {
+        for (const int ch : activeChannels) {
+            MIDITrack track;
+            track.channel = ch;
+            track.program = state.channelProgram.at(static_cast<std::size_t>(ch));
+            if (ch == 9) {
+                track.name = "Drums (Ch 10)";
+            } else if (!state.trackName.empty()) {
+                track.name = state.trackName + " (Ch " + std::to_string(ch + 1) + ")";
+            } else {
+                track.name = "Channel " + std::to_string(ch + 1);
+            }
+            track.role = (ch == 9) ? MIDITrackRole::Percussion : state.explicitRole;
+            track.isMainTrack = false;
+            track.customWaveOverride = state.customWave;
+            track.notes = std::move(state.channelNotes.at(static_cast<std::size_t>(ch)));
+            SortNotesByBeatAndPitch(track.notes);
+            outProject.tracks.push_back(std::move(track));
+        }
+    } else {
+        const bool isConductorTrack = (mtrkIndex == 0 && numTracksHeader > 1 &&
+                                       !state.hasAnyProgramChange &&
+                                       state.explicitRole == MIDITrackRole::Auto && !state.explicitMain);
+        if (!isConductorTrack &&
+            (state.hasAnyProgramChange || state.explicitRole != MIDITrackRole::Auto ||
+             !state.trackName.empty())) {
+            const int ch = state.hasAnyProgramChange ? state.firstProgramChannel : 0;
+            MIDITrack track;
+            track.channel = ch;
+            track.program = state.channelProgram.at(static_cast<std::size_t>(ch));
+            track.name = state.trackName.empty()
+                             ? ("Track " + std::to_string(outProject.tracks.size() + 1))
+                             : state.trackName;
+            track.role = (ch == 9) ? MIDITrackRole::Percussion : state.explicitRole;
+            track.isMainTrack = state.explicitMain && (ch != 9);
+            track.customWaveOverride = state.customWave;
+            outProject.tracks.push_back(std::move(track));
+        }
+    }
+}
+
+bool ParseMTrkChunk(const std::vector<std::uint8_t>& data, std::size_t chunkStart,
+                    std::size_t chunkEnd, std::uint16_t tpqn, std::uint16_t mtrkIndex,
+                    std::uint16_t numTracksHeader, MIDIProject& outProject, bool& tempoFound,
+                    std::string& outError) {
+    std::size_t pos = chunkStart;
+    MTrkParseState state;
+
+    while (pos < chunkEnd) {
+        std::uint32_t deltaTicks = 0;
+        if (!ReadVLQ(data, pos, chunkEnd, deltaTicks)) {
+            break;
+        }
+        state.currentTick += deltaTicks;
+        if (pos >= chunkEnd) {
+            break;
+        }
+
+        std::uint8_t status = data[pos];
+        if ((status & 0x80U) != 0) {
+            ++pos;
+            if (status < 0xF0U) {
+                state.runningStatus = status;
+            }
+        } else {
+            if (state.runningStatus == 0) {
+                outError = "Invalid MIDI running status byte.";
+                return false;
+            }
+            status = state.runningStatus;
+        }
+
+        if (status < 0xF0U) {
+            if (!ParseChannelEvent(data, pos, chunkEnd, status, state, tpqn, outProject)) {
+                break;
+            }
+        } else if (status == 0xF0U || status == 0xF7U) {
+            state.runningStatus = 0;
+            std::uint32_t sysexLen = 0;
+            if (!ReadVLQ(data, pos, chunkEnd, sysexLen) || pos + sysexLen > chunkEnd) {
+                break;
+            }
+            pos += sysexLen;
+        } else if (status == 0xFFU) {
+            if (ParseMetaEvent(data, pos, chunkEnd, state, outProject, tempoFound) !=
+                MetaEventResult::Continue) {
+                break;
+            }
+        } else if (status == 0xF2U) {
+            if (pos + 2 > chunkEnd) {
+                break;
+            }
+            pos += 2;
+        } else if (status == 0xF1U || status == 0xF3U) {
+            if (pos + 1 > chunkEnd) {
+                break;
+            }
+            ++pos;
+        }
+    }
+
+    for (int ch = 0; ch < 16; ++ch) {
+        for (int pitch = 0; pitch < 128; ++pitch) {
+            while (!state.activeNotes.at(static_cast<std::size_t>(ch))
+                        .at(static_cast<std::size_t>(pitch))
+                        .empty()) {
+                FinishPendingNote(state, ch, pitch, state.currentTick, tpqn, outProject);
+            }
+        }
+    }
+
+    FinalizeMTrkTracks(state, mtrkIndex, numTracksHeader, outProject);
+    return true;
+}
+
+void NormalizeProjectStartBeats(MIDIProject& outProject) {
+    double minStartBeat = 0.0;
+    bool hasAnyNote = false;
+    for (const auto& track : outProject.tracks) {
+        for (const auto& note : track.notes) {
+            if (!hasAnyNote || note.startBeat < minStartBeat) {
+                minStartBeat = note.startBeat;
+                hasAnyNote = true;
+            }
+        }
+    }
+    if (hasAnyNote && minStartBeat > 0.0) {
+        for (auto& track : outProject.tracks) {
+            for (auto& note : track.notes) {
+                note.startBeat = std::max(0.0, note.startBeat - minStartBeat);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 void MIDIProject::InitDefaultProject() {
@@ -279,11 +605,6 @@ bool MIDIFile::ParseFromBytes(const std::vector<std::uint8_t>& data, MIDIProject
     std::size_t cursor = 8 + static_cast<std::size_t>(headerLen);
     std::uint16_t mtrkIndex = 0;
 
-    struct PendingNoteOn {
-        std::uint64_t tick = 0;
-        int velocity = 100;
-    };
-
     while (cursor + 8 <= data.size()) {
         const bool isMTrk = (data[cursor] == 'M' && data[cursor + 1] == 'T' &&
                              data[cursor + 2] == 'r' && data[cursor + 3] == 'k');
@@ -297,292 +618,16 @@ bool MIDIFile::ParseFromBytes(const std::vector<std::uint8_t>& data, MIDIProject
             continue;
         }
 
-        std::size_t pos = cursor;
-        std::uint64_t currentTick = 0;
-        std::uint8_t runningStatus = 0;
-
-        std::string trackName;
-        MIDITrackRole explicitRole = MIDITrackRole::Auto;
-        bool explicitMain = false;
-        std::uint8_t customWave = 0;
-
-        std::array<int, 16> channelProgram{};
-        int firstProgramChannel = 0;
-        bool hasAnyProgramChange = false;
-
-        std::array<std::array<std::vector<PendingNoteOn>, 128>, 16> activeNotes{};
-        std::array<std::vector<MIDINote>, 16> channelNotes{};
-
-        const auto finishNote = [&](int ch, int pitch, std::uint64_t offTick) {
-            auto& queue =
-                activeNotes.at(static_cast<std::size_t>(ch)).at(static_cast<std::size_t>(pitch));
-            if (queue.empty()) {
-                return;
-            }
-            const PendingNoteOn onEv = queue.front();
-            queue.erase(queue.begin());
-
-            MIDINote note;
-            note.id = outProject.nextNoteId++;
-            note.pitch = pitch;
-            note.velocity = onEv.velocity;
-            note.startBeat = static_cast<double>(onEv.tick) / static_cast<double>(tpqn);
-            const std::uint64_t diffTicks = (offTick > onEv.tick) ? (offTick - onEv.tick) : 0;
-            note.durationBeats =
-                std::max(0.0625, static_cast<double>(diffTicks) / static_cast<double>(tpqn));
-            channelNotes.at(static_cast<std::size_t>(ch)).push_back(note);
-        };
-
-        while (pos < chunkEnd) {
-            std::uint32_t deltaTicks = 0;
-            if (!ReadVLQ(data, pos, chunkEnd, deltaTicks)) {
-                break;
-            }
-            currentTick += deltaTicks;
-            if (pos >= chunkEnd) {
-                break;
-            }
-
-            std::uint8_t status = data[pos];
-            if ((status & 0x80U) != 0) {
-                ++pos;
-                if (status < 0xF0U) {
-                    runningStatus = status;
-                }
-            } else {
-                if (runningStatus == 0) {
-                    outError = "Invalid MIDI running status byte.";
-                    return false;
-                }
-                status = runningStatus;
-            }
-
-            const std::uint8_t msgType = static_cast<std::uint8_t>(status & 0xF0U);
-            const int ch = static_cast<int>(status & 0x0FU);
-
-            if (msgType == 0x80U) {
-                if (pos + 2 > chunkEnd) {
-                    break;
-                }
-                const int pitch = static_cast<int>(data[pos] & 0x7FU);
-                pos += 2;
-                finishNote(ch, pitch, currentTick);
-            } else if (msgType == 0x90U) {
-                if (pos + 2 > chunkEnd) {
-                    break;
-                }
-                const int pitch = static_cast<int>(data[pos] & 0x7FU);
-                const int vel = static_cast<int>(data[pos + 1] & 0x7FU);
-                pos += 2;
-                if (vel == 0) {
-                    finishNote(ch, pitch, currentTick);
-                } else {
-                    activeNotes.at(static_cast<std::size_t>(ch))
-                        .at(static_cast<std::size_t>(pitch))
-                        .push_back(PendingNoteOn{currentTick, vel});
-                }
-            } else if (msgType == 0xA0U || msgType == 0xB0U || msgType == 0xE0U) {
-                if (pos + 2 > chunkEnd) {
-                    break;
-                }
-                pos += 2;
-            } else if (msgType == 0xC0U) {
-                if (pos + 1 > chunkEnd) {
-                    break;
-                }
-                const int prog = static_cast<int>(data[pos] & 0x7FU);
-                ++pos;
-                channelProgram.at(static_cast<std::size_t>(ch)) = prog;
-                if (!hasAnyProgramChange) {
-                    firstProgramChannel = ch;
-                    hasAnyProgramChange = true;
-                }
-            } else if (msgType == 0xD0U) {
-                if (pos + 1 > chunkEnd) {
-                    break;
-                }
-                ++pos;
-            } else if (status == 0xF0U || status == 0xF7U) {
-                runningStatus = 0;
-                std::uint32_t sysexLen = 0;
-                if (!ReadVLQ(data, pos, chunkEnd, sysexLen) || pos + sysexLen > chunkEnd) {
-                    break;
-                }
-                pos += sysexLen;
-            } else if (status == 0xFFU) {
-                if (pos >= chunkEnd) {
-                    break;
-                }
-                const std::uint8_t metaType = data[pos++];
-                std::uint32_t metaLen = 0;
-                if (!ReadVLQ(data, pos, chunkEnd, metaLen) || pos + metaLen > chunkEnd) {
-                    break;
-                }
-
-                if (metaType == 0x01U || metaType == 0x03U) {
-                    const std::string text(std::bit_cast<const char*>(&data[pos]), metaLen);
-                    if (text.find(META_ROLE_MELODY) != std::string::npos ||
-                        text.find("[MAIN]") != std::string::npos) {
-                        explicitMain = true;
-                        explicitRole = MIDITrackRole::Melody;
-                    } else if (text.find(META_ROLE_BASS) != std::string::npos) {
-                        explicitRole = MIDITrackRole::Bass;
-                    } else if (text.find(META_ROLE_HARMONY) != std::string::npos) {
-                        explicitRole = MIDITrackRole::Harmony;
-                    }
-
-                    if (text.starts_with(META_WAVE_PREFIX)) {
-                        const std::string hexPart =
-                            text.substr(std::char_traits<char>::length(META_WAVE_PREFIX));
-                        char* endPtr = nullptr;
-                        const unsigned long waveVal = std::strtoul(hexPart.c_str(), &endPtr, 0);
-                        if (endPtr != hexPart.c_str()) {
-                            customWave = static_cast<std::uint8_t>(waveVal & 0xFFU);
-                        }
-                    } else if (metaType == 0x03U && !text.starts_with("65C02_")) {
-                        const std::string cleaned = CleanTrackName(text);
-                        if (!cleaned.empty()) {
-                            trackName = cleaned;
-                        }
-                    }
-                } else if (metaType == 0x51U && metaLen == 3 && !tempoFound) {
-                    const std::uint32_t tempoUs =
-                        (static_cast<std::uint32_t>(data[pos]) << 16U) |
-                        (static_cast<std::uint32_t>(data[pos + 1]) << 8U) |
-                        static_cast<std::uint32_t>(data[pos + 2]);
-                    if (tempoUs > 0) {
-                        outProject.bpm =
-                            std::round((60000000.0 / static_cast<double>(tempoUs)) * 100.0) / 100.0;
-                        tempoFound = true;
-                    }
-                } else if (metaType == 0x58U && metaLen >= 2) {
-                    outProject.timeSigNumerator = std::max(1, static_cast<int>(data[pos]));
-                    outProject.timeSigDenominator = 1 << std::min<int>(data[pos + 1], 6);
-                } else if (metaType == 0x2FU) {
-                    pos += metaLen;
-                    break;
-                }
-
-                pos += metaLen;
-            } else if (status == 0xF2U) {
-                if (pos + 2 > chunkEnd) {
-                    break;
-                }
-                pos += 2;
-            } else if (status == 0xF1U || status == 0xF3U) {
-                if (pos + 1 > chunkEnd) {
-                    break;
-                }
-                ++pos;
-            }
-        }
-
-        for (int ch = 0; ch < 16; ++ch) {
-            for (int pitch = 0; pitch < 128; ++pitch) {
-                while (!activeNotes.at(static_cast<std::size_t>(ch))
-                            .at(static_cast<std::size_t>(pitch))
-                            .empty()) {
-                    finishNote(ch, pitch, currentTick);
-                }
-            }
-        }
-
-        std::vector<int> activeChannels;
-        for (int ch = 0; ch < 16; ++ch) {
-            if (!channelNotes.at(static_cast<std::size_t>(ch)).empty()) {
-                activeChannels.push_back(ch);
-            }
-        }
-
-        if (activeChannels.size() == 1) {
-            const int ch = activeChannels.front();
-            MIDITrack track;
-            track.channel = ch;
-            track.program = channelProgram.at(static_cast<std::size_t>(ch));
-            track.name = trackName.empty()
-                             ? ((ch == 9)
-                                    ? "Drums (Ch 10)"
-                                    : ("Track " + std::to_string(outProject.tracks.size() + 1)))
-                             : trackName;
-            track.role = (ch == 9) ? MIDITrackRole::Percussion : explicitRole;
-            track.isMainTrack = explicitMain && (ch != 9);
-            track.customWaveOverride = customWave;
-            track.notes = std::move(channelNotes.at(static_cast<std::size_t>(ch)));
-            std::sort(track.notes.begin(), track.notes.end(),
-                      [](const MIDINote& a, const MIDINote& b) {
-                          if (std::abs(a.startBeat - b.startBeat) > 1e-6) {
-                              return a.startBeat < b.startBeat;
-                          }
-                          return a.pitch < b.pitch;
-                      });
-            outProject.tracks.push_back(std::move(track));
-        } else if (activeChannels.size() > 1) {
-            for (const int ch : activeChannels) {
-                MIDITrack track;
-                track.channel = ch;
-                track.program = channelProgram.at(static_cast<std::size_t>(ch));
-                if (ch == 9) {
-                    track.name = "Drums (Ch 10)";
-                } else if (!trackName.empty()) {
-                    track.name = trackName + " (Ch " + std::to_string(ch + 1) + ")";
-                } else {
-                    track.name = "Channel " + std::to_string(ch + 1);
-                }
-                track.role = (ch == 9) ? MIDITrackRole::Percussion : explicitRole;
-                track.isMainTrack = false;
-                track.customWaveOverride = customWave;
-                track.notes = std::move(channelNotes.at(static_cast<std::size_t>(ch)));
-                std::sort(track.notes.begin(), track.notes.end(),
-                          [](const MIDINote& a, const MIDINote& b) {
-                              if (std::abs(a.startBeat - b.startBeat) > 1e-6) {
-                                  return a.startBeat < b.startBeat;
-                              }
-                              return a.pitch < b.pitch;
-                          });
-                outProject.tracks.push_back(std::move(track));
-            }
-        } else {
-            const bool isConductorTrack = (mtrkIndex == 0 && numTracksHeader > 1 &&
-                                           !hasAnyProgramChange &&
-                                           explicitRole == MIDITrackRole::Auto && !explicitMain);
-            if (!isConductorTrack &&
-                (hasAnyProgramChange || explicitRole != MIDITrackRole::Auto ||
-                 !trackName.empty())) {
-                const int ch = hasAnyProgramChange ? firstProgramChannel : 0;
-                MIDITrack track;
-                track.channel = ch;
-                track.program = channelProgram.at(static_cast<std::size_t>(ch));
-                track.name = trackName.empty()
-                                 ? ("Track " + std::to_string(outProject.tracks.size() + 1))
-                                 : trackName;
-                track.role = (ch == 9) ? MIDITrackRole::Percussion : explicitRole;
-                track.isMainTrack = explicitMain && (ch != 9);
-                track.customWaveOverride = customWave;
-                outProject.tracks.push_back(std::move(track));
-            }
+        if (!ParseMTrkChunk(data, cursor, chunkEnd, tpqn, mtrkIndex, numTracksHeader, outProject,
+                            tempoFound, outError)) {
+            return false;
         }
 
         cursor = chunkEnd;
         ++mtrkIndex;
     }
 
-    double minStartBeat = 0.0;
-    bool hasAnyNote = false;
-    for (const auto& track : outProject.tracks) {
-        for (const auto& note : track.notes) {
-            if (!hasAnyNote || note.startBeat < minStartBeat) {
-                minStartBeat = note.startBeat;
-                hasAnyNote = true;
-            }
-        }
-    }
-    if (hasAnyNote && minStartBeat > 0.0) {
-        for (auto& track : outProject.tracks) {
-            for (auto& note : track.notes) {
-                note.startBeat = std::max(0.0, note.startBeat - minStartBeat);
-            }
-        }
-    }
+    NormalizeProjectStartBeats(outProject);
 
     if (outProject.tracks.empty()) {
         outProject.InitDefaultProject();

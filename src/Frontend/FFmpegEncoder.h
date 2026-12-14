@@ -4,7 +4,8 @@
 #include <span>
 #include <string>
 #include <vector>
-#include "Frontend/Control/AppState.h"
+
+#include "Frontend/Control/EmulationState.h"
 #include "Frontend/GLPboFrameGrabber.h"
 
 struct AVFormatContext;
@@ -17,7 +18,7 @@ struct AVPacket;
 
 class FFmpegEncoder {
 public:
-    struct AudioParams {
+    using AudioParams = struct {
         int sampleRate = 0;
         int channels = 0;
         int bitDepth = 0;
@@ -33,23 +34,14 @@ public:
 
     static bool IsAvailable() noexcept;
 
-    bool Initialize(const std::string& filename,
-                    int rawW, int rawH,
-                    int processedW, int processedH,
-                    const AudioParams& audioParams,
-                    Control::RecordingType type,
-                    Control::VideoFormat format,
-                    Control::AudioFormat audioFormat,
-                    bool recordRaw,
-                    bool recordProcessed);
+    bool Initialize(const Control::MediaExportConfig& config);
 
     void ProcessVideoFrame(const VideoFrameData& vData);
     void ProcessAudioData(std::span<const int16_t> aData);
     void Finalize();
 
 private:
-    void EncodeVideoFrame(AVFrame* frame, AVCodecContext* codecCtx, AVStream* stream);
-    void EncodeAudioFrame(AVFrame* frame);
+    void SendAndDrainPackets(AVFrame* frame, AVCodecContext* codecCtx, AVStream* stream);
     bool SetupVideoStream(AVStream** outStream, AVCodecContext** outCodecCtx, int texWidth, int texHeight, const std::string& trackName, bool isDefault);
     bool SetupAudioStream(const AudioParams& params);
     static void SetupSwsContext(SwsContext** ctx, int srcW, int srcH, AVCodecContext* codecCtx);

@@ -1,7 +1,6 @@
 #include "Style.h"
 #include <cmath>
 #include <cstdint>
-#include "Frontend/GUI/Style/FontLoader.h"
 
 void SetupImGuiStyle() {
     // Moonlight theme (github.com/Madam-Herta/Moonlight)
@@ -123,10 +122,6 @@ void SetupModernStyle() {
 
     style.ItemSpacing = ImVec2(8.0F, 6.0F);
     style.WindowPadding = ImVec2(12.0F, 12.0F);
-}
-
-void SetupFont(){
-    GUI::FontLoader::SetupFont();
 }
 
 namespace Theme {

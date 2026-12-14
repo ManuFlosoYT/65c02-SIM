@@ -1,511 +1,522 @@
-#include "IDEWindow.h"
-#include <bit>
-#include "Frontend/Control/SDKManager.h"
-#include "Frontend/GUI/IDEDocumentController.h"
-#include "Frontend/GUI/IDEBuildDeployer.h"
-#include "Frontend/GUI/CustomFileDialog.h"
-#include "Frontend/GUI/IDEUtils.h"
-#include "Frontend/GUI/MIDI/MIDIWorkspaceWindow.h"
-#include <fstream>
-#include <sstream>
-#include <vector>
-#include <algorithm>
-#include <filesystem>
-#include <format>
-#include <cctype>
-#include <TextEditor.h>
+#include "Frontend/GUI/IDEWindow.h"
 
-#ifndef TARGET_WASM
+#include <imgui.h>
+#include <algorithm>
+#include <cfloat>
+#include <format>
+#include <fstream>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
 #include "Frontend/Compiler/CompilerFrontend.h"
-#endif
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Control/IDEBuildService.h"
+#include "Frontend/Control/IDEState.h"
+#include "Frontend/Control/RomCartridgeController.h"
+#include "Frontend/Control/SDKManager.h"
+#include "Frontend/Control/StorageScriptController.h"
+#include "Frontend/GUI/SourceHoverInspector.h"
+#include "Frontend/Platform/PlatformCapabilities.h"
+#include "Frontend/Platform/PlatformFileTransfer.h"
 
 namespace GUI {
 
-using Frontend::CustomFileDialog;
-
 namespace {
 
-    void DrawSDKLibrariesSidebar(Control::AppState& state, float height) {
-        ImGui::BeginChild("##IDELibsSidebar", ImVec2(170.0F * state.render.uiScale, height), true);
-        ImGui::TextUnformatted("SDK Libraries");
-        ImGui::Separator();
-
-        const std::vector<std::string> libs = Control::SDKManager::GetAvailableLibraries(state.ide.mode);
-        auto& tabs = IDEDocumentController::GetTabs();
-        auto& activeIndex = IDEDocumentController::GetActiveTabIndex();
-
-        for (const auto& lib : libs) {
-            bool isSelected = false;
-            if (activeIndex < tabs.size() && tabs.at(activeIndex).title == lib) {
-                isSelected = true;
-            }
-
-            if (ImGui::Selectable(lib.c_str(), isSelected)) {
-                IDEDocumentController::OpenLibInTab(lib);
-            }
-
-            if (ImGui::BeginPopupContextItem()) {
-                std::string menuLabel = "Include \"" + lib + "\"";
-                if (ImGui::MenuItem(menuLabel.c_str())) {
-                    IDEDocumentController::InsertIncludeInActiveTab(state, lib);
-                }
-                ImGui::EndPopup();
-            }
-        }
-
-        ImGui::EndChild();
-    }
-
-    std::string GetDebugTooltip(Control::AppState& state, const std::string& word) {
-        if (!state.backend || (state.backend->IsRunning() && !state.backend->IsPaused()) || word.empty()) {
-            return {};
-        }
-
-        if (state.rom.symbols.IsLoaded() || state.rom.symbols.GetSymbolCount() > 0) {
-            if (const auto* sym = state.rom.symbols.FindSymbol(word)) {
-                if (sym->val >= 0) {
-                    auto addr = static_cast<uint16_t>(sym->val);
-                    const auto& bus = state.backend->GetMem();
-                    uint8_t byteVal = bus.ReadDirect(addr);
-                    uint8_t highByte = bus.ReadDirect(static_cast<uint16_t>(addr + 1));
-                    auto wordVal = static_cast<uint16_t>(byteVal | (highByte << 8));
-
-                    return std::format(
-                        "Symbol: {}\n"
-                        "Address: 0x{:04X}\n"
-                        "Hex: 0x{:02X} (Word: 0x{:04X})\n"
-                        "Dec: {} (Word: {})\n"
-                        "Bin: 0b{:08b}",
-                        sym->name, addr, byteVal, wordVal, byteVal, wordVal, byteVal);
-                }
-            }
-        }
-
-        std::string lower = word;
-        std::ranges::transform(lower, lower.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-
-        const auto& cpu = state.backend->GetCPU();
-        if (lower == "a") {
-            uint8_t val = cpu.A;
-            return std::format(
-                "Register: A\n"
-                "Hex: 0x{:02X}\n"
-                "Dec: {}\n"
-                "Bin: 0b{:08b}",
-                val, val, val);
-        }
-        if (lower == "x") {
-            uint8_t val = cpu.X;
-            return std::format(
-                "Register: X\n"
-                "Hex: 0x{:02X}\n"
-                "Dec: {}\n"
-                "Bin: 0b{:08b}",
-                val, val, val);
-        }
-        if (lower == "y") {
-            uint8_t val = cpu.Y;
-            return std::format(
-                "Register: Y\n"
-                "Hex: 0x{:02X}\n"
-                "Dec: {}\n"
-                "Bin: 0b{:08b}",
-                val, val, val);
-        }
-        if (lower == "pc") {
-            uint16_t val = cpu.PC;
-            return std::format(
-                "Register: PC\n"
-                "Hex: 0x{:04X}\n"
-                "Dec: {}\n"
-                "Bin: 0b{:08b} {:08b}",
-                val, val, (val >> 8) & 0xFF, val & 0xFF);
-        }
-        if (lower == "sp") {
-            uint16_t val = cpu.SP;
-            return std::format(
-                "Register: SP\n"
-                "Hex: 0x{:04X} (0x{:02X})\n"
-                "Dec: {} ({})\n"
-                "Bin: 0b{:08b}",
-                val, val & 0xFF, val, val & 0xFF, val & 0xFF);
-        }
-        if (lower == "p" || lower == "sr" || lower == "flags") {
-            uint8_t val = cpu.GetStatus();
-            return std::format(
-                "Register: P (Flags)\n"
-                "Hex: 0x{:02X}\n"
-                "Dec: {}\n"
-                "Bin: 0b{:08b}",
-                val, val, val);
-        }
-
-        return {};
-    }
-
-    void DrawTabsAndEditor(Control::AppState& state, float width, float height) {
-        ImGui::BeginChild("##EditorChild", ImVec2(width, height), false);
-
-        auto& tabs = IDEDocumentController::GetTabs();
-        auto& activeIndex = IDEDocumentController::GetActiveTabIndex();
-
-        if (ImGui::BeginTabBar("##IDETabs", ImGuiTabBarFlags_AutoSelectNewTabs | ImGuiTabBarFlags_Reorderable)) {
-            std::optional<size_t> tabToClose;
-
-            for (size_t i = 0; i < tabs.size(); ++i) {
-                auto& tab = tabs.at(i);
-                ImGuiTabItemFlags flags = ImGuiTabItemFlags_None;
-                if (tab.requestSelect) {
-                    flags |= ImGuiTabItemFlags_SetSelected;
-                    tab.requestSelect = false;
-                }
-
-                bool open = true;
-                bool* pOpen = &open;
-
-                std::string tabLabel = tab.title + (tab.isReadOnly ? " (read-only)" : "") + "###Tab_" + std::to_string(tab.id);
-                if (ImGui::BeginTabItem(tabLabel.c_str(), pOpen, flags)) {
-                    activeIndex = i;
-                    tab.editor.SetTooltipCallback([&state](const std::string& word) {
-                        return GetDebugTooltip(state, word);
-                    });
-                    tab.editor.Render("##CodeEditor", ImVec2(0.0F, height - 35.0F));
-
-                    if (tab.editor.IsTextChanged()) {
-                        IDEDocumentController::GetSanitizedTabCode(tab);
-                        if (!tab.isReadOnly) {
-                            state.ide.code = tab.code;
-                        }
-                    }
-
-                    if (!tab.isReadOnly) {
-                        state.ide.currentFilePath = tab.filePath;
-                        state.ide.code = tab.code;
-                    }
-
-                    ImGui::EndTabItem();
-                }
-
-                if (!open) {
-                    tabToClose = i;
-                }
-            }
-
-            if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) {
-                IDEDocumentController::CreateNewTab(state);
-            }
-
-            ImGui::EndTabBar();
-
-            if (tabToClose.has_value() && tabToClose.value() < tabs.size()) {
-                IDEDocumentController::CloseTab(tabToClose.value(), state);
-            }
-        }
-
-        if (tabs.empty()) {
-            ImGui::Spacing();
-            ImGui::TextDisabled("No file open. Click '+' or 'Open File' to start editing.");
-        }
-
-        ImGui::EndChild();
+void ShowHoveredTooltip(std::string_view text, ImGuiHoveredFlags flags = ImGuiHoveredFlags_None) {
+    if (ImGui::IsItemHovered(flags)) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted(text.data(), text.data() + text.size());
+        ImGui::EndTooltip();
     }
 }
 
-static void DrawFileToolbar(Control::AppState& state) {
+}  // namespace
+
+void IDEPanel::ToggleOpen(Control::IDEState& ide) {
+    ide.open = !ide.open;
+    if (ide.open) {
+        InvalidateLibraryCache();
+        if (docStore_.Tabs().empty() && ide.code.empty()) {
+            ide.code = "// Write your C or Assembly here!\n";
+        }
+    }
+}
+
+void IDEPanel::InvalidateLibraryCache() noexcept {
+    cachedLibsMode_.reset();
+    availableLibraries_.clear();
+}
+
+const std::vector<std::string>& IDEPanel::GetCachedLibraries(Control::IDEMode mode) {
+    if (!cachedLibsMode_.has_value() || *cachedLibsMode_ != mode) {
+        availableLibraries_ = Control::SDKManager::GetAvailableLibraries(mode);
+        cachedLibsMode_ = mode;
+    }
+    return availableLibraries_;
+}
+
+void IDEPanel::RefreshOutputCache(const std::string& outputLog) {
+    if (outputLog == cachedOutputLog_) {
+        return;
+    }
+    cachedOutputLog_ = outputLog;
+    cachedDiagnostics_.clear();
+    cachedOutputLines_.clear();
+
+    if (cachedOutputLog_.empty()) {
+        return;
+    }
+
+    cachedDiagnostics_ = CompilerFrontend::ParseDiagnostics(cachedOutputLog_);
+
+    std::istringstream stream(cachedOutputLog_);
+    std::string line;
+    int lineIndex = 0;
+
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            cachedOutputLines_.push_back(CachedOutputLine{});
+            continue;
+        }
+
+        std::optional<size_t> matchedDiagIdx;
+        for (size_t i = 0; i < cachedDiagnostics_.size(); ++i) {
+            const auto& diag = cachedDiagnostics_[i];
+            if (diag.line > 0 && !diag.message.empty() && line.find(diag.message) != std::string::npos) {
+                matchedDiagIdx = i;
+                break;
+            }
+        }
+
+        CachedOutputLine entry;
+        entry.text = std::move(line);
+        if (matchedDiagIdx.has_value()) {
+            const auto& diag = cachedDiagnostics_[*matchedDiagIdx];
+            entry.kind = CachedOutputLine::Kind::Diagnostic;
+            entry.diagnosticIndex = matchedDiagIdx;
+            entry.selectableLabel = entry.text + "##diag_" + std::to_string(lineIndex);
+            entry.tooltipText = std::format("Click to jump to {}:{}", diag.file, diag.line);
+        } else if (entry.text.find(": error:") != std::string::npos ||
+                   entry.text.find("Error:") != std::string::npos) {
+            entry.kind = CachedOutputLine::Kind::Error;
+        } else if (entry.text.find("Compilation Successful") != std::string::npos) {
+            entry.kind = CachedOutputLine::Kind::Success;
+        }
+        cachedOutputLines_.push_back(std::move(entry));
+        ++lineIndex;
+    }
+}
+
+bool IDEPanel::PrepareAndSaveForCompile(Control::IDEState& ide) {
+    ide.outputLog.clear();
+    IDETab* activeTab = docStore_.ActiveEditableTab();
+    if (activeTab == nullptr) {
+        ide.outputLog = "Error: No active source file to compile.";
+        return false;
+    }
+
+    ide.code = IDEDocumentStore::GetSanitizedTabCode(*activeTab);
+    ide.currentFilePath = activeTab->filePath;
+    if (ide.currentFilePath.empty()) {
+        ide.outputLog = "Error: Please save your file before compiling.";
+        return false;
+    }
+
+    return docStore_.SaveActiveDocument(ide, ide.currentFilePath);
+}
+
+void IDEPanel::ApplyBuildDiagnostics(const std::vector<Diagnostic>& diagnostics, bool jumpOnErrors) {
+    docStore_.ApplyDiagnosticsToTabs(diagnostics);
+    if (jumpOnErrors) {
+        const auto errorIt = std::ranges::find_if(diagnostics, &Diagnostic::isError);
+        if (errorIt != diagnostics.end()) {
+            docStore_.JumpToDiagnostic(*errorIt);
+        }
+    }
+}
+
+void IDEPanel::RequestOpenFile(Control::IDEState& ide,
+                               const std::function<void(const std::string&)>& onOpenMidiFile) {
+    Frontend::Platform::OpenFile(
+        Frontend::Platform::FileDialogRequest{
+            .key = "IDE_OpenFile",
+            .title = "Open Source File",
+            .nativeFilters = ".c,.s,.asm,.mid,.midi,.*",
+            .webAccept = ".c,.s,.asm,.mid,.midi",
+            .defaultPath = ".",
+        },
+        [this, &ide, onOpenMidiFile](const Frontend::Platform::PickedFile& picked) {
+            if (picked.pathOrName.ends_with(".mid") || picked.pathOrName.ends_with(".midi")) {
+                if (onOpenMidiFile) {
+                    onOpenMidiFile(picked.pathOrName);
+                }
+                ide.mode = Control::IDEMode::MIDI;
+                return;
+            }
+            if (picked.isInMemory) {
+                const std::string content(picked.bytes.begin(), picked.bytes.end());
+                docStore_.OpenDocument(ide, picked.pathOrName, content);
+                return;
+            }
+            std::ifstream fileIn(picked.pathOrName);
+            if (fileIn) {
+                std::ostringstream stringStream;
+                stringStream << fileIn.rdbuf();
+                docStore_.OpenDocument(ide, picked.pathOrName, stringStream.str());
+            } else {
+                ide.outputLog = "Failed to open " + picked.pathOrName;
+            }
+        });
+}
+
+void IDEPanel::RequestSaveFileAs(Control::IDEState& ide) {
+    Frontend::Platform::SaveFile(
+        Frontend::Platform::FileDialogRequest{
+            .key = "IDE_SaveFile",
+            .title = "Save File As",
+            .nativeFilters = ".c,.s,.asm,.*",
+            .defaultPath = ".",
+            .showOverwriteConfirmation = true,
+        },
+        [this, &ide](const std::string& filePath) {
+            docStore_.SaveActiveDocument(ide, filePath);
+        });
+}
+
+void IDEPanel::DrawSDKLibrariesSidebar(Control::IDEState& ide, float uiScale, float height) {
+    ImGui::BeginChild("##IDELibsSidebar", ImVec2(170.0F * uiScale, height), true);
+    ImGui::TextUnformatted("SDK Libraries");
+    ImGui::Separator();
+
+    const std::vector<std::string>& libs = GetCachedLibraries(ide.mode);
+    const auto& tabs = docStore_.Tabs();
+    const size_t activeIndex = docStore_.ActiveTabIndex();
+
+    for (const auto& lib : libs) {
+        const bool isSelected = (activeIndex < tabs.size() && tabs.at(activeIndex).title == lib);
+
+        if (ImGui::Selectable(lib.c_str(), isSelected)) {
+            docStore_.OpenLibInTab(lib);
+        }
+
+        if (ImGui::BeginPopupContextItem()) {
+            const std::string menuLabel = "Include \"" + lib + "\"";
+            if (ImGui::MenuItem(menuLabel.c_str())) {
+                docStore_.InsertIncludeInActiveTab(ide, lib);
+            }
+            ImGui::EndPopup();
+        }
+    }
+
+    ImGui::EndChild();
+}
+
+void IDEPanel::DrawTabsAndEditor(Backend::IEmulatorBackend* backend,
+                                 Control::IDEState& ide,
+                                 const Control::ROMState& rom,
+                                 float width,
+                                 float height) {
+    ImGui::BeginChild("##EditorChild", ImVec2(width, height), false);
+
+    auto& tabs = docStore_.Tabs();
+    if (ImGui::BeginTabBar("##IDETabs", ImGuiTabBarFlags_AutoSelectNewTabs | ImGuiTabBarFlags_Reorderable)) {
+        std::optional<size_t> tabToClose;
+
+        for (size_t i = 0; i < tabs.size(); ++i) {
+            auto& tab = tabs.at(i);
+            ImGuiTabItemFlags flags = ImGuiTabItemFlags_None;
+            if (tab.requestSelect) {
+                flags |= ImGuiTabItemFlags_SetSelected;
+                tab.requestSelect = false;
+            }
+
+            bool open = true;
+            const std::string tabLabel =
+                tab.title + (tab.isReadOnly ? " (read-only)" : "") + "###Tab_" + std::to_string(tab.id);
+            if (ImGui::BeginTabItem(tabLabel.c_str(), &open, flags)) {
+                docStore_.SetActiveTabIndex(i);
+                if (tab.id != lastTooltipTabId_ || backend != lastTooltipBackend_ || &rom != lastTooltipRom_) {
+                    tab.editor.SetTooltipCallback([backend, &rom](const std::string& word) {
+                        return SourceHoverInspector::InspectWord(backend, rom.symbols, word);
+                    });
+                    lastTooltipTabId_ = tab.id;
+                    lastTooltipBackend_ = backend;
+                    lastTooltipRom_ = &rom;
+                }
+                tab.editor.Render("##CodeEditor", ImVec2(0.0F, height - 35.0F));
+
+                const bool switchedTab = (tab.id != lastSyncedTabId_);
+                if (!tab.isReadOnly && (switchedTab || tab.editor.IsTextChanged())) {
+                    ide.currentFilePath = tab.filePath;
+                    ide.code = IDEDocumentStore::GetSanitizedTabCode(tab);
+                } else if (tab.isReadOnly && switchedTab) {
+                    ide.currentFilePath.clear();
+                }
+                lastSyncedTabId_ = tab.id;
+
+                ImGui::EndTabItem();
+            }
+
+            if (!open) {
+                tabToClose = i;
+            }
+        }
+
+        if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) {
+            docStore_.CreateNewTab(ide);
+        }
+
+        ImGui::EndTabBar();
+
+        if (tabToClose.has_value() && tabToClose.value() < tabs.size()) {
+            docStore_.CloseTab(tabToClose.value(), ide);
+        }
+    }
+
+    if (tabs.empty()) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("No file open. Click '+' or 'Open File' to start editing.");
+    }
+
+    ImGui::EndChild();
+}
+
+void IDEPanel::DrawFileToolbar(Control::IDEState& ide,
+                               const std::function<void(const std::string&)>& onOpenMidiFile) {
     if (ImGui::Button("Open File")) {
-        CustomFileDialog::OpenDialog("IDE_OpenFile", "Open Source File", ".c,.s,.asm,.mid,.midi,.*", ".");
+        RequestOpenFile(ide, onOpenMidiFile);
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Open source code or MIDI file");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Open source code or MIDI file");
+
     ImGui::SameLine();
-    auto& tabs = IDEDocumentController::GetTabs();
-    auto& activeIndex = IDEDocumentController::GetActiveTabIndex();
-    bool canSave = (activeIndex < tabs.size() && !tabs.at(activeIndex).isReadOnly);
+    const bool canSave = docStore_.CanSaveActiveTab();
 
     ImGui::BeginDisabled(!canSave);
     if (ImGui::Button("Save")) {
-        if (state.ide.currentFilePath.empty()) {
-            CustomFileDialog::OpenDialog("IDE_SaveFile", "Save File As", ".c,.s,.asm,.*", ".");
+        if (ide.currentFilePath.empty()) {
+            RequestSaveFileAs(ide);
         } else {
-            IDEDocumentController::SaveActiveDocument(state, state.ide.currentFilePath);
+            docStore_.SaveActiveDocument(ide, ide.currentFilePath);
         }
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!canSave) {
-            ImGui::TextUnformatted("Active file is read-only or no file is open");
-        } else {
-            ImGui::TextUnformatted("Save current file to disk");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(canSave ? "Save current file to disk" : "Active file is read-only or no file is open",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
+
     ImGui::SameLine();
     if (ImGui::Button("Save As")) {
-        CustomFileDialog::OpenDialog("IDE_SaveFile", "Save File As", ".c,.s,.asm,.*", ".");
+        RequestSaveFileAs(ide);
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!canSave) {
-            ImGui::TextUnformatted("Active file is read-only or no file is open");
-        } else {
-            ImGui::TextUnformatted("Save current file with a new filename");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(canSave ? "Save current file with a new filename" : "Active file is read-only or no file is open",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::EndDisabled();
-    
+
     ImGui::SameLine();
     ImGui::TextUnformatted("|");
     ImGui::SameLine();
 
-    if (tabs.empty()) {
+    if (docStore_.Tabs().empty()) {
         ImGui::TextUnformatted("File: (None)");
-    } else if (!state.ide.currentFilePath.empty()) {
-        std::string label = "File: " + state.ide.currentFilePath;
+    } else if (!ide.currentFilePath.empty()) {
+        const std::string label = "File: " + ide.currentFilePath;
         ImGui::TextUnformatted(label.c_str());
     } else {
         ImGui::TextUnformatted("File: (Unsaved)");
     }
 }
 
-static void DrawCompilerToolbar(Control::AppState& state) {
-    bool isC = (state.ide.mode == Control::IDEMode::C);
-    bool isAsm = (state.ide.mode == Control::IDEMode::ASM);
-    bool isMicroDOS = (state.ide.mode == Control::IDEMode::MicroDOS);
+void IDEPanel::DrawCompilerToolbar(Backend::IEmulatorBackend* backend,
+                                   Control::IDEState& ide,
+                                   Control::ROMState& rom,
+                                   Control::EmulationState& emulation,
+                                   Control::RomCartridgeController& romCartridge,
+                                   Control::StorageScriptController& storage) {
+    const bool isC = (ide.mode == Control::IDEMode::C);
+    const bool isAsm = (ide.mode == Control::IDEMode::ASM);
+    const bool isMicroDOS = (ide.mode == Control::IDEMode::MicroDOS);
 
     if (ImGui::RadioButton("C", isC)) {
-        state.ide.mode = Control::IDEMode::C;
-        state.ide.isCMode = true;
-        IDEDocumentController::UpdateActiveTabLanguageDefinition(state);
+        ide.mode = Control::IDEMode::C;
+        docStore_.UpdateActiveTabLanguageDefinition(ide);
     }
     ImGui::SameLine();
     if (ImGui::RadioButton("ASM", isAsm)) {
-        state.ide.mode = Control::IDEMode::ASM;
-        state.ide.isCMode = false;
-        IDEDocumentController::UpdateActiveTabLanguageDefinition(state);
+        ide.mode = Control::IDEMode::ASM;
+        docStore_.UpdateActiveTabLanguageDefinition(ide);
     }
     ImGui::SameLine();
     if (ImGui::RadioButton("MicroDOS (C)", isMicroDOS)) {
-        state.ide.mode = Control::IDEMode::MicroDOS;
-        state.ide.isCMode = true;
-        IDEDocumentController::UpdateActiveTabLanguageDefinition(state);
+        ide.mode = Control::IDEMode::MicroDOS;
+        docStore_.UpdateActiveTabLanguageDefinition(ide);
     }
     ImGui::SameLine();
-    if (ImGui::RadioButton("MIDI", state.ide.mode == Control::IDEMode::MIDI)) {
-        state.ide.mode = Control::IDEMode::MIDI;
+    if (ImGui::RadioButton("MIDI", ide.mode == Control::IDEMode::MIDI)) {
+        ide.mode = Control::IDEMode::MIDI;
     }
 
     ImGui::SameLine();
     ImGui::Spacing();
     ImGui::SameLine();
 
-    auto& tabs = IDEDocumentController::GetTabs();
-    auto& activeIndex = IDEDocumentController::GetActiveTabIndex();
-    bool canCompile = (activeIndex < tabs.size() && !tabs.at(activeIndex).isReadOnly);
+    const bool canCompile = docStore_.CanCompileActiveTab();
 
     ImGui::BeginDisabled(!canCompile);
     if (ImGui::Button("Compile & Run")) {
-#ifndef TARGET_WASM
-        IDEBuildDeployer::HandleCompileAndRun(state);
-#endif
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!canCompile) {
-            ImGui::TextUnformatted("Active tab is read-only or empty");
-        } else {
-            ImGui::TextUnformatted("Compile source code and run on simulator");
+        if (PrepareAndSaveForCompile(ide)) {
+            const auto res = Control::IDEBuildService::CompileAndDeploy(
+                ide, rom, emulation, backend, romCartridge, storage);
+            if (res.has_value()) {
+                ApplyBuildDiagnostics(res->diagnostics, false);
+            } else {
+                ApplyBuildDiagnostics(res.error().diagnostics, true);
+            }
         }
-        ImGui::EndTooltip();
     }
+    ShowHoveredTooltip(canCompile ? "Compile source code and run on simulator" : "Active tab is read-only or empty",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     ImGui::SameLine();
     if (ImGui::Button("Compile & Export")) {
-#ifndef TARGET_WASM
-        IDEBuildDeployer::HandleCompileAndExport(state);
-#endif
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!canCompile) {
-            ImGui::TextUnformatted("Active tab is read-only or empty");
-        } else {
-            ImGui::TextUnformatted("Compile source code and export binary ROM");
+        if (PrepareAndSaveForCompile(ide)) {
+            const auto prep = Control::IDEBuildService::CompileForExport(ide);
+            if (prep.has_value()) {
+                ApplyBuildDiagnostics(prep->diagnostics, false);
+                const bool isMicroDosApp = prep->isMicroDosApp;
+                Frontend::Platform::SaveFile(
+                    Frontend::Platform::FileDialogRequest{
+                        .key = isMicroDosApp ? "IDE_ExportAppDlg" : "IDE_ExportBinDlg",
+                        .title = isMicroDosApp ? "Export MicroDOS App As" : "Export Binary As",
+                        .nativeFilters = isMicroDosApp ? ".app" : ".bin",
+                        .defaultPath = ".",
+                        .showOverwriteConfirmation = true,
+                    },
+                    [&ide, isMicroDosApp](const std::string& exportPath) {
+                        const auto exportRes =
+                            Control::IDEBuildService::ExportArtifact(ide, exportPath, isMicroDosApp);
+                        if (exportRes.has_value()) {
+                            ide.outputLog += "\n" + exportRes.value();
+                        } else {
+                            ide.outputLog += "\n" + exportRes.error();
+                        }
+                        ide.exportBinary.clear();
+                    });
+            } else {
+                ApplyBuildDiagnostics(prep.error().diagnostics, true);
+            }
         }
-        ImGui::EndTooltip();
     }
+    ShowHoveredTooltip(canCompile ? "Compile source code and export binary ROM" : "Active tab is read-only or empty",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::EndDisabled();
 }
 
-static void DrawToolbar(Control::AppState& state) {
-    DrawFileToolbar(state);
+void IDEPanel::DrawToolbar(Backend::IEmulatorBackend* backend,
+                           Control::IDEState& ide,
+                           Control::ROMState& rom,
+                           Control::EmulationState& emulation,
+                           Control::RomCartridgeController& romCartridge,
+                           Control::StorageScriptController& storage,
+                           const std::function<void(const std::string&)>& onOpenMidiFile) {
+    DrawFileToolbar(ide, onOpenMidiFile);
     ImGui::Separator();
-    DrawCompilerToolbar(state);
+    DrawCompilerToolbar(backend, ide, rom, emulation, romCartridge, storage);
 }
 
-static void HandleOpenFile(Control::AppState& state) {
-    if (CustomFileDialog::Display("IDE_OpenFile")) {
-        if (CustomFileDialog::IsOk()) {
-            std::string filePath = CustomFileDialog::GetFilePathName();
-            if (filePath.ends_with(".mid") || filePath.ends_with(".midi")) {
-                GUI::OpenMIDIFileInWorkspace(state, filePath);
-                state.ide.mode = Control::IDEMode::MIDI;
-                CustomFileDialog::Close();
-                return;
-            }
-            std::ifstream fileIn(filePath);
-            if (fileIn) {
-                std::ostringstream stringStream;
-                stringStream << fileIn.rdbuf();
-                std::string content = stringStream.str();
-                IDEDocumentController::OpenDocument(state, filePath, content);
-            } else {
-                state.ide.outputLog = "Failed to open " + filePath;
-            }
-        }
-        CustomFileDialog::Close();
+void IDEPanel::DrawBuildOutput(Control::IDEState& ide) {
+    RefreshOutputCache(ide.outputLog);
+
+    ImGui::TextUnformatted("Build Output:");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear")) {
+        ide.outputLog.clear();
+        RefreshOutputCache(ide.outputLog);
+        docStore_.ApplyDiagnosticsToTabs({});
     }
-}
 
-static void HandleSaveFile(Control::AppState& state) {
-    if (CustomFileDialog::Display("IDE_SaveFile")) {
-        if (CustomFileDialog::IsOk()) {
-            IDEDocumentController::SaveActiveDocument(state, CustomFileDialog::GetFilePathName());
-        }
-        CustomFileDialog::Close();
-    }
-}
-
-static void HandleExportFile(Control::AppState& state) {
-    if (CustomFileDialog::Display("IDE_ExportBinDlg")) {
-        if (CustomFileDialog::IsOk()) {
-            IDEBuildDeployer::ExportBinary(state, CustomFileDialog::GetFilePathName());
+    if (ImGui::BeginChild("##BuildOutputChild", ImVec2(-FLT_MIN, -FLT_MIN), true,
+                          ImGuiWindowFlags_HorizontalScrollbar)) {
+        if (cachedOutputLines_.empty()) {
+            ImGui::TextDisabled("No build output.");
         } else {
-            state.ide.exportBinary.clear();
+            for (const auto& entry : cachedOutputLines_) {
+                if (entry.text.empty()) {
+                    ImGui::Spacing();
+                    continue;
+                }
+
+                if (entry.kind == CachedOutputLine::Kind::Diagnostic && entry.diagnosticIndex.has_value()) {
+                    const auto& diag = cachedDiagnostics_[*entry.diagnosticIndex];
+                    const ImVec4 color = diag.isError ? ImVec4(1.0F, 0.4F, 0.4F, 1.0F)
+                                                      : ImVec4(1.0F, 0.85F, 0.3F, 1.0F);
+                    ImGui::PushStyleColor(ImGuiCol_Text, color);
+                    if (ImGui::Selectable(entry.selectableLabel.c_str(), false)) {
+                        docStore_.JumpToDiagnostic(diag);
+                    }
+                    ImGui::PopStyleColor();
+                    ShowHoveredTooltip(entry.tooltipText);
+                } else if (entry.kind == CachedOutputLine::Kind::Error) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.4F, 0.4F, 1.0F));
+                    ImGui::TextUnformatted(entry.text.c_str(), entry.text.c_str() + entry.text.size());
+                    ImGui::PopStyleColor();
+                } else if (entry.kind == CachedOutputLine::Kind::Success) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.4F, 1.0F, 0.4F, 1.0F));
+                    ImGui::TextUnformatted(entry.text.c_str(), entry.text.c_str() + entry.text.size());
+                    ImGui::PopStyleColor();
+                } else {
+                    ImGui::TextUnformatted(entry.text.c_str(), entry.text.c_str() + entry.text.size());
+                }
+            }
         }
-        CustomFileDialog::Close();
     }
+    ImGui::EndChild();
 }
 
-static void HandleExportAppFile(Control::AppState& state) {
-    if (CustomFileDialog::Display("IDE_ExportAppDlg")) {
-        if (CustomFileDialog::IsOk()) {
-            IDEBuildDeployer::ExportApp(state, CustomFileDialog::GetFilePathName());
-        } else {
-            state.ide.exportBinary.clear();
-        }
-        CustomFileDialog::Close();
-    }
-}
-
-static void HandleIDEFileDialogs(Control::AppState& state) {
-    HandleOpenFile(state);
-    HandleSaveFile(state);
-    HandleExportFile(state);
-    HandleExportAppFile(state);
-}
-
-void DrawIDEWindow(Control::AppState& state) {
-    if (!state.ide.open) {
+void IDEPanel::Draw(Backend::IEmulatorBackend* backend,
+                    Control::IDEState& ide,
+                    Control::ROMState& rom,
+                    Control::EmulationState& emulation,
+                    float uiScale,
+                    Control::RomCartridgeController& romCartridge,
+                    Control::StorageScriptController& storage,
+                    const std::function<void(const std::string&)>& onOpenMidiFile) {
+    if (!ide.open) {
         return;
     }
 
-#ifdef TARGET_WASM
-    state.ide.open = false;
-    return;
-#else
-    ImGui::SetNextWindowSize(ImVec2(800.0F * state.render.uiScale, 600.0F * state.render.uiScale), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("65C02 Code Editor (LLVM-MOS)", &state.ide.open)) {
-        DrawToolbar(state);
+    if (!Frontend::Platform::SupportsIDE()) {
+        ide.open = false;
+        return;
+    }
+
+    ImGui::SetNextWindowSize(ImVec2(800.0F * uiScale, 600.0F * uiScale), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("65C02 Code Editor (LLVM-MOS)", &ide.open)) {
+        docStore_.InitTabs(ide);
+
+        DrawToolbar(backend, ide, rom, emulation, romCartridge, storage, onOpenMidiFile);
         ImGui::Separator();
 
-        const float outputHeight = 150.0F * state.render.uiScale;
+        const float outputHeight = 150.0F * uiScale;
         const float availableHeight = ImGui::GetContentRegionAvail().y;
-        const float editorSectionHeight = availableHeight - outputHeight - (30.0F * state.render.uiScale);
+        const float editorSectionHeight = availableHeight - outputHeight - (30.0F * uiScale);
 
-        IDEDocumentController::InitTabs(state);
-
-        const bool showSidebar = (state.ide.mode != Control::IDEMode::ASM);
+        const bool showSidebar = (ide.mode != Control::IDEMode::ASM);
         if (showSidebar) {
-            DrawSDKLibrariesSidebar(state, editorSectionHeight);
+            DrawSDKLibrariesSidebar(ide, uiScale, editorSectionHeight);
             ImGui::SameLine();
-            DrawTabsAndEditor(state, ImGui::GetContentRegionAvail().x, editorSectionHeight);
+            DrawTabsAndEditor(backend, ide, rom, ImGui::GetContentRegionAvail().x, editorSectionHeight);
         } else {
-            DrawTabsAndEditor(state, 0.0F, editorSectionHeight);
+            DrawTabsAndEditor(backend, ide, rom, 0.0F, editorSectionHeight);
         }
 
-        ImGui::TextUnformatted("Build Output:");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Clear")) {
-            state.ide.outputLog.clear();
-            IDEDocumentController::ClearDiagnostics();
-        }
-
-        if (ImGui::BeginChild("##BuildOutputChild", ImVec2(-FLT_MIN, -FLT_MIN), true,
-                              ImGuiWindowFlags_HorizontalScrollbar)) {
-            if (state.ide.outputLog.empty()) {
-                ImGui::TextDisabled("No build output.");
-            } else {
-                std::istringstream stream(state.ide.outputLog);
-                std::string line;
-                int lineIndex = 0;
-                const auto& diags = IDEDocumentController::GetLastDiagnostics();
-
-                while (std::getline(stream, line)) {
-                    if (!line.empty() && line.back() == '\r') {
-                        line.pop_back();
-                    }
-                    if (line.empty()) {
-                        ImGui::Spacing();
-                        continue;
-                    }
-
-                    const CompilerFrontend::Diagnostic* matchedDiag = nullptr;
-                    for (const auto& diag : diags) {
-                        if (diag.line > 0 && !diag.message.empty() && line.find(diag.message) != std::string::npos) {
-                            matchedDiag = &diag;
-                            break;
-                        }
-                    }
-
-                    if (matchedDiag != nullptr) {
-                        ImVec4 color = matchedDiag->isError ? ImVec4(1.0F, 0.4F, 0.4F, 1.0F)
-                                                            : ImVec4(1.0F, 0.85F, 0.3F, 1.0F);
-                        ImGui::PushStyleColor(ImGuiCol_Text, color);
-                        std::string selectableLabel = line + "##diag_" + std::to_string(lineIndex);
-                        if (ImGui::Selectable(selectableLabel.c_str(), false)) {
-                            IDEDocumentController::JumpToDiagnostic(*matchedDiag);
-                        }
-                        ImGui::PopStyleColor();
-                        if (ImGui::IsItemHovered()) {
-                            ImGui::SetTooltip("Click to jump to %s:%d", matchedDiag->file.c_str(), matchedDiag->line);
-                        }
-                    } else if (line.find(": error:") != std::string::npos || line.find("Error:") != std::string::npos) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.4F, 0.4F, 1.0F));
-                        ImGui::TextUnformatted(line.c_str());
-                        ImGui::PopStyleColor();
-                    } else if (line.find("Compilation Successful") != std::string::npos) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.4F, 1.0F, 0.4F, 1.0F));
-                        ImGui::TextUnformatted(line.c_str());
-                        ImGui::PopStyleColor();
-                    } else {
-                        ImGui::TextUnformatted(line.c_str());
-                    }
-                    lineIndex++;
-                }
-            }
-            ImGui::EndChild();
-        }
-
-        HandleIDEFileDialogs(state);
+        DrawBuildOutput(ide);
     }
     ImGui::End();
-#endif
 }
 
-} // namespace GUI
+}  // namespace GUI

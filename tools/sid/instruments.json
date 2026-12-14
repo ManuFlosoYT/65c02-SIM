@@ -8,13 +8,21 @@
       "pulse_width": "0x0600",
       "features": []
     },
-    "8-15": {
+    "8-13": {
       "name": "Chromatic Percussion",
       "waves": ["TRI"],
       "attack_decay": "0x05",
       "sustain_release_base": "0x05",
       "pulse_width": "0x0800",
       "features": []
+    },
+    "14-15": {
+      "name": "Tubular Bells",
+      "waves": ["TRI"],
+      "attack_decay": "0x09",
+      "sustain_release_base": "0x07",
+      "pulse_width": "0x0800",
+      "features": ["ring_mod", "test_reset"]
     },
     "16-23": {
       "name": "Organ",
@@ -46,7 +54,7 @@
       "attack_decay": "0x05",
       "sustain_release_base": "0x04",
       "pulse_width": "0x0800",
-      "features": ["bass_filter", "velocity_filter", "filter_pluck"]
+      "features": ["bass_filter", "velocity_filter", "filter_pluck", "test_reset"]
     },
     "35-37": {
       "name": "Fretless/Slap Bass",
@@ -54,7 +62,7 @@
       "attack_decay": "0x05",
       "sustain_release_base": "0x04",
       "pulse_width": "0x0800",
-      "features": ["bass_filter", "velocity_filter", "filter_pluck"]
+      "features": ["bass_filter", "velocity_filter", "filter_pluck", "test_reset"]
     },
     "38-39": {
       "name": "Synth Bass",
@@ -62,7 +70,7 @@
       "attack_decay": "0x05",
       "sustain_release_base": "0x04",
       "pulse_width": "0x0800",
-      "features": ["bass_filter", "velocity_filter", "filter_pluck", "pwm_sweep"]
+      "features": ["bass_filter", "velocity_filter", "filter_pluck", "pwm_sweep", "test_reset"]
     },
     "40-47": {
       "name": "Strings",
@@ -80,13 +88,21 @@
       "pulse_width": "0x0800",
       "features": ["pwm_sweep"]
     },
-    "56-63": {
+    "56-61": {
       "name": "Brass",
       "waves": ["SAW"],
       "attack_decay": "0x25",
       "sustain_release_base": "0x05",
       "pulse_width": "0x0800",
       "features": ["velocity_filter", "filter_brass"]
+    },
+    "62-63": {
+      "name": "Synth Brass",
+      "waves": ["SAW"],
+      "attack_decay": "0x25",
+      "sustain_release_base": "0x05",
+      "pulse_width": "0x0800",
+      "features": ["velocity_filter", "filter_brass", "hard_sync"]
     },
     "64-71": {
       "name": "Reed",
@@ -120,7 +136,23 @@
       "pulse_width": "0x0800",
       "features": ["pwm_sweep", "vibrato", "ring_mod", "lead_filter", "filter_lfo"]
     },
-    "82-87": {
+    "82-83": {
+      "name": "Synth Lead (Other)",
+      "waves": ["PULSE", "TRI"],
+      "attack_decay": "0x05",
+      "sustain_release_base": "0x09",
+      "pulse_width": "0x0800",
+      "features": ["pwm_sweep", "vibrato", "lead_filter", "filter_lfo"]
+    },
+    "84": {
+      "name": "Synth Lead (Charang)",
+      "waves": ["SAW", "PULSE"],
+      "attack_decay": "0x05",
+      "sustain_release_base": "0x09",
+      "pulse_width": "0x0800",
+      "features": ["pwm_sweep", "vibrato", "hard_sync", "lead_filter", "filter_lfo"]
+    },
+    "85-87": {
       "name": "Synth Lead (Other)",
       "waves": ["PULSE", "TRI"],
       "attack_decay": "0x05",
@@ -138,11 +170,11 @@
     },
     "96-103": {
       "name": "Synth Effects",
-      "waves": ["PULSE", "NOISE"],
+      "waves": ["TRI", "PULSE"],
       "attack_decay": "0x2A",
       "sustain_release_base": "0x0A",
       "pulse_width": "0x0800",
-      "features": ["pwm_sweep"]
+      "features": ["pwm_sweep", "ring_mod"]
     },
     "104-111": {
       "name": "Ethnic",
@@ -158,7 +190,7 @@
       "attack_decay": "0x01",
       "sustain_release_base": "0x04",
       "pulse_width": "0x0800",
-      "features": []
+      "features": ["ring_mod", "test_reset"]
     },
     "120-127": {
       "name": "Sound Effects",
@@ -202,7 +234,7 @@
       "attack_decay": "0x05",
       "sustain_release_base": "0x00",
       "pulse_width": "0x0800",
-      "features": ["kick_slide", "pcm_sample"]
+      "features": ["kick_slide", "pcm_sample", "test_reset"]
     },
     "37,38,40": {
       "name": "Snare",
@@ -212,7 +244,7 @@
       "attack_decay": "0x05",
       "sustain_release_base": "0x00",
       "pulse_width": "0x0800",
-      "features": ["snare_macro", "pcm_sample", "filter_bp"]
+      "features": ["snare_macro", "pcm_sample", "filter_bp", "test_reset"]
     },
     "49,51,52,53,55,57,59": {
       "name": "Crash & Cymbals",
@@ -222,7 +254,7 @@
       "attack_decay": "0x0F",
       "sustain_release_base": "0x08",
       "pulse_width": "0x0800",
-      "features": ["filter_hp"]
+      "features": ["filter_hp", "test_reset"]
     },
     "41,43,45,47,48,50": {
       "name": "Toms",
@@ -232,7 +264,7 @@
       "attack_decay": "0x05",
       "sustain_release_base": "0x00",
       "pulse_width": "0x0800",
-      "features": []
+      "features": ["test_reset"]
     },
     "46": {
       "name": "Open Hi-Hat",
@@ -242,7 +274,7 @@
       "attack_decay": "0x00",
       "sustain_release_base": "0x04",
       "pulse_width": "0x0800",
-      "features": ["filter_hp"]
+      "features": ["filter_hp", "test_reset"]
     },
     "42,44": {
       "name": "Closed Hi-Hat",
@@ -252,7 +284,17 @@
       "attack_decay": "0x00",
       "sustain_release_base": "0x02",
       "pulse_width": "0x0800",
-      "features": ["filter_hp"]
+      "features": ["filter_hp", "test_reset"]
+    },
+    "56": {
+      "name": "Cowbell",
+      "drum_class": "cowbell",
+      "max_len": 0.12,
+      "waves": ["TRI"],
+      "attack_decay": "0x04",
+      "sustain_release_base": "0x02",
+      "pulse_width": "0x0800",
+      "features": ["ring_mod", "test_reset"]
     },
     "default": {
       "name": "Generic Percussion",

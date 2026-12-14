@@ -1,15 +1,23 @@
 #include "Frontend/GUI/BackendErrorPopup.h"
 
 #include <imgui.h>
+
 #include <string>
 
-#include "Frontend/Control/AppState.h"
+#include "Backend/BackendError.h"
+#include "Frontend/Control/BackendLifecycleController.h"
+#include "Frontend/GUI/PopupManager.h"
+#include "Frontend/Platform/PlatformInput.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
-namespace Frontend {
+namespace GUI {
 
-void DrawBackendErrorPopup(Control::AppState& state) {
-    if (!state.lastBackendError.active) {
+void DrawBackendErrorPopup(Backend::BackendErrorState& errorState,
+                           Control::BackendLifecycleController& lifecycle,
+                           int cachedSidSampleRate,
+                           float uiScale,
+                           bool& requestExit) {
+    if (!errorState.active) {
         return;
     }
 
@@ -18,68 +26,65 @@ void DrawBackendErrorPopup(Control::AppState& state) {
         ImGui::OpenPopup(popupId);
     }
 
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
+    PopupManager::DrawCenteredModal(
+        popupId, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove,
+        [&errorState, &lifecycle, cachedSidSampleRate, uiScale, &requestExit]() {
+            ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "A backend error has been detected:");
+            ImGui::Spacing();
 
-    if (ImGui::BeginPopupModal(popupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "A backend error has been detected:");
-        ImGui::Spacing();
+            ImGui::TextWrapped("%s", errorState.summary.c_str());
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
 
-        ImGui::TextWrapped("%s", state.lastBackendError.summary.c_str());
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
+            ImGui::TextUnformatted("Stack Trace:");
+            const float scale = uiScale > 0.0F ? uiScale : 1.0F;
+            const ImVec2 boxSize(560.0F * scale, 180.0F * scale);
 
-        ImGui::TextUnformatted("Stack Trace:");
-        const float uiScale = state.render.uiScale > 0.0F ? state.render.uiScale : 1.0F;
-        ImVec2 boxSize(560.0F * uiScale, 180.0F * uiScale);
+            std::string traceText = errorState.stackTrace.empty()
+                                        ? "No stack trace available."
+                                        : errorState.stackTrace;
 
-        std::string traceText = state.lastBackendError.stackTrace.empty()
-                                    ? "No stack trace available."
-                                    : state.lastBackendError.stackTrace;
+            ImGui::InputTextMultiline("##error_stacktrace", traceText.data(), traceText.size() + 1,
+                                      boxSize, ImGuiInputTextFlags_ReadOnly);
 
-        ImGui::InputTextMultiline("##error_stacktrace", traceText.data(), traceText.size(),
-                                  boxSize, ImGuiInputTextFlags_ReadOnly);
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
 
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
+            if (ImGui::Button("Copy Error")) {
+                const std::string payload = "Summary: " + errorState.summary +
+                                            "\n\nStack Trace:\n" + errorState.stackTrace;
+                Frontend::Platform::SetClipboardText(payload);
+            }
 
-        if (ImGui::Button("Copy Error")) {
-            std::string payload = "Summary: " + state.lastBackendError.summary +
-                                  "\n\nStack Trace:\n" + state.lastBackendError.stackTrace;
-            ImGui::SetClipboardText(payload.c_str());
-        }
-
-        ImGui::SameLine();
-        if (ImGui::Button("Report Issue")) {
-            Frontend::Platform::OpenURL("https://github.com/ManuFlosoYT/65c02-SIM/issues");
-        }
-
-        if (!state.lastBackendError.isFatal) {
             ImGui::SameLine();
-            if (ImGui::Button("Ignore Error")) {
-                state.lastBackendError.Clear();
+            if (ImGui::Button("Report Issue")) {
+                Frontend::Platform::OpenURL("https://github.com/ManuFlosoYT/65c02-SIM/issues");
+            }
+
+            if (!errorState.isFatal) {
+                ImGui::SameLine();
+                if (ImGui::Button("Ignore Error")) {
+                    errorState.Clear();
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("Restart Backend")) {
+                if (lifecycle.RecreateBackend(cachedSidSampleRate)) {
+                    errorState.Clear();
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("Exit Application")) {
+                requestExit = true;
                 ImGui::CloseCurrentPopup();
             }
-        }
-
-        ImGui::SameLine();
-        if (ImGui::Button("Restart Backend")) {
-            if (state.RecreateBackend(state.cachedSidSampleRate)) {
-                state.lastBackendError.Clear();
-                ImGui::CloseCurrentPopup();
-            }
-        }
-
-        ImGui::SameLine();
-        if (ImGui::Button("Exit Application")) {
-            state.requestExit = true;
-            ImGui::CloseCurrentPopup();
-        }
-
-        ImGui::EndPopup();
-    }
+        });
 }
 
-}  // namespace Frontend
+}  // namespace GUI

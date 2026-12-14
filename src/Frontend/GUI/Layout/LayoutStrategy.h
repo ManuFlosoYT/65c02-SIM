@@ -4,11 +4,10 @@
 
 #include "Frontend/Control/GLRenderTargets.h"
 
-namespace Control {
-struct AppState;
-}  // namespace Control
-
 namespace GUI {
+
+struct WorkspaceContext;
+struct WorkspacePanels;
 
 struct WindowSlot {
     ImVec2 pos{};
@@ -45,7 +44,8 @@ public:
         const ImGuiViewport& viewport, const LayoutStyleBasis& basis,
         ImGuiIO& io, ImGuiStyle& style) const = 0;
 
-    virtual void DrawWorkspace(Control::AppState& state,
+    virtual void DrawWorkspace(WorkspaceContext& ctx,
+                               WorkspacePanels& panels,
                                const LayoutMetrics& metrics,
                                ImGuiWindowFlags baseFlags) const = 0;
 };

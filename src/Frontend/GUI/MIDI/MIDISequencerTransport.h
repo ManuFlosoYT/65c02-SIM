@@ -49,7 +49,7 @@ class MIDISequencerTransport {
         int pitch = 60;
         int velocity = 100;
         int priority = 0;
-        std::uint16_t features = 0;
+        std::uint32_t features = 0;
         MIDITrackRole role = MIDITrackRole::Harmony;
         std::uint8_t customWaveOverride = 0;
     };

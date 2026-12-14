@@ -1,27 +1,26 @@
 #include "Frontend/GUI/Debugger/DataInspectorWindow.h"
-#include "Frontend/GUI/Debugger/MemoryDataFormatter.h"
-#include "Frontend/GUI/Style/Style.h"
 
 #include <imgui.h>
 
 #include <algorithm>
-#include <cmath>
 #include <format>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-using namespace Control;
-using namespace Hardware;
-using namespace Core;
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/Style/Style.h"
+#include "Frontend/Platform/PlatformInput.h"
 
 namespace GUI {
 
 namespace {
 
-void RenderText(std::string_view text) { ImGui::TextUnformatted(text.data(), text.data() + text.size()); }
+void RenderText(std::string_view text) {
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+}
 
 void RenderTextDisabled(std::string_view text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -29,39 +28,51 @@ void RenderTextDisabled(std::string_view text) {
     ImGui::PopStyleColor();
 }
 
-struct InspectorState {
-    uint16_t startAddr = 0x0000;
-    uint16_t endAddr = 0x00FF;
-    int sizeMode = 0;
-    int signedIntMode = 0;
-    int selectedDeviceIdx = -1;
-};
+}  // namespace
 
-void DrawInspectorRangeControls(const std::vector<DeviceRegistration>& devices, InspectorState& state, float scale) {
+void DataInspectorPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
+    selectedDeviceIdx_ = -1;
+    cachedBackend_ = nullptr;
+    cachedCycles_ = UINT64_MAX;
+    cachedStrings_.clear();
+    cachedArrayBackend_ = nullptr;
+    cachedArrayCycles_ = UINT64_MAX;
+    cachedArraySnippet_.clear();
+}
+
+void DataInspectorPanel::Reset() {
+    OnBackendChanged(nullptr);
+    startAddr_ = 0x0000;
+    endAddr_ = 0x00FF;
+    sizeMode_ = RangeEndMode::EndAddress;
+    intWidth_ = DataWidth::Byte8;
+}
+
+void DataInspectorPanel::DrawRangeControls(std::span<const Hardware::DeviceRegistration> devices, float scale) {
     RenderTextDisabled("Presets:");
     ImGui::SameLine();
     if (ImGui::SmallButton("Zero Page")) {
-        state.startAddr = 0x0000;
-        state.endAddr = 0x00FF;
-        state.selectedDeviceIdx = -1;
+        startAddr_ = 0x0000;
+        endAddr_ = 0x00FF;
+        selectedDeviceIdx_ = -1;
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Stack")) {
-        state.startAddr = 0x0100;
-        state.endAddr = 0x01FF;
-        state.selectedDeviceIdx = -1;
+        startAddr_ = 0x0100;
+        endAddr_ = 0x01FF;
+        selectedDeviceIdx_ = -1;
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Vectors")) {
-        state.startAddr = 0xFFFA;
-        state.endAddr = 0xFFFF;
-        state.selectedDeviceIdx = -1;
+        startAddr_ = 0xFFFA;
+        endAddr_ = 0xFFFF;
+        selectedDeviceIdx_ = -1;
     }
 
-    std::vector<const DeviceRegistration*> validDevices;
+    std::vector<const Hardware::DeviceRegistration*> validDevices;
     validDevices.reserve(devices.size());
     for (const auto& reg : devices) {
-        if (reg.enabled && !reg.isVirtual) {
+        if (reg.enabled && !reg.isVirtual && reg.device != nullptr) {
             validDevices.push_back(&reg);
         }
     }
@@ -70,17 +81,17 @@ void DrawInspectorRangeControls(const std::vector<DeviceRegistration>& devices, 
         ImGui::SameLine();
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0F);
         const std::string previewText =
-            (state.selectedDeviceIdx >= 0 && std::cmp_less(state.selectedDeviceIdx, validDevices.size()))
-                ? std::string(validDevices.at(static_cast<size_t>(state.selectedDeviceIdx))->device->GetName())
+            (selectedDeviceIdx_ >= 0 && std::cmp_less(selectedDeviceIdx_, validDevices.size()))
+                ? std::string(validDevices.at(static_cast<size_t>(selectedDeviceIdx_))->device->GetName())
                 : "Select Device...";
         ImGui::SetNextItemWidth(180.0F * scale);
         if (ImGui::BeginCombo("##DevicePreset", previewText.c_str())) {
             for (size_t i = 0; i < validDevices.size(); ++i) {
-                bool isSelected = std::cmp_equal(state.selectedDeviceIdx, i);
+                const bool isSelected = std::cmp_equal(selectedDeviceIdx_, i);
                 if (ImGui::Selectable(validDevices.at(i)->device->GetName().c_str(), isSelected)) {
-                    state.selectedDeviceIdx = static_cast<int>(i);
-                    state.startAddr = validDevices.at(i)->startAddress;
-                    state.endAddr = validDevices.at(i)->endAddress;
+                    selectedDeviceIdx_ = static_cast<int>(i);
+                    startAddr_ = validDevices.at(i)->startAddress;
+                    endAddr_ = validDevices.at(i)->endAddress;
                 }
                 if (isSelected) {
                     ImGui::SetItemDefaultFocus();
@@ -93,92 +104,86 @@ void DrawInspectorRangeControls(const std::vector<DeviceRegistration>& devices, 
     ImGui::Spacing();
 
     ImGui::SetNextItemWidth(90.0F * scale);
-    uint16_t startVal = state.startAddr;
+    uint16_t startVal = startAddr_;
     if (ImGui::InputScalar("Start", ImGuiDataType_U16, &startVal, nullptr, nullptr, "0x%04X",
                            ImGuiInputTextFlags_CharsHexadecimal)) {
-        state.startAddr = startVal;
-        state.selectedDeviceIdx = -1;
+        startAddr_ = startVal;
+        selectedDeviceIdx_ = -1;
     }
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(70.0F * scale);
-    ImGui::Combo("##SizeMode", &state.sizeMode, "End\0Size\0");
+    int sizeModeIdx = static_cast<int>(sizeMode_);
+    if (ImGui::Combo("##SizeMode", &sizeModeIdx, "End\0Size\0")) {
+        sizeMode_ = static_cast<RangeEndMode>(sizeModeIdx);
+    }
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90.0F * scale);
-    if (state.sizeMode == 0) {
-        uint16_t endVal = state.endAddr;
+    if (sizeMode_ == RangeEndMode::EndAddress) {
+        uint16_t endVal = endAddr_;
         if (ImGui::InputScalar("##EndAddr", ImGuiDataType_U16, &endVal, nullptr, nullptr, "0x%04X",
                                ImGuiInputTextFlags_CharsHexadecimal)) {
-            state.endAddr = endVal;
-            state.selectedDeviceIdx = -1;
+            endAddr_ = endVal;
+            selectedDeviceIdx_ = -1;
         }
     } else {
-        int length = (state.endAddr >= state.startAddr) ? (state.endAddr - state.startAddr + 1) : 1;
+        int length = (endAddr_ >= startAddr_) ? (endAddr_ - startAddr_ + 1) : 1;
         if (ImGui::DragInt("##Length", &length, 1.0F, 1, 0x10000, "%d B")) {
             length = std::clamp(length, 1, 0x10000);
-            int newEnd = static_cast<int>(state.startAddr) + length - 1;
-            state.endAddr = static_cast<uint16_t>(std::clamp(newEnd, 0, 0xFFFF));
-            state.selectedDeviceIdx = -1;
+            const int newEnd = static_cast<int>(startAddr_) + length - 1;
+            endAddr_ = static_cast<uint16_t>(std::clamp(newEnd, 0, 0xFFFF));
+            selectedDeviceIdx_ = -1;
         }
     }
 
     ImGui::SameLine();
     if (ImGui::SmallButton("+1B")) {
-        if (state.endAddr < 0xFFFF) {
-            state.endAddr++;
-            state.selectedDeviceIdx = -1;
+        if (endAddr_ < 0xFFFF) {
+            endAddr_++;
+            selectedDeviceIdx_ = -1;
         }
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("+16B")) {
-        int newEnd = static_cast<int>(state.endAddr) + 16;
-        state.endAddr = static_cast<uint16_t>(std::min(newEnd, 0xFFFF));
-        state.selectedDeviceIdx = -1;
+        const int newEnd = static_cast<int>(endAddr_) + 16;
+        endAddr_ = static_cast<uint16_t>(std::min(newEnd, 0xFFFF));
+        selectedDeviceIdx_ = -1;
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("+256B")) {
-        int newEnd = static_cast<int>(state.endAddr) + 256;
-        state.endAddr = static_cast<uint16_t>(std::min(newEnd, 0xFFFF));
-        state.selectedDeviceIdx = -1;
+        const int newEnd = static_cast<int>(endAddr_) + 256;
+        endAddr_ = static_cast<uint16_t>(std::min(newEnd, 0xFFFF));
+        selectedDeviceIdx_ = -1;
     }
 
-    if (state.startAddr > state.endAddr) {
-        std::swap(state.startAddr, state.endAddr);
+    if (startAddr_ > endAddr_) {
+        std::swap(startAddr_, endAddr_);
     }
 
     ImGui::SameLine();
-    int byteCount = state.endAddr - state.startAddr + 1;
+    const int byteCount = endAddr_ - startAddr_ + 1;
     RenderTextDisabled(std::format("({} bytes)", byteCount));
 }
 
-void DrawAsciiStringsView(const Backend::IEmulatorBackend* backend, Hardware::Bus& bus, uint16_t startAddr,
-                          uint16_t endAddr) {
-    int totalBytes = endAddr - startAddr + 1;
+void DataInspectorPanel::DrawAsciiStringsView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus) {
+    const int totalBytes = endAddr_ - startAddr_ + 1;
 
     if (ImGui::CollapsingHeader("Detected Strings in Range", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::BeginChild("DetectedStringsChild", ImVec2(0, 110.0F), ImGuiChildFlags_Borders)) {
-            struct AsciiStringCache {
-                const Backend::IEmulatorBackend* backend = nullptr;
-                uint16_t startAddr = 0;
-                uint16_t endAddr = 0;
-                uint64_t totalCycles = UINT64_MAX;
-                std::vector<DetectedAsciiString> strings;
-            };
-            static AsciiStringCache cache;
-            const uint64_t currentCycles = backend->GetTotalCycles();
-            if (cache.backend != backend || cache.startAddr != startAddr || cache.endAddr != endAddr ||
-                cache.totalCycles != currentCycles) {
-                cache.strings = MemoryDataFormatter::DetectAsciiStrings(bus, startAddr, endAddr);
-                cache.backend = backend;
-                cache.startAddr = startAddr;
-                cache.endAddr = endAddr;
-                cache.totalCycles = currentCycles;
+            const uint64_t currentCycles = backend.GetTotalCycles();
+            if (cachedBackend_ != &backend || cachedStartAddr_ != startAddr_ || cachedEndAddr_ != endAddr_ ||
+                cachedCycles_ != currentCycles) {
+                cachedStrings_ = MemoryDataFormatter::DetectAsciiStrings(bus, startAddr_, endAddr_);
+                cachedBackend_ = &backend;
+                cachedStartAddr_ = startAddr_;
+                cachedEndAddr_ = endAddr_;
+                cachedCycles_ = currentCycles;
             }
-            for (const auto& item : cache.strings) {
+            for (const auto& item : cachedStrings_) {
                 RenderText(std::format("0x{:04X} (+{}): \"{}\"", item.address, item.length, item.text));
             }
-            if (cache.strings.empty()) {
+            if (cachedStrings_.empty()) {
                 RenderTextDisabled("No strings (>= 3 chars) found in selected range.");
             }
         }
@@ -199,8 +204,8 @@ void DrawAsciiStringsView(const Backend::IEmulatorBackend* backend, Hardware::Bu
         while (clipper.Step()) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                 ImGui::TableNextRow();
-                auto addr = static_cast<Word>(startAddr + i);
-                uint8_t byte = bus.ReadDirect(addr);
+                const auto addr = static_cast<Hardware::Word>(startAddr_ + i);
+                const uint8_t byte = bus.ReadDirect(addr);
 
                 ImGui::TableSetColumnIndex(0);
                 RenderTextDisabled(std::format("+0x{:04X}", i));
@@ -225,8 +230,9 @@ void DrawAsciiStringsView(const Backend::IEmulatorBackend* backend, Hardware::Bu
     }
 }
 
-void DrawPointersView(Hardware::Bus& bus, const std::vector<DeviceRegistration>& devices, InspectorState& state) {
-    int totalPointers = (state.endAddr - state.startAddr + 1) / 2;
+void DataInspectorPanel::DrawPointersView(const Hardware::Bus& bus,
+                                          std::span<const Hardware::DeviceRegistration> devices) {
+    const int totalPointers = (endAddr_ - startAddr_ + 1) / 2;
     if (totalPointers <= 0) {
         RenderTextDisabled("Range must be at least 2 bytes to inspect 16-bit pointers.");
         return;
@@ -248,10 +254,10 @@ void DrawPointersView(Hardware::Bus& bus, const std::vector<DeviceRegistration>&
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                 ImGui::PushID(i);
                 ImGui::TableNextRow();
-                auto addr = static_cast<Word>(state.startAddr + (i * 2));
-                uint8_t low = bus.ReadDirect(addr);
-                uint8_t high = bus.ReadDirect(static_cast<Word>(addr + 1));
-                auto targetPtr = static_cast<Word>(low | (high << 8));
+                const auto addr = static_cast<Hardware::Word>(startAddr_ + (i * 2));
+                const uint16_t targetPtr = MemoryDataFormatter::ReadWordLE(bus, addr);
+                const auto low = static_cast<uint8_t>(targetPtr & 0xFFU);
+                const auto high = static_cast<uint8_t>(targetPtr >> 8U);
 
                 ImGui::TableSetColumnIndex(0);
                 RenderText(std::format("0x{:04X}", addr));
@@ -263,9 +269,10 @@ void DrawPointersView(Hardware::Bus& bus, const std::vector<DeviceRegistration>&
                 RenderText(std::format("0x{:04X}", targetPtr));
 
                 ImGui::TableSetColumnIndex(3);
-                const DeviceRegistration* hitDev = nullptr;
+                const Hardware::DeviceRegistration* hitDev = nullptr;
                 for (const auto& reg : devices) {
-                    if (reg.enabled && !reg.isVirtual && targetPtr >= reg.startAddress && targetPtr <= reg.endAddress) {
+                    if (reg.enabled && !reg.isVirtual && reg.device != nullptr &&
+                        targetPtr >= reg.startAddress && targetPtr <= reg.endAddress) {
                         hitDev = &reg;
                         break;
                     }
@@ -279,15 +286,15 @@ void DrawPointersView(Hardware::Bus& bus, const std::vector<DeviceRegistration>&
                 }
 
                 ImGui::TableSetColumnIndex(4);
-                uint8_t derefVal = bus.ReadDirect(targetPtr);
-                char derefChar = (derefVal >= 32 && derefVal <= 126) ? static_cast<char>(derefVal) : '.';
+                const uint8_t derefVal = bus.ReadDirect(targetPtr);
+                const char derefChar = (derefVal >= 32 && derefVal <= 126) ? static_cast<char>(derefVal) : '.';
                 RenderText(std::format("0x{:02X} ('{}')", derefVal, derefChar));
 
                 ImGui::TableSetColumnIndex(5);
                 if (ImGui::SmallButton("Inspect")) {
-                    state.startAddr = targetPtr;
-                    state.endAddr = static_cast<uint16_t>(std::min(static_cast<int>(targetPtr) + 31, 0xFFFF));
-                    state.selectedDeviceIdx = -1;
+                    startAddr_ = targetPtr;
+                    endAddr_ = static_cast<uint16_t>(std::min(static_cast<int>(targetPtr) + 31, 0xFFFF));
+                    selectedDeviceIdx_ = -1;
                 }
 
                 ImGui::PopID();
@@ -297,35 +304,50 @@ void DrawPointersView(Hardware::Bus& bus, const std::vector<DeviceRegistration>&
     }
 }
 
-void DrawSignedIntegersView(Hardware::Bus& bus, uint16_t startAddr, uint16_t endAddr, int& mode) {
-    ImGui::RadioButton("8-bit (int8_t)", &mode, 0);
+void DataInspectorPanel::DrawSignedIntegersView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus) {
+    int modeInt = static_cast<int>(intWidth_);
+    if (ImGui::RadioButton("8-bit (int8_t)", &modeInt, static_cast<int>(DataWidth::Byte8))) {
+        intWidth_ = DataWidth::Byte8;
+    }
     ImGui::SameLine();
-    ImGui::RadioButton("16-bit Little-Endian (int16_t)", &mode, 1);
+    if (ImGui::RadioButton("16-bit Little-Endian (int16_t)", &modeInt, static_cast<int>(DataWidth::Word16))) {
+        intWidth_ = DataWidth::Word16;
+    }
 
-    int totalItems = (mode == 0) ? (endAddr - startAddr + 1) : ((endAddr - startAddr + 1) / 2);
+    const bool isByte = (intWidth_ == DataWidth::Byte8);
+    const int totalItems = isByte ? (endAddr_ - startAddr_ + 1) : ((endAddr_ - startAddr_ + 1) / 2);
     if (totalItems <= 0) {
         RenderTextDisabled("Not enough bytes in range for selected integer width.");
         return;
     }
 
-    std::string snippet = MemoryDataFormatter::FormatAsCArray(bus, startAddr, endAddr, mode);
+    const uint64_t currentCycles = backend.GetTotalCycles();
+    if (cachedArrayBackend_ != &backend || cachedArrayStart_ != startAddr_ || cachedArrayEnd_ != endAddr_ ||
+        cachedArrayWidth_ != intWidth_ || cachedArrayCycles_ != currentCycles) {
+        cachedArraySnippet_ = MemoryDataFormatter::FormatAsCArray(bus, startAddr_, endAddr_, intWidth_);
+        cachedArrayBackend_ = &backend;
+        cachedArrayStart_ = startAddr_;
+        cachedArrayEnd_ = endAddr_;
+        cachedArrayWidth_ = intWidth_;
+        cachedArrayCycles_ = currentCycles;
+    }
 
     RenderTextDisabled("Array preview:");
     ImGui::SameLine();
-    RenderText(snippet);
+    RenderText(cachedArraySnippet_);
     ImGui::SameLine();
     if (ImGui::SmallButton("Copy")) {
-        ImGui::SetClipboardText(snippet.c_str());
+        Frontend::Platform::SetClipboardText(cachedArraySnippet_);
     }
 
-    if (ImGui::BeginTable("SignedIntTable", (mode == 0) ? 5 : 4,
+    if (ImGui::BeginTable("SignedIntTable", isByte ? 5 : 4,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
                           ImVec2(0, -1.0F))) {
         ImGui::TableSetupColumn("Index", ImGuiTableColumnFlags_WidthFixed, 80.0F);
         ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 100.0F);
         ImGui::TableSetupColumn("Signed (Dec)", ImGuiTableColumnFlags_WidthFixed, 120.0F);
         ImGui::TableSetupColumn("Hex", ImGuiTableColumnFlags_WidthFixed, 100.0F);
-        if (mode == 0) {
+        if (isByte) {
             ImGui::TableSetupColumn("Unsigned (Dec)", ImGuiTableColumnFlags_WidthStretch);
         }
         ImGui::TableHeadersRow();
@@ -338,10 +360,10 @@ void DrawSignedIntegersView(Hardware::Bus& bus, uint16_t startAddr, uint16_t end
                 ImGui::TableSetColumnIndex(0);
                 RenderText(std::format("[{}]", i));
 
-                if (mode == 0) {
-                    auto addr = static_cast<Word>(startAddr + i);
-                    uint8_t raw = bus.ReadDirect(addr);
-                    auto sVal = static_cast<int8_t>(raw);
+                if (isByte) {
+                    const auto addr = static_cast<Hardware::Word>(startAddr_ + i);
+                    const uint8_t raw = bus.ReadDirect(addr);
+                    const auto sVal = static_cast<int8_t>(raw);
 
                     ImGui::TableSetColumnIndex(1);
                     RenderText(std::format("0x{:04X}", addr));
@@ -355,11 +377,9 @@ void DrawSignedIntegersView(Hardware::Bus& bus, uint16_t startAddr, uint16_t end
                     ImGui::TableSetColumnIndex(4);
                     RenderText(std::format("{}", raw));
                 } else {
-                    auto addr = static_cast<Word>(startAddr + (i * 2));
-                    uint8_t low = bus.ReadDirect(addr);
-                    uint8_t high = bus.ReadDirect(static_cast<Word>(addr + 1));
-                    auto raw = static_cast<uint16_t>(low | (high << 8));
-                    auto sVal = static_cast<int16_t>(raw);
+                    const auto addr = static_cast<Hardware::Word>(startAddr_ + (i * 2));
+                    const uint16_t raw = MemoryDataFormatter::ReadWordLE(bus, addr);
+                    const auto sVal = static_cast<int16_t>(raw);
 
                     ImGui::TableSetColumnIndex(1);
                     RenderText(std::format("0x{:04X}", addr));
@@ -376,33 +396,30 @@ void DrawSignedIntegersView(Hardware::Bus& bus, uint16_t startAddr, uint16_t end
     }
 }
 
-}  // namespace
-
-void DrawDataInspectorWindow(AppState& state) {
-    if (!state.backend) {
+void DataInspectorPanel::Draw(DebuggerContext& ctx) {
+    if (!ctx.backend) {
         return;
     }
-    Bus& bus = state.backend->GetMem();
+    const Hardware::Bus& bus = ctx.backend->GetMem();
     const auto& devices = bus.GetRegisteredDevices();
-    static InspectorState inspector;
 
     ImGui::TextUnformatted("Data & Structure Inspector");
     ImGui::Separator();
 
-    DrawInspectorRangeControls(devices, inspector, state.render.uiScale);
+    DrawRangeControls(devices, ctx.uiScale);
     ImGui::Spacing();
 
     if (ImGui::BeginTabBar("DataInspectorTabs")) {
         if (ImGui::BeginTabItem("ASCII Strings")) {
-            DrawAsciiStringsView(state.backend.get(), bus, inspector.startAddr, inspector.endAddr);
+            DrawAsciiStringsView(*ctx.backend, bus);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("16-bit Pointers")) {
-            DrawPointersView(bus, devices, inspector);
+            DrawPointersView(bus, devices);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Signed Integers")) {
-            DrawSignedIntegersView(bus, inspector.startAddr, inspector.endAddr, inspector.signedIntMode);
+            DrawSignedIntegersView(*ctx.backend, bus);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

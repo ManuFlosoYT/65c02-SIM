@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "CompilerDiagnosticParser.h"
 #include <algorithm>
 #include <cctype>
@@ -10,8 +9,8 @@ bool CompilerDiagnosticParser::IsSizeOverflowError(const std::string& log) {
            log.find("address range overlaps with") != std::string::npos;
 }
 
-std::vector<CompilerFrontend::Diagnostic> CompilerDiagnosticParser::ParseDiagnostics(const std::string& log) {
-    std::vector<CompilerFrontend::Diagnostic> diagnostics;
+std::vector<Diagnostic> CompilerDiagnosticParser::ParseDiagnostics(const std::string& log) {
+    std::vector<Diagnostic> diagnostics;
     std::istringstream stream(log);
     std::string line;
 
@@ -92,5 +91,3 @@ std::vector<CompilerFrontend::Diagnostic> CompilerDiagnosticParser::ParseDiagnos
 
     return diagnostics;
 }
-
-#endif

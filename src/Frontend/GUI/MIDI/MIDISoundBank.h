@@ -16,7 +16,7 @@ inline constexpr std::uint8_t SID_WAVE_SAW = 0x20;
 inline constexpr std::uint8_t SID_WAVE_PULSE = 0x40;
 inline constexpr std::uint8_t SID_WAVE_NOISE = 0x80;
 
-enum class SIDFeatureFlags : std::uint16_t {
+enum class SIDFeatureFlags : std::uint32_t {
     None = 0,
     PWMSweep = 1U << 0U,
     Vibrato = 1U << 1U,
@@ -33,7 +33,8 @@ enum class SIDFeatureFlags : std::uint16_t {
     FilterBrass = 1U << 12U,
     LeadFilter = 1U << 13U,
     PadFilter = 1U << 14U,
-    FilterLFO = 1U << 15U
+    FilterLFO = 1U << 15U,
+    TestReset = 1U << 16U
 };
 
 struct SIDPatchParams {
@@ -43,7 +44,7 @@ struct SIDPatchParams {
     std::uint8_t sustainReleaseBase = 0x05;
     std::uint8_t effectiveSustainRelease = 0xC5;
     std::uint16_t pulseWidth = 0x0600;
-    std::uint16_t features = 0;
+    std::uint32_t features = 0;
     float maxDrumLengthSec = 0.15F;
     int drumPriorityRank = 0;
 };
@@ -68,14 +69,22 @@ struct WaveformOption {
     std::uint8_t waveMask = 0;
 };
 
+struct DecodedPatchInfo {
+    std::uint8_t attack = 0;
+    std::uint8_t decay = 0;
+    std::uint8_t sustain = 0;
+    std::uint8_t release = 0;
+    float pulseDutyPct = 0.0F;
+};
+
 class MIDISoundBank {
    public:
     static void EnsureLoaded();
     static bool ReloadFromJsonFile(const std::string& jsonPath);
 
-    static const SIDPatchParams& GetInstrumentParams(int program, int channel, int note, int velocity,
-                                                     Hardware::SIDModel chip = Hardware::SIDModel::MOS8580,
-                                                     std::uint8_t customWaveOverride = 0);
+    static SIDPatchParams GetInstrumentParams(int program, int channel, int note, int velocity,
+                                              Hardware::SIDModel chip = Hardware::SIDModel::MOS8580,
+                                              std::uint8_t customWaveOverride = 0);
 
     static const std::vector<MelodicPresetInfo>& GetMelodicPresets();
     static const std::vector<PercussionKitInfo>& GetPercussionKits();
@@ -84,7 +93,9 @@ class MIDISoundBank {
     static std::string GetProgramName(int program);
     static std::string GetPercussionNoteName(int note);
     static std::string FormatWaveformMask(std::uint8_t waveMask);
-    static std::vector<std::string> FormatFeatureList(std::uint16_t features);
+    static std::vector<std::string> FormatFeatureList(std::uint32_t features);
+    [[nodiscard]] static DecodedPatchInfo DecodePatchInfo(const SIDPatchParams& patch) noexcept;
+    [[nodiscard]] static std::string FormatPatchSummary(const SIDPatchParams& patch);
 };
 
 }  // namespace GUI::MIDI

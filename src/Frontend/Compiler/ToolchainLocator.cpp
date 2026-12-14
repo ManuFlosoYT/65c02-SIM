@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "Frontend/Compiler/ToolchainLocator.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
@@ -138,5 +137,3 @@ std::string ToolchainLocator::FindDwarfdump() {
 std::string ToolchainLocator::FindNm() {
     return FindTool("llvm-nm");
 }
-
-#endif

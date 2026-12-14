@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "CompilerFrontend.h"
 #include "CompilerVFS.h"
 #include "ToolchainLocator.h"
@@ -32,8 +31,10 @@ static void WriteTextFile(const std::string& path, const std::string& txt) {
     }
 }
 
-int CompilerFrontend::RunCommand(const std::string& cmd, std::string& output) {
-    return ProcessRunner::RunCommand(cmd, output);
+int CompilerFrontend::RunCommand(const std::string& cmd,
+                                 std::string& output,
+                                 const std::filesystem::path& workingDir) {
+    return ProcessRunner::RunCommand(cmd, output, workingDir);
 }
 
 bool CompilerFrontend::LoadELF(Control::SymbolTable& table, const std::string& elfPath) {
@@ -42,14 +43,6 @@ bool CompilerFrontend::LoadELF(Control::SymbolTable& table, const std::string& e
 
 std::vector<CompilerFrontend::Diagnostic> CompilerFrontend::ParseDiagnostics(const std::string& log) {
     return CompilerDiagnosticParser::ParseDiagnostics(log);
-}
-
-std::string CompilerFrontend::GenerateLinkerScript(const std::string& code) {
-    return LinkerScriptGenerator::GenerateLinkerScript(code);
-}
-
-std::string CompilerFrontend::GenerateAppLinkerScript() {
-    return LinkerScriptGenerator::GenerateAppLinkerScript();
 }
 
 CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const std::string& code,
@@ -88,12 +81,8 @@ CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const st
 
     std::string linkScript = tempDir + "/link.ld";
     if (type == BuildType::MicroDOS) {
-        std::string cleanCode = LinkerScriptGenerator::StripComments(code);
-        bool hasGpu = cleanCode.find("--gpu") != std::string::npos || cleanCode.find("GPU.h") != std::string::npos ||
-                      cleanCode.find("Mouse.h") != std::string::npos || cleanCode.find("Font5x5.h") != std::string::npos ||
-                      cleanCode.find("Font3x5.h") != std::string::npos;
         size_t numOverlays = LinkerScriptGenerator::DetectOverlayCount(code);
-        WriteTextFile(linkScript, LinkerScriptGenerator::GenerateAppLinkerScript(hasGpu, numOverlays));
+        WriteTextFile(linkScript, LinkerScriptGenerator::GenerateAppLinkerScript(res.hardware.gpu, numOverlays));
     } else {
         WriteTextFile(linkScript, LinkerScriptGenerator::GenerateLinkerScript(code));
     }
@@ -188,4 +177,3 @@ CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const st
     res.diagnostics = ParseDiagnostics(res.log);
     return res;
 }
-#endif

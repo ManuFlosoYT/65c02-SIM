@@ -1,8 +1,7 @@
-#ifndef TARGET_WASM
 #include "ProcessRunner.h"
-#include "CompilerVFS.h"
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <windows.h>
 
 static void WriteTextFile(const std::string& path, const std::string& txt) {
@@ -12,19 +11,35 @@ static void WriteTextFile(const std::string& path, const std::string& txt) {
     }
 }
 
-int ProcessRunner::PlatformRunCommand(const std::string& cmd, const std::string& logFile) {
+static std::wstring ToWide(std::string_view utf8) {
+    if (utf8.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) {
+        return std::wstring(utf8.begin(), utf8.end());
+    }
+    std::wstring wide(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), needed);
+    return wide;
+}
+
+int ProcessRunner::PlatformRunCommand(const std::string& cmd,
+                                      const std::string& logFile,
+                                      const std::filesystem::path& workingDir) {
     SECURITY_ATTRIBUTES saAttr;
     saAttr.nLength = sizeof(SECURITY_ATTRIBUTES);
     saAttr.bInheritHandle = TRUE;
     saAttr.lpSecurityDescriptor = nullptr;
 
-    HANDLE hLog = CreateFileA(logFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &saAttr, CREATE_ALWAYS,
+    const std::wstring logFileW = ToWide(logFile);
+    HANDLE hLog = CreateFileW(logFileW.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &saAttr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hLog == INVALID_HANDLE_VALUE) {
         return -1;
     }
 
-    STARTUPINFOA si;
+    STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
@@ -33,8 +48,10 @@ int ProcessRunner::PlatformRunCommand(const std::string& cmd, const std::string&
     si.dwFlags |= STARTF_USESTDHANDLES;
     ZeroMemory(&pi, sizeof(pi));
 
-    std::string mutableCmd = cmd;
-    if (!CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+    std::wstring mutableCmdW = ToWide(cmd);
+    const std::wstring workingDirW = workingDir.wstring();
+    const wchar_t* lpCurrentDir = workingDir.empty() ? nullptr : workingDirW.c_str();
+    if (!CreateProcessW(nullptr, mutableCmdW.data(), nullptr, nullptr, TRUE, 0, nullptr, lpCurrentDir, &si, &pi)) {
         CloseHandle(hLog);
         WriteTextFile(logFile, "Error: Failed to execute process: error code " + std::to_string(GetLastError()) + "\n");
         return -1;
@@ -50,4 +67,3 @@ int ProcessRunner::PlatformRunCommand(const std::string& cmd, const std::string&
 
     return static_cast<int>(exitCode);
 }
-#endif

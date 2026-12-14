@@ -19,8 +19,11 @@ struct IDEState {
     std::string currentFilePath;
     std::vector<uint8_t> exportBinary;
     bool open = false;
-    bool isCMode = true;
     IDEMode mode = IDEMode::C;
+
+    [[nodiscard]] constexpr bool IsCMode() const noexcept {
+        return mode == IDEMode::C;
+    }
 };
 
 }  // namespace Control

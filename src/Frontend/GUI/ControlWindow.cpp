@@ -1,27 +1,25 @@
 #include "Frontend/GUI/ControlWindow.h"
-#include "Frontend/FFmpegEncoder.h"
-#include "Frontend/GUI/RegistersWindow.h"
-#include "Frontend/GUI/CustomFileDialog.h"
-#include <algorithm>
-#include <cmath>
-#include <filesystem>
-#include <string>
-#include <unordered_set>
-#include <vector>
+
 #include <imgui.h>
 #include <imgui_internal.h>
-#include "Frontend/GUI/Style/Style.h"
 
-using Frontend::CustomFileDialog;
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
-#include "Hardware/Core/Console.h"
-#include "Frontend/GUI/Debugger/DebugMenu.h"
 #include "Backend/IEmulatorBackend.h"
-#include "Hardware/Core/CartridgeLoader.h"
-#include "Frontend/Control/CartridgeUtils.h"
-#ifdef TARGET_WASM
-#include "Frontend/web/WebFileUtils.h"
-#endif
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Control/GLRenderTargets.h"
+#include "Frontend/Control/RecordingController.h"
+#include "Frontend/Control/RomCartridgeController.h"
+#include "Frontend/GUI/RegistersWindow.h"
+#include "Frontend/GUI/Style/Style.h"
+#include "Frontend/Platform/PlatformCapabilities.h"
+#include "Frontend/Platform/PlatformFileTransfer.h"
 
 using namespace Control;
 using namespace Core;
@@ -29,150 +27,123 @@ using namespace Hardware;
 
 namespace GUI {
 
-static void DrawRecordingControls(AppState& state);
+namespace {
 
-
-
-static void DrawPlaybackControls(AppState& state) {
-    bool isHalted = state.backend && state.backend->IsHalted();
-    ImGui::BeginDisabled((!state.rom.loaded && !state.script.loaded) || isHalted || !state.backend);
-    const bool isPaused = !state.backend || state.backend->IsPaused();
-    if (isPaused) {
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::RunBg);
-        ImGui::PushStyleColor(ImGuiCol_Border, Theme::AccentActive);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+std::string FormatRuntimeStatsTooltip(const Backend::IEmulatorBackend* backend, const Core::RuntimeStats& stats) {
+    std::string text = "Simulation Rate\n";
+    text += std::format("Cycles/s: {}\n", stats.cyclesPerSecond);
+    if (backend != nullptr && backend->IsGPUEnabled()) {
+        const double gpuPercent = stats.cyclesPerSecond > 0
+                                      ? (static_cast<double>(stats.gpuCyclesPerSecond) * 100.0 /
+                                         static_cast<double>(stats.cyclesPerSecond))
+                                      : 0.0;
+        text += std::format("CPU Cycles/s: {}\n", stats.cpuCyclesPerSecond);
+        text += std::format("GPU Cycles/s: {} ({:.2f}%)\n", stats.gpuCyclesPerSecond, gpuPercent);
     }
-    if (ImGui::Button(isPaused ? "Run" : "Pause")) {
-        if (state.backend) {
-            if (isPaused) {
-                state.backend->Resume();
-            } else {
-                state.backend->Pause();
+    text += std::format("Instructions/s: {}\n", stats.instructionsPerSecond);
+    text += std::format("Slices/s: {}\n\n", stats.slicesPerSecond);
+
+    text += "Batch & Components\n";
+    const double avgBatchUs = static_cast<double>(stats.avgBatchDurationNs) / 1000.0;
+    const double lastBatchUs = static_cast<double>(stats.lastBatchDurationNs) / 1000.0;
+    text += std::format("Avg Batch Time: {:.2f} us\n", avgBatchUs);
+    text += std::format("Last Batch Time: {:.2f} us\n", lastBatchUs);
+    const uint64_t refCycles = stats.avgBatchCycles > 0 ? stats.avgBatchCycles : stats.lastBatchCycles;
+    text += std::format("Batch Cycles: {}\n", refCycles);
+    text += std::format("Batches/s: {}\n", stats.batchesPerSecond);
+
+    std::vector<std::string> activeComponents;
+    std::unordered_set<const Hardware::IBusDevice*> seenDevices;
+    if (backend != nullptr) {
+        for (const auto& reg : backend->GetMem().GetRegisteredDevices()) {
+            if (reg.enabled && reg.device != nullptr && !seenDevices.contains(reg.device)) {
+                seenDevices.insert(reg.device);
+                activeComponents.push_back(reg.device->GetName());
             }
         }
     }
-    if (isPaused) {
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(2);
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (isHalted) {
-            ImGui::TextUnformatted("CPU is halted. Reset system to run.");
-        } else if (!state.rom.loaded && !state.script.loaded) {
-            ImGui::TextUnformatted("Load a ROM or script to start execution.");
-        } else if (isPaused) {
-            ImGui::TextUnformatted("Resume CPU execution.");
-        } else {
-            ImGui::TextUnformatted("Pause CPU execution.");
-        }
-        ImGui::EndTooltip();
-    }
-    ImGui::SameLine();
-    bool stepDisabled = !state.backend || !state.backend->IsPaused() || isHalted;
-    ImGui::BeginDisabled(stepDisabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    if (ImGui::Button("Step")) {
-        if (state.backend) {
-            state.backend->Step();
-        }
-    }
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (isHalted) {
-            ImGui::TextUnformatted("CPU is halted. Reset system to step.");
-        } else if (!state.rom.loaded && !state.script.loaded) {
-            ImGui::TextUnformatted("Load a ROM or script to step.");
-        } else if (state.backend && !state.backend->IsPaused()) {
-            ImGui::TextUnformatted("Emulator must be paused to use Step.");
-        } else {
-            ImGui::TextUnformatted("Execute a single CPU instruction.");
-        }
-        ImGui::EndTooltip();
-    }
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    bool canRewind = state.backend && state.backend->CanRewind() && state.backend->IsRunning() && state.backend->IsPaused();
-    ImGui::BeginDisabled(!canRewind);
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    if (ImGui::Button("Rewind")) {
-        if (state.backend) {
-            state.backend->Rewind();
-        }
-    }
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!state.backend || !state.backend->IsRunning()) {
-            ImGui::TextUnformatted("Rewind unavailable: Emulation has not started.");
-        } else if (!state.backend->IsPaused()) {
-            ImGui::TextUnformatted("Rewind unavailable: Emulator must be paused.");
-        } else if (!state.backend->CanRewind()) {
-            ImGui::TextUnformatted("Rewind unavailable: No execution history available.");
-        } else {
-            ImGui::TextUnformatted("Rewind emulation to previous instruction / frame state.");
-        }
-        ImGui::EndTooltip();
-    }
-    ImGui::EndDisabled();
 
-    ImGui::SameLine();
-    DrawRecordingControls(state);
+    const size_t compCount = std::max<size_t>(1, activeComponents.size());
+    const uint64_t refBatchNs = stats.avgBatchDurationNs > 0 ? stats.avgBatchDurationNs : stats.lastBatchDurationNs;
+    const double timePerCompBatchUs = (static_cast<double>(refBatchNs) / 1000.0) / static_cast<double>(compCount);
+    const double timePerCompCycleNs = refCycles > 0
+                                          ? (static_cast<double>(refBatchNs) /
+                                             (static_cast<double>(compCount) * static_cast<double>(refCycles)))
+                                          : 0.0;
+
+    std::string compListStr;
+    for (size_t i = 0; i < activeComponents.size(); ++i) {
+        if (i > 0) {
+            compListStr += ", ";
+        }
+        compListStr += activeComponents[i];
+    }
+    text += std::format("Active Bus Devices ({}): {}\n", activeComponents.size(), compListStr);
+    text += std::format("Avg / Component (Batch): {:.2f} us\n", timePerCompBatchUs);
+    text += std::format("Avg / Component (Cycle): {:.2f} ns\n\n", timePerCompCycleNs);
+
+    text += "Scheduler (Last 1s)\n";
+    const double emuMs = static_cast<double>(stats.emulationNanoseconds) / 1'000'000.0;
+    const double sleepMs = static_cast<double>(stats.sleepNanoseconds) / 1'000'000.0;
+    const double lateMs = static_cast<double>(stats.lateNanoseconds) / 1'000'000.0;
+    text += std::format("Emulation: {:.2f} ms ({:.1f}% load)\n", emuMs, emuMs / 10.0);
+    text += std::format("Sleep: {:.2f} ms ({:.1f}% idle)\n", sleepMs, sleepMs / 10.0);
+    text += std::format("Late: {:.2f} ms", lateMs);
+    return text;
 }
 
-static void DrawAudioVideoControls(AppState& state) {
-    static const Core::Cartridge emptyCart;
-    const auto& cart = state.backend ? state.backend->GetCartridge() : emptyCart;
-    bool gpuOverridden = cart.config.gpuEnabled.has_value();
-    ImGui::BeginDisabled(gpuOverridden || !state.backend);
-    if (ImGui::Checkbox("GPU", &state.emulation.gpuEnabled)) {
-        if (state.backend) {
-            state.backend->SetGPUEnabled(state.emulation.gpuEnabled);
+void DrawAudioVideoControls(Backend::IEmulatorBackend* backend, EmulationState& emulation, float uiScale) {
+    const Core::Cartridge* cart = backend != nullptr ? &backend->GetCartridge() : nullptr;
+    const bool gpuOverridden = cart != nullptr && cart->config.gpuEnabled.has_value();
+    ImGui::BeginDisabled(gpuOverridden || backend == nullptr);
+    if (ImGui::Checkbox("GPU", &emulation.gpuEnabled)) {
+        if (backend != nullptr) {
+            backend->SetGPUEnabled(emulation.gpuEnabled);
         }
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
-        if (gpuOverridden) ImGui::TextUnformatted("Managed by Cartridge");
-        else ImGui::TextUnformatted("Enable/Disable Graphics Processing Unit (GPU)");
+        if (gpuOverridden) {
+            ImGui::TextUnformatted("Managed by Cartridge");
+        } else {
+            ImGui::TextUnformatted("Enable/Disable Graphics Processing Unit (GPU)");
+        }
         ImGui::EndTooltip();
     }
 
     ImGui::SameLine();
-    bool soundEnabled = state.backend ? state.backend->GetSID().IsSoundEnabled() : true;
-    bool sidOverridden = cart.config.sidEnabled.has_value();
-    ImGui::BeginDisabled(sidOverridden || !state.backend);
+    bool soundEnabled = backend != nullptr ? backend->GetSID().IsSoundEnabled() : true;
+    const bool sidOverridden = cart != nullptr && cart->config.sidEnabled.has_value();
+    ImGui::BeginDisabled(sidOverridden || backend == nullptr);
     if (ImGui::Checkbox("SID", &soundEnabled)) {
-        if (state.backend) {
-            state.backend->GetSID().EnableSound(soundEnabled);
+        if (backend != nullptr) {
+            backend->GetSID().EnableSound(soundEnabled);
         }
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
-        if (sidOverridden) ImGui::TextUnformatted("Managed by Cartridge");
-        else ImGui::TextUnformatted("Enable/Disable Sound Interface Device (SID)");
+        if (sidOverridden) {
+            ImGui::TextUnformatted("Managed by Cartridge");
+        } else {
+            ImGui::TextUnformatted("Enable/Disable Sound Interface Device (SID)");
+        }
         ImGui::EndTooltip();
     }
 
     if (soundEnabled) {
         ImGui::SameLine();
-        bool sidModelOverridden = cart.config.sidModel.has_value();
-        ImGui::BeginDisabled(sidModelOverridden || !state.backend);
-        ImGui::PushItemWidth(150.0F * state.render.uiScale);
-        const char* sidModels[] = { "MOS 6581", "MOS 8580" };
-        int currentSIDModel = (state.backend && state.backend->GetSID().GetModel() == Hardware::SIDModel::MOS6581) ? 0 : 1;
+        const bool sidModelOverridden = cart != nullptr && cart->config.sidModel.has_value();
+        ImGui::BeginDisabled(sidModelOverridden || backend == nullptr);
+        ImGui::PushItemWidth(150.0F * uiScale);
+        const char* sidModels[] = {"MOS 6581", "MOS 8580"};
+        int currentSIDModel =
+            (backend != nullptr && backend->GetSID().GetModel() == Hardware::SIDModel::MOS6581) ? 0 : 1;
         if (ImGui::Combo("##SIDModel", &currentSIDModel, sidModels, 2)) {
-            if (state.backend) {
-                state.backend->GetSID().SetModel(currentSIDModel == 0 ? Hardware::SIDModel::MOS6581 : Hardware::SIDModel::MOS8580);
+            if (backend != nullptr) {
+                backend->GetSID().SetModel(
+                    currentSIDModel == 0 ? Hardware::SIDModel::MOS6581 : Hardware::SIDModel::MOS8580);
             }
         }
         ImGui::PopItemWidth();
@@ -186,113 +157,16 @@ static void DrawAudioVideoControls(AppState& state) {
     }
 }
 
-static void DrawControlButtonBar(AppState& state) {
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    if (ImGui::Button("Settings")) {
-        state.debugger.open = true;
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Open settings and debug menu.");
-        ImGui::EndTooltip();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Reset")) {
-        Control::PromptOrExecuteCartridgeAction(state, Control::PendingCartridgeAction::Reset);
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Reset CPU, memory, and emulation state.");
-        ImGui::EndTooltip();
-    }
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-
-    ImGui::SameLine();
-    DrawPlaybackControls(state);
-
-    ImGui::SameLine();
-    DrawAudioVideoControls(state);
-}
-
-static void DrawTargetIPS(AppState& state) {
-    static int s_currentUnit = 0;
-    static int s_lastIPS = -1;
-    static double s_displayValue = 1.0;
-
-    if (state.emulation.instructionsPerFrame != s_lastIPS) {
-        s_lastIPS = state.emulation.instructionsPerFrame;
-        double mult = (s_currentUnit == 0) ? 1'000'000.0 : (s_currentUnit == 1 ? 1'000.0 : 1.0);
-        s_displayValue = static_cast<double>(s_lastIPS) / mult;
-    }
-
-    static const Core::Cartridge emptyCart;
-    const auto& cart = state.backend ? state.backend->GetCartridge() : emptyCart;
-    bool ipsOverridden = cart.config.targetIPS.has_value();
-    ImGui::BeginDisabled(ipsOverridden || !state.backend);
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
-    ImGui::TextUnformatted("Target:");
-    ImGui::PopStyleColor();
-    ImGui::SameLine();
-
-    ImGui::SetNextItemWidth(80.0F * state.render.uiScale);
-    if (ImGui::InputDouble("##TargetFreq", &s_displayValue, 0.0, 0.0, "%g")) {
-        if (s_displayValue > 0.0) {
-            while (s_displayValue >= 1000.0 && s_currentUnit > 0) {
-                s_displayValue /= 1000.0;
-                s_currentUnit--;
-            }
-            while (s_displayValue < 1.0 && s_currentUnit < 2) {
-                s_displayValue *= 1000.0;
-                s_currentUnit++;
-            }
-        }
-        double mult = (s_currentUnit == 0) ? 1'000'000.0 : (s_currentUnit == 1 ? 1'000.0 : 1.0);
-        int newIPS = std::max(1, static_cast<int>(std::round(s_displayValue * mult)));
-        state.emulation.instructionsPerFrame = newIPS;
-        if (state.backend) {
-            state.backend->SetTargetIPS(newIPS);
-        }
-        s_lastIPS = newIPS;
-    }
-
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(95.0F * state.render.uiScale);
-    const char* unitsHz[] = { "MHz", "KHz", "Hz" };
-    const char* unitsIPS[] = { "MIPS", "KIPS", "IPS" };
-    const char** units = state.emulation.cycleAccurate ? unitsHz : unitsIPS;
-    int prevUnit = s_currentUnit;
-    if (ImGui::Combo("##TargetUnit", &s_currentUnit, units, 3)) {
-        if (s_currentUnit != prevUnit) {
-            double prevMult = (prevUnit == 0) ? 1'000'000.0 : (prevUnit == 1 ? 1'000.0 : 1.0);
-            double newMult = (s_currentUnit == 0) ? 1'000'000.0 : (s_currentUnit == 1 ? 1'000.0 : 1.0);
-            s_displayValue = (s_displayValue * prevMult) / newMult;
-        }
-    }
-
-    ImGui::EndDisabled();
-    if (ipsOverridden && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (ImGui::BeginItemTooltip()) {
-            ImGui::TextUnformatted("Managed by Cartridge");
-            ImGui::EndTooltip();
-        }
-    }
-}
-
-static void DrawActualIPS(AppState& state) {
-    const auto stats = state.backend ? state.backend->GetRuntimeStats() : Core::RuntimeStats{};
-    const uint64_t displayedRate = state.emulation.cycleAccurate
+void DrawActualIPS(const Backend::IEmulatorBackend* backend, const EmulationState& emulation) {
+    const auto stats = backend != nullptr ? backend->GetRuntimeStats() : Core::RuntimeStats{};
+    const uint64_t displayedRate = emulation.cycleAccurate
                                        ? stats.cyclesPerSecond
                                        : stats.instructionsPerSecond;
-    const char* unitM = state.emulation.cycleAccurate ? "MHz" : "MIPS";
-    const char* unitK = state.emulation.cycleAccurate ? "KHz" : "KIPS";
-    const char* unitH = state.emulation.cycleAccurate ? "Hz" : "IPS";
-    const auto targetRate = state.backend ? static_cast<uint64_t>(state.backend->GetTargetIPS()) : 1000000ULL;
-    const bool isLate = state.backend && state.backend->IsRunning() && !state.backend->IsPaused() &&
+    const char* unitM = emulation.cycleAccurate ? "MHz" : "MIPS";
+    const char* unitK = emulation.cycleAccurate ? "KHz" : "KIPS";
+    const char* unitH = emulation.cycleAccurate ? "Hz" : "IPS";
+    const auto targetRate = backend != nullptr ? static_cast<uint64_t>(backend->GetTargetIPS()) : 1000000ULL;
+    const bool isLate = backend != nullptr && backend->IsRunning() && !backend->IsPaused() &&
                         (displayedRate < static_cast<uint64_t>(static_cast<double>(targetRate) * 0.95));
     ImGui::PushStyleColor(ImGuiCol_Text, isLate ? Theme::RecActive : Theme::AccentPrimary);
     if (displayedRate >= 1000000) {
@@ -306,96 +180,34 @@ static void DrawActualIPS(AppState& state) {
 
     if (ImGui::IsItemHovered()) {
         if (ImGui::BeginItemTooltip()) {
-            ImGui::TextUnformatted("Simulation Rate");
-            ImGui::Separator();
-            ImGui::Text("Cycles/s: %llu", static_cast<unsigned long long>(stats.cyclesPerSecond));
-            if (state.backend && state.backend->IsGPUEnabled()) {
-                const double gpuPercent = stats.cyclesPerSecond > 0
-                                              ? (static_cast<double>(stats.gpuCyclesPerSecond) * 100.0 /
-                                                 static_cast<double>(stats.cyclesPerSecond))
-                                              : 0.0;
-                ImGui::Text("CPU Cycles/s: %llu", static_cast<unsigned long long>(stats.cpuCyclesPerSecond));
-                ImGui::Text("GPU Cycles/s: %llu (%.2f%%)", static_cast<unsigned long long>(stats.gpuCyclesPerSecond),
-                            gpuPercent);
-            }
-            ImGui::Text("Instructions/s: %llu", static_cast<unsigned long long>(stats.instructionsPerSecond));
-            ImGui::Text("Slices/s: %llu", static_cast<unsigned long long>(stats.slicesPerSecond));
-
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Batch & Components");
-            ImGui::Separator();
-            const double avgBatchUs = static_cast<double>(stats.avgBatchDurationNs) / 1000.0;
-            const double lastBatchUs = static_cast<double>(stats.lastBatchDurationNs) / 1000.0;
-            ImGui::Text("Avg Batch Time: %.2f us", avgBatchUs);
-            ImGui::Text("Last Batch Time: %.2f us", lastBatchUs);
-            const uint64_t refCycles = stats.avgBatchCycles > 0 ? stats.avgBatchCycles : stats.lastBatchCycles;
-            ImGui::Text("Batch Cycles: %llu", static_cast<unsigned long long>(refCycles));
-            ImGui::Text("Batches/s: %llu", static_cast<unsigned long long>(stats.batchesPerSecond));
-
-            std::vector<std::string> activeComponents;
-            std::unordered_set<const Hardware::IBusDevice*> seenDevices;
-            if (state.backend) {
-                for (const auto& reg : state.backend->GetMem().GetRegisteredDevices()) {
-                    if (reg.enabled && reg.device && !seenDevices.contains(reg.device)) {
-                        seenDevices.insert(reg.device);
-                        activeComponents.push_back(reg.device->GetName());
-                    }
-                }
-            }
-
-            const size_t compCount = std::max<size_t>(1, activeComponents.size());
-            const uint64_t refBatchNs = stats.avgBatchDurationNs > 0 ? stats.avgBatchDurationNs : stats.lastBatchDurationNs;
-            const double timePerCompBatchUs = (static_cast<double>(refBatchNs) / 1000.0) / static_cast<double>(compCount);
-            const double timePerCompCycleNs = refCycles > 0
-                                                  ? (static_cast<double>(refBatchNs) /
-                                                     (static_cast<double>(compCount) * static_cast<double>(refCycles)))
-                                                  : 0.0;
-
-            std::string compListStr;
-            for (size_t i = 0; i < activeComponents.size(); ++i) {
-                if (i > 0) {
-                    compListStr += ", ";
-                }
-                compListStr += activeComponents[i];
-            }
-            ImGui::Text("Active Bus Devices (%zu): %s", activeComponents.size(), compListStr.c_str());
-            ImGui::Text("Avg / Component (Batch): %.2f us", timePerCompBatchUs);
-            ImGui::Text("Avg / Component (Cycle): %.2f ns", timePerCompCycleNs);
-
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Scheduler (Last 1s)");
-            ImGui::Separator();
-            const double emuMs = static_cast<double>(stats.emulationNanoseconds) / 1'000'000.0;
-            const double sleepMs = static_cast<double>(stats.sleepNanoseconds) / 1'000'000.0;
-            const double lateMs = static_cast<double>(stats.lateNanoseconds) / 1'000'000.0;
-            ImGui::Text("Emulation: %.2f ms (%.1f%% load)", emuMs, emuMs / 10.0);
-            ImGui::Text("Sleep: %.2f ms (%.1f%% idle)", sleepMs, sleepMs / 10.0);
-            ImGui::Text("Late: %.2f ms", lateMs);
+            const std::string tooltipText = FormatRuntimeStatsTooltip(backend, stats);
+            ImGui::TextUnformatted(tooltipText.c_str());
             ImGui::EndTooltip();
         }
     }
 }
-static void DrawVideoOptions(AppState& state) {
+
+void DrawVideoOptions(EmulationState& emulation) {
     ImGui::Separator();
     ImGui::TextUnformatted("Video Tracks");
-    ImGui::Checkbox("Raw Track", &state.emulation.recordingSettings.recordRaw);
-    ImGui::Checkbox("Processed Track", &state.emulation.recordingSettings.recordProcessed);
+    ImGui::Checkbox("Raw Track", &emulation.recordingSettings.recordRaw);
+    ImGui::Checkbox("Processed Track", &emulation.recordingSettings.recordProcessed);
 
-    bool forcedMKV = state.emulation.recordingSettings.recordRaw && state.emulation.recordingSettings.recordProcessed;
+    const bool forcedMKV = emulation.recordingSettings.recordRaw && emulation.recordingSettings.recordProcessed;
     if (forcedMKV) {
-        state.emulation.recordingSettings.format = VideoFormat::MKV;
+        emulation.recordingSettings.format = VideoFormat::MKV;
         ImGui::BeginDisabled(true);
     }
 
     ImGui::Separator();
     ImGui::TextUnformatted("Format");
-    int format = static_cast<int>(state.emulation.recordingSettings.format);
+    const int format = static_cast<int>(emulation.recordingSettings.format);
     if (ImGui::RadioButton("MKV", format == 0)) {
-        state.emulation.recordingSettings.format = VideoFormat::MKV;
+        emulation.recordingSettings.format = VideoFormat::MKV;
     }
     ImGui::SameLine();
     if (ImGui::RadioButton("MP4", format == 1)) {
-        state.emulation.recordingSettings.format = VideoFormat::MP4;
+        emulation.recordingSettings.format = VideoFormat::MP4;
     }
 
     if (forcedMKV) {
@@ -408,16 +220,86 @@ static void DrawVideoOptions(AppState& state) {
     }
 }
 
-static void HandleSIDWindowSettings(AppState& state) {
-    state.emulation.recordingSettings.format = VideoFormat::MP4;
-    state.emulation.recordingSettings.recordRaw = false;
-    state.emulation.recordingSettings.recordProcessed = true;
+}  // namespace
+
+bool ControlPanel::ConsumeOpenSettingsRequest() noexcept {
+    return std::exchange(openSettingsRequested_, false);
 }
 
-static void DrawStartRecordingButton(AppState& state) {
+void ControlPanel::DrawRecordingConfigPopup(EmulationState& emulation, RecordingController& recording) {
+    if (!ImGui::BeginPopup("RecordingConfig", ImGuiWindowFlags_NoMove)) {
+        return;
+    }
+
+    const bool hasFFmpeg = RecordingController::IsFFmpegAvailable();
+    RecordingController::NormalizeSettings(emulation.recordingSettings, hasFFmpeg);
+
+    ImGui::TextUnformatted("Recording Mode");
+
+    const int type = static_cast<int>(emulation.recordingSettings.type);
+    if (ImGui::RadioButton("Audio", type == 0)) {
+        emulation.recordingSettings.type = RecordingType::Audio;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!hasFFmpeg);
+    if (ImGui::RadioButton("Video", type == 1)) {
+        emulation.recordingSettings.type = RecordingType::Video;
+    }
+    if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Requires FFmpeg support");
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("SID Window", type == 2)) {
+        emulation.recordingSettings.type = RecordingType::SIDWindow;
+    }
+    if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Requires FFmpeg support");
+    }
+    ImGui::EndDisabled();
+
+    ImGui::Separator();
+    ImGui::TextUnformatted("Audio Format");
+    if (emulation.recordingSettings.type == RecordingType::Audio) {
+        if (ImGui::RadioButton("WAV", emulation.recordingSettings.audioFormat == AudioFormat::WAV)) {
+            emulation.recordingSettings.audioFormat = AudioFormat::WAV;
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!hasFFmpeg);
+        if (ImGui::RadioButton("FLAC", emulation.recordingSettings.audioFormat == AudioFormat::FLAC)) {
+            emulation.recordingSettings.audioFormat = AudioFormat::FLAC;
+        }
+        if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Requires FFmpeg support");
+        }
+        ImGui::SameLine();
+        if (ImGui::RadioButton("OPUS", emulation.recordingSettings.audioFormat == AudioFormat::OPUS)) {
+            emulation.recordingSettings.audioFormat = AudioFormat::OPUS;
+        }
+        if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Requires FFmpeg support");
+        }
+        ImGui::EndDisabled();
+    } else {
+        if (emulation.recordingSettings.audioFormat == AudioFormat::WAV) {
+            emulation.recordingSettings.audioFormat = AudioFormat::FLAC;
+        }
+        if (ImGui::RadioButton("FLAC", emulation.recordingSettings.audioFormat == AudioFormat::FLAC)) {
+            emulation.recordingSettings.audioFormat = AudioFormat::FLAC;
+        }
+        ImGui::SameLine();
+        if (ImGui::RadioButton("OPUS", emulation.recordingSettings.audioFormat == AudioFormat::OPUS)) {
+            emulation.recordingSettings.audioFormat = AudioFormat::OPUS;
+        }
+    }
+
+    if (emulation.recordingSettings.type == RecordingType::Video) {
+        DrawVideoOptions(emulation);
+    }
+    RecordingController::NormalizeSettings(emulation.recordingSettings, hasFFmpeg);
+
     bool canStart = true;
-    if (state.emulation.recordingSettings.type == RecordingType::Video) {
-        canStart = (state.emulation.recordingSettings.recordRaw || state.emulation.recordingSettings.recordProcessed);
+    if (emulation.recordingSettings.type == RecordingType::Video) {
+        canStart = emulation.recordingSettings.recordRaw || emulation.recordingSettings.recordProcessed;
     }
 
     if (!canStart) {
@@ -426,20 +308,39 @@ static void DrawStartRecordingButton(AppState& state) {
 
     ImGui::Separator();
     if (ImGui::Button("Start Recording", ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
-        if (state.emulation.recordingSettings.type == RecordingType::Audio) {
-            if (state.emulation.recordingSettings.audioFormat == AudioFormat::WAV) {
-                const char* ext = ".wav";
-                CustomFileDialog::OpenDialog("RecordSIDDlgKey", "Save Audio Recording", ext, ".", "", 1, nullptr,
-                                             ImGuiFileDialogFlags_ConfirmOverwrite);
-            } else {
-                const char* ext = (state.emulation.recordingSettings.audioFormat == AudioFormat::FLAC) ? ".flac" : ".opus";
-                CustomFileDialog::OpenDialog("RecordVideoDlgKey", "Save Audio Recording", ext, ".", "", 1, nullptr,
-                                             ImGuiFileDialogFlags_ConfirmOverwrite);
-            }
+        if (emulation.recordingSettings.type == RecordingType::Audio &&
+            emulation.recordingSettings.audioFormat == AudioFormat::WAV) {
+            Frontend::Platform::FileDialogRequest req{
+                .key = "RecordSIDDlgKey",
+                .title = "Save Audio Recording",
+                .nativeFilters = ".wav",
+                .webAccept = ".wav",
+                .defaultPath = ".",
+                .showOverwriteConfirmation = true,
+            };
+            Frontend::Platform::SaveFile(req, [this, &recording](const std::string& filePath) {
+                recording.StartAudioRecording(latestBackend_, filePath);
+            });
         } else {
-            std::string ext = (state.emulation.recordingSettings.format == VideoFormat::MP4) ? ".mp4" : ".mkv";
-            CustomFileDialog::OpenDialog("RecordVideoDlgKey", "Save Video Recording", ext.c_str(), ".", "", 1, nullptr,
-                                         ImGuiFileDialogFlags_ConfirmOverwrite);
+            const char* ext = ".mkv";
+            const char* title = "Save Video Recording";
+            if (emulation.recordingSettings.type == RecordingType::Audio) {
+                ext = (emulation.recordingSettings.audioFormat == AudioFormat::FLAC) ? ".flac" : ".opus";
+                title = "Save Audio Recording";
+            } else if (emulation.recordingSettings.format == VideoFormat::MP4) {
+                ext = ".mp4";
+            }
+            Frontend::Platform::FileDialogRequest req{
+                .key = "RecordVideoDlgKey",
+                .title = title,
+                .nativeFilters = ext,
+                .webAccept = ext,
+                .defaultPath = ".",
+                .showOverwriteConfirmation = true,
+            };
+            Frontend::Platform::SaveFile(req, [&recording, &emulation](const std::string& filePath) {
+                recording.StartMediaRecording(emulation, filePath);
+            });
         }
         ImGui::CloseCurrentPopup();
     }
@@ -456,89 +357,17 @@ static void DrawStartRecordingButton(AppState& state) {
         }
         ImGui::EndTooltip();
     }
+
+    ImGui::EndPopup();
 }
 
-static void DrawRecordingConfigPopup(AppState& state) {
-    if (ImGui::BeginPopup("RecordingConfig", ImGuiWindowFlags_NoMove)) {
-        const bool hasFFmpeg = FFmpegEncoder::IsAvailable();
-        if (!hasFFmpeg) {
-            state.emulation.recordingSettings.type = RecordingType::Audio;
-            state.emulation.recordingSettings.audioFormat = AudioFormat::WAV;
-        }
+void ControlPanel::DrawRecordingControls(Backend::IEmulatorBackend* backend,
+                                         const ROMState& rom,
+                                         EmulationState& emulation,
+                                         RecordingController& recording) {
+    const bool isRecording = emulation.isRecordingVideo || (backend != nullptr && backend->GetSID().IsRecording());
 
-        ImGui::TextUnformatted("Recording Mode");
-
-        int type = static_cast<int>(state.emulation.recordingSettings.type);
-        if (ImGui::RadioButton("Audio", type == 0)) {
-            state.emulation.recordingSettings.type = RecordingType::Audio;
-        }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!hasFFmpeg);
-        if (ImGui::RadioButton("Video", type == 1)) {
-            state.emulation.recordingSettings.type = RecordingType::Video;
-        }
-        if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Requires FFmpeg support");
-        }
-        ImGui::SameLine();
-        if (ImGui::RadioButton("SID Window", type == 2)) {
-            state.emulation.recordingSettings.type = RecordingType::SIDWindow;
-        }
-        if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Requires FFmpeg support");
-        }
-        ImGui::EndDisabled();
-
-        ImGui::Separator();
-        ImGui::TextUnformatted("Audio Format");
-        if (state.emulation.recordingSettings.type == RecordingType::Audio) {
-            if (ImGui::RadioButton("WAV", state.emulation.recordingSettings.audioFormat == AudioFormat::WAV)) {
-                state.emulation.recordingSettings.audioFormat = AudioFormat::WAV;
-            }
-            ImGui::SameLine();
-            ImGui::BeginDisabled(!hasFFmpeg);
-            if (ImGui::RadioButton("FLAC", state.emulation.recordingSettings.audioFormat == AudioFormat::FLAC)) {
-                state.emulation.recordingSettings.audioFormat = AudioFormat::FLAC;
-            }
-            if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("Requires FFmpeg support");
-            }
-            ImGui::SameLine();
-            if (ImGui::RadioButton("OPUS", state.emulation.recordingSettings.audioFormat == AudioFormat::OPUS)) {
-                state.emulation.recordingSettings.audioFormat = AudioFormat::OPUS;
-            }
-            if (!hasFFmpeg && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("Requires FFmpeg support");
-            }
-            ImGui::EndDisabled();
-        } else {
-            if (state.emulation.recordingSettings.audioFormat == AudioFormat::WAV) {
-                state.emulation.recordingSettings.audioFormat = AudioFormat::FLAC;
-            }
-            if (ImGui::RadioButton("FLAC", state.emulation.recordingSettings.audioFormat == AudioFormat::FLAC)) {
-                state.emulation.recordingSettings.audioFormat = AudioFormat::FLAC;
-            }
-            ImGui::SameLine();
-            if (ImGui::RadioButton("OPUS", state.emulation.recordingSettings.audioFormat == AudioFormat::OPUS)) {
-                state.emulation.recordingSettings.audioFormat = AudioFormat::OPUS;
-            }
-        }
-
-        if (state.emulation.recordingSettings.type == RecordingType::Video) {
-            DrawVideoOptions(state);
-        } else if (state.emulation.recordingSettings.type == RecordingType::SIDWindow) {
-            HandleSIDWindowSettings(state);
-        }
-
-        DrawStartRecordingButton(state);
-        ImGui::EndPopup();
-    }
-}
-
-static void DrawRecordingControls(AppState& state) {
-    bool isRecording = state.emulation.isRecordingVideo || (state.backend && state.backend->GetSID().IsRecording());
-
-    ImGui::BeginDisabled(!state.rom.loaded);
+    ImGui::BeginDisabled(!rom.loaded);
 
     if (isRecording) {
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::RecActive);
@@ -548,23 +377,19 @@ static void DrawRecordingControls(AppState& state) {
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
     }
 
-#ifdef TARGET_WASM
-    ImGui::BeginDisabled(true);
-#endif
+    const bool supportsRecording = Frontend::Platform::SupportsLocalRecording();
+    ImGui::BeginDisabled(!supportsRecording);
     if (ImGui::Button(isRecording ? "STOP REC" : "REC")) {
         if (isRecording) {
-            if (state.emulation.isRecordingVideo) {
-                state.emulation.isRecordingVideo = false;
-            } else if (state.backend) {
-                state.backend->GetSID().StopRecording();
+            emulation.isRecordingVideo = false;
+            if (backend != nullptr && backend->GetSID().IsRecording()) {
+                backend->GetSID().StopRecording();
             }
         } else {
             ImGui::OpenPopup("RecordingConfig");
         }
     }
-#ifdef TARGET_WASM
     ImGui::EndDisabled();
-#endif
 
     if (isRecording) {
         ImGui::PopStyleColor();
@@ -575,105 +400,282 @@ static void DrawRecordingControls(AppState& state) {
 
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
-#ifdef TARGET_WASM
-        ImGui::TextUnformatted("Recording is only supported in local builds.");
-#else
-        if (!state.rom.loaded) {
+        if (!supportsRecording) {
+            ImGui::TextUnformatted("Recording is only supported in local builds.");
+        } else if (!rom.loaded) {
             ImGui::TextUnformatted("Load a ROM to enable recording.");
         } else if (isRecording) {
             ImGui::TextUnformatted("Stop active recording.");
         } else {
             ImGui::TextUnformatted("Configure and start audio/video recording.");
         }
-#endif
         ImGui::EndTooltip();
     }
 
-    DrawRecordingConfigPopup(state);
+    DrawRecordingConfigPopup(emulation, recording);
 
     ImGui::EndDisabled();
 }
 
-static void DrawIPSSection(AppState& state) {
-    DrawTargetIPS(state);
+void ControlPanel::DrawPlaybackControls(Backend::IEmulatorBackend* backend,
+                                        const ROMState& rom,
+                                        EmulationState& emulation,
+                                        const ScriptState& script,
+                                        RecordingController& recording) {
+    const bool isHalted = backend != nullptr && backend->IsHalted();
+    ImGui::BeginDisabled((!rom.loaded && !script.loaded) || isHalted || backend == nullptr);
+    const bool isPaused = backend == nullptr || backend->IsPaused();
+    if (isPaused) {
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::RunBg);
+        ImGui::PushStyleColor(ImGuiCol_Border, Theme::AccentActive);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    }
+    if (ImGui::Button(isPaused ? "Run" : "Pause")) {
+        if (backend != nullptr) {
+            if (isPaused) {
+                backend->Resume();
+            } else {
+                backend->Pause();
+            }
+        }
+    }
+    if (isPaused) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        if (isHalted) {
+            ImGui::TextUnformatted("CPU is halted. Reset system to run.");
+        } else if (!rom.loaded && !script.loaded) {
+            ImGui::TextUnformatted("Load a ROM or script to start execution.");
+        } else if (isPaused) {
+            ImGui::TextUnformatted("Resume CPU execution.");
+        } else {
+            ImGui::TextUnformatted("Pause CPU execution.");
+        }
+        ImGui::EndTooltip();
+    }
+    ImGui::SameLine();
+    const bool stepDisabled = backend == nullptr || !backend->IsPaused() || isHalted;
+    ImGui::BeginDisabled(stepDisabled);
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    if (ImGui::Button("Step")) {
+        if (backend != nullptr) {
+            backend->Step();
+        }
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        if (isHalted) {
+            ImGui::TextUnformatted("CPU is halted. Reset system to step.");
+        } else if (!rom.loaded && !script.loaded) {
+            ImGui::TextUnformatted("Load a ROM or script to step.");
+        } else if (backend != nullptr && !backend->IsPaused()) {
+            ImGui::TextUnformatted("Emulator must be paused to use Step.");
+        } else {
+            ImGui::TextUnformatted("Execute a single CPU instruction.");
+        }
+        ImGui::EndTooltip();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool canRewind =
+        backend != nullptr && backend->CanRewind() && backend->IsRunning() && backend->IsPaused();
+    ImGui::BeginDisabled(!canRewind);
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    if (ImGui::Button("Rewind")) {
+        if (backend != nullptr) {
+            backend->Rewind();
+        }
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        if (backend == nullptr || !backend->IsRunning()) {
+            ImGui::TextUnformatted("Rewind unavailable: Emulation has not started.");
+        } else if (!backend->IsPaused()) {
+            ImGui::TextUnformatted("Rewind unavailable: Emulator must be paused.");
+        } else if (!backend->CanRewind()) {
+            ImGui::TextUnformatted("Rewind unavailable: No execution history available.");
+        } else {
+            ImGui::TextUnformatted("Rewind emulation to previous instruction / frame state.");
+        }
+        ImGui::EndTooltip();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    DrawRecordingControls(backend, rom, emulation, recording);
+}
+
+void ControlPanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
+                                 const ROMState& rom,
+                                 EmulationState& emulation,
+                                 const ScriptState& script,
+                                 RomCartridgeController& romCartridge,
+                                 RecordingController& recording,
+                                 float uiScale) {
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    if (ImGui::Button("Settings")) {
+        openSettingsRequested_ = true;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted("Open settings and debug menu.");
+        ImGui::EndTooltip();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset")) {
+        romCartridge.PromptOrExecuteCartridgeAction(Control::PendingCartridgeAction::Reset);
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted("Reset CPU, memory, and emulation state.");
+        ImGui::EndTooltip();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+
+    ImGui::SameLine();
+    DrawPlaybackControls(backend, rom, emulation, script, recording);
+
+    ImGui::SameLine();
+    DrawAudioVideoControls(backend, emulation, uiScale);
+}
+
+void ControlPanel::DrawTargetIPS(Backend::IEmulatorBackend* backend, EmulationState& emulation, float uiScale) {
+    if (emulation.instructionsPerFrame != lastIPS_) {
+        lastIPS_ = emulation.instructionsPerFrame;
+        const double mult = (currentUnit_ == 0) ? 1'000'000.0 : (currentUnit_ == 1 ? 1'000.0 : 1.0);
+        displayValue_ = static_cast<double>(lastIPS_) / mult;
+    }
+
+    const Core::Cartridge* cart = backend != nullptr ? &backend->GetCartridge() : nullptr;
+    const bool ipsOverridden = cart != nullptr && cart->config.targetIPS.has_value();
+    ImGui::BeginDisabled(ipsOverridden || backend == nullptr);
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
+    ImGui::TextUnformatted("Target:");
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+
+    ImGui::SetNextItemWidth(80.0F * uiScale);
+    if (ImGui::InputDouble("##TargetFreq", &displayValue_, 0.0, 0.0, "%g")) {
+        if (displayValue_ > 0.0) {
+            while (displayValue_ >= 1000.0 && currentUnit_ > 0) {
+                displayValue_ /= 1000.0;
+                currentUnit_--;
+            }
+            while (displayValue_ < 1.0 && currentUnit_ < 2) {
+                displayValue_ *= 1000.0;
+                currentUnit_++;
+            }
+        }
+        const double mult = (currentUnit_ == 0) ? 1'000'000.0 : (currentUnit_ == 1 ? 1'000.0 : 1.0);
+        const int newIPS = std::max(1, static_cast<int>(std::round(displayValue_ * mult)));
+        emulation.instructionsPerFrame = newIPS;
+        if (backend != nullptr) {
+            backend->SetTargetIPS(newIPS);
+        }
+        lastIPS_ = newIPS;
+    }
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(95.0F * uiScale);
+    const char* unitsHz[] = {"MHz", "KHz", "Hz"};
+    const char* unitsIPS[] = {"MIPS", "KIPS", "IPS"};
+    const char** units = emulation.cycleAccurate ? unitsHz : unitsIPS;
+    const int prevUnit = currentUnit_;
+    if (ImGui::Combo("##TargetUnit", &currentUnit_, units, 3)) {
+        if (currentUnit_ != prevUnit) {
+            const double prevMult = (prevUnit == 0) ? 1'000'000.0 : (prevUnit == 1 ? 1'000.0 : 1.0);
+            const double newMult = (currentUnit_ == 0) ? 1'000'000.0 : (currentUnit_ == 1 ? 1'000.0 : 1.0);
+            displayValue_ = (displayValue_ * prevMult) / newMult;
+        }
+    }
+
+    ImGui::EndDisabled();
+    if (ipsOverridden && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        if (ImGui::BeginItemTooltip()) {
+            ImGui::TextUnformatted("Managed by Cartridge");
+            ImGui::EndTooltip();
+        }
+    }
+}
+
+void ControlPanel::DrawIPSSection(Backend::IEmulatorBackend* backend, EmulationState& emulation, float uiScale) {
+    DrawTargetIPS(backend, emulation, uiScale);
 
     ImGui::SameLine(0.0F, 14.0F);
     ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
 
     ImGui::SameLine(0.0F, 14.0F);
     ImGui::AlignTextToFramePadding();
-    DrawActualIPS(state);
+    DrawActualIPS(backend, emulation);
 }
 
-static void HandleRecordAudioDialog(AppState& state) {
-    if (CustomFileDialog::Display("RecordSIDDlgKey")) {
-        if (CustomFileDialog::IsOk()) {
-            std::string filePath = CustomFileDialog::GetFilePathName();
-            if (state.backend) {
-                state.backend->GetSID().StartRecording(filePath);
-            }
-        }
-        CustomFileDialog::Close();
-    }
-}
+void ControlPanel::Draw(Backend::IEmulatorBackend* backend,
+                        ROMState& rom,
+                        EmulationState& emulation,
+                        const ScriptState& script,
+                        RomCartridgeController& romCartridge,
+                        RecordingController& recording,
+                        const RenderState& render,
+                        const WindowSlot& slot) {
+    latestBackend_ = backend;
 
-static void HandleRecordVideoDialog(AppState& state) {
-    if (CustomFileDialog::Display("RecordVideoDlgKey")) {
-        if (CustomFileDialog::IsOk()) {
-            std::string filePath = CustomFileDialog::GetFilePathName();
-            state.emulation.recordingVideoPath = filePath;
-            state.emulation.isRecordingVideo = true;
-        }
-        CustomFileDialog::Close();
-    }
-}
-
-static void HandleDialogs(AppState& state) {
-    HandleRecordAudioDialog(state);
-    HandleRecordVideoDialog(state);
-}
-
-void DrawControlWindow(Control::AppState& state, const GUI::WindowSlot& slot) {
     ImGui::SetNextWindowPos(slot.pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(slot.size, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0F * state.render.uiScale, 10.0F * state.render.uiScale));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0F * state.render.uiScale, 6.0F * state.render.uiScale));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0F * state.render.uiScale, 5.0F * state.render.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(12.0F * render.uiScale, 10.0F * render.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0F * render.uiScale, 6.0F * render.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0F * render.uiScale, 5.0F * render.uiScale));
     ImGui::Begin("Control", nullptr, slot.flags);
 
-    DrawControlButtonBar(state);
-    DrawDebugMenu(state);
+    DrawButtonBar(backend, rom, emulation, script, romCartridge, recording, render.uiScale);
+
+    const Hardware::CPU* cpu = backend != nullptr ? &backend->GetCPU() : nullptr;
 
     if (slot.pinBottomContent) {
-        float y1 = ImGui::GetCursorPosY();
+        const float y1 = ImGui::GetCursorPosY();
         const float kRegHeight = ImGui::GetFrameHeight();
-        float regPosY = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - kRegHeight;
-        float sep2PosY = regPosY - ImGui::GetStyle().ItemSpacing.y - 4.0F;
-        float midSpace = sep2PosY - y1;
-        float extraSpace = midSpace - (ImGui::GetFrameHeight() + 1.0F);
-        float gap = std::max(4.0F, extraSpace / 3.0F);
+        const float regPosY = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - kRegHeight;
+        const float sep2PosY = regPosY - ImGui::GetStyle().ItemSpacing.y - 4.0F;
+        const float midSpace = sep2PosY - y1;
+        const float extraSpace = midSpace - (ImGui::GetFrameHeight() + 1.0F);
+        const float gap = std::max(4.0F, extraSpace / 3.0F);
 
-        float sep1PosY = y1 + gap;
+        const float sep1PosY = y1 + gap;
         ImGui::SetCursorPosY(sep1PosY);
         ImGui::Separator();
 
         ImGui::SetCursorPosY(sep1PosY + 1.0F + gap);
-        DrawIPSSection(state);
+        DrawIPSSection(backend, emulation, render.uiScale);
 
         ImGui::SetCursorPosY(sep2PosY);
         ImGui::Separator();
 
         ImGui::SetCursorPosY(regPosY);
-        DrawRegistersSection(state);
+        DrawRegistersSection(cpu, render.uiScale);
         ImGui::Dummy(ImVec2(0.0F, 0.0F));
     } else {
         ImGui::Separator();
-        DrawIPSSection(state);
+        DrawIPSSection(backend, emulation, render.uiScale);
         ImGui::Separator();
-        DrawRegistersSection(state);
+        DrawRegistersSection(cpu, render.uiScale);
     }
-
-    HandleDialogs(state);
 
     ImGui::End();
     ImGui::PopStyleVar(3);

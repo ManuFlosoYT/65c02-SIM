@@ -1,21 +1,23 @@
 #include "Frontend/GUI/ScriptConsoleWindow.h"
 
-#include "Frontend/Control/AppState.h"
+#include <imgui.h>
+
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/Control/EmulationState.h"
 
 namespace GUI {
 
-void DrawScriptConsoleWindow(Control::AppState& state, const ImVec2& work_pos, const ImVec2& work_size,
-                             float top_section_height, ImGuiWindowFlags window_flags) {
-    if (!state.script.showConsole) {
+void DrawScriptConsoleWindow(Backend::IEmulatorBackend* backend, Control::ScriptState& script, float uiScale) {
+    if (!script.showConsole) {
         return;
     }
 
-    ImGui::SetNextWindowSize(ImVec2(700.0F * state.render.uiScale, 400.0F * state.render.uiScale), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(700.0F * uiScale, 400.0F * uiScale), ImGuiCond_FirstUseEver);
 
-    if (ImGui::Begin("Script Console", &state.script.showConsole, ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin("Script Console", &script.showConsole, ImGuiWindowFlags_NoCollapse)) {
         if (ImGui::Button("Clear")) {
-            if (state.backend) {
-                state.backend->GetScriptEngine().ClearOutput();
+            if (backend != nullptr) {
+                backend->GetScriptEngine().ClearOutput();
             }
         }
         if (ImGui::IsItemHovered()) {
@@ -25,7 +27,7 @@ void DrawScriptConsoleWindow(Control::AppState& state, const ImVec2& work_pos, c
         }
         ImGui::SameLine();
         if (ImGui::Button("Close")) {
-            state.script.showConsole = false;
+            script.showConsole = false;
         }
         if (ImGui::IsItemHovered()) {
             ImGui::BeginTooltip();
@@ -36,18 +38,18 @@ void DrawScriptConsoleWindow(Control::AppState& state, const ImVec2& work_pos, c
         ImGui::Separator();
 
         ImGui::BeginChild("ScrollingRegion", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-        
-        if (state.backend) {
-            auto output = state.backend->GetScriptEngine().GetOutput();
+
+        if (backend != nullptr) {
+            auto output = backend->GetScriptEngine().GetOutput();
             for (const auto& line : output) {
                 ImGui::TextUnformatted(line.c_str());
             }
         }
-        
+
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) {
             ImGui::SetScrollHereY(1.0F);
         }
-        
+
         ImGui::EndChild();
     }
     ImGui::End();

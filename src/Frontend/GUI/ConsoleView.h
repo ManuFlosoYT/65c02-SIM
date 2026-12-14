@@ -1,10 +1,24 @@
 #pragma once
 
-#include "Frontend/Control/AppState.h"
+#include <string>
+
+#include "Hardware/Core/Console.h"
+
+namespace Backend {
+class IEmulatorBackend;
+}  // namespace Backend
 
 namespace GUI {
 
-void HandleConsoleInput(Control::AppState& state);
-void DrawConsoleView(Control::AppState& state);
+struct ConsoleViewState {
+    ::Console::RenderSnapshot snapshot;
+    float lastScrollY = -1.0F;
+    bool autoScroll = true;
+    std::string copyBuffer;
+};
+
+void PasteClipboardToBackend(Backend::IEmulatorBackend* backend);
+void HandleConsoleInput(Backend::IEmulatorBackend* backend);
+void DrawConsoleView(Backend::IEmulatorBackend* backend, float uiScale, ConsoleViewState& viewState);
 
 }  // namespace GUI

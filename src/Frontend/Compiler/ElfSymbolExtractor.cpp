@@ -1,6 +1,4 @@
-#ifndef TARGET_WASM
 #include "ElfSymbolExtractor.h"
-#include "CompilerFrontend.h"
 #include "ToolchainLocator.h"
 #include "ProcessRunner.h"
 #include <filesystem>
@@ -9,7 +7,7 @@
 #include <unordered_set>
 
 bool ElfSymbolExtractor::LoadELF(Control::SymbolTable& table, const std::string& elfPath) {
-    Control::SymbolTable::SetElfLoader(&CompilerFrontend::LoadELF);
+    Control::SymbolTable::SetElfLoader(&ElfSymbolExtractor::LoadELF);
 
     std::string dwarfdump = ToolchainLocator::FindDwarfdump();
     std::string nm = ToolchainLocator::FindNm();
@@ -66,5 +64,3 @@ bool ElfSymbolExtractor::GenerateDbgFromMap(const std::string& mapPath, const st
     }
     return id > 0;
 }
-
-#endif

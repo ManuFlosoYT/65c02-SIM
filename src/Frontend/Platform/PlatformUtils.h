@@ -11,6 +11,7 @@ bool OpenURL(std::string_view url);
 std::filesystem::path GetExecutableDirectory();
 std::filesystem::path GetAppConfigDirectory();
 std::filesystem::path GetAppDataDirectory();
+std::filesystem::path GetTempFilePath(std::string_view filename);
 char GetEnvPathDelimiter();
 std::string AppendExecutableExtension(std::string_view binaryName);
 std::string CaptureStackTrace();

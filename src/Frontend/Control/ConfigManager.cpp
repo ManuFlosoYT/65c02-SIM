@@ -1,7 +1,4 @@
 #include "Frontend/Control/ConfigManager.h"
-#include "Frontend/Control/ConfigPlatform.h"
-#include "Frontend/Platform/PlatformUtils.h"
-#include "Hardware/Core/Logger.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,9 +8,17 @@
 #include <string>
 #include <string_view>
 
+#include "Frontend/Control/CRTParams.h"
+#include "Frontend/Control/ConfigWatcher.h"
+#include "Frontend/Control/EmulationState.h"
+#include "Frontend/Platform/PlatformUtils.h"
+#include "Hardware/Core/Logger.h"
+
 namespace Control {
 
-static std::string_view Trim(std::string_view s) {
+namespace {
+
+std::string_view Trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
         s.remove_prefix(1);
     }
@@ -23,7 +28,7 @@ static std::string_view Trim(std::string_view s) {
     return s;
 }
 
-static std::string ToLower(std::string_view s) {
+std::string ToLower(std::string_view s) {
     std::string res;
     res.reserve(s.size());
     for (char c : s) {
@@ -32,8 +37,8 @@ static std::string ToLower(std::string_view s) {
     return res;
 }
 
-static bool ParseBool(std::string_view s, bool defaultVal) {
-    auto low = ToLower(Trim(s));
+bool ParseBool(std::string_view s, bool defaultVal) {
+    const auto low = ToLower(Trim(s));
     if (low == "true" || low == "1" || low == "on" || low == "yes") {
         return true;
     }
@@ -43,7 +48,7 @@ static bool ParseBool(std::string_view s, bool defaultVal) {
     return defaultVal;
 }
 
-static float ParseFloat(std::string_view s, float defaultVal) {
+float ParseFloat(std::string_view s, float defaultVal) {
     try {
         std::string str(Trim(s));
         if (str.empty()) {
@@ -56,53 +61,53 @@ static float ParseFloat(std::string_view s, float defaultVal) {
     }
 }
 
-static GUI::CRTMonitorType ParseMonitorType(std::string_view s, GUI::CRTMonitorType defaultVal) {
-    auto low = ToLower(Trim(s));
+CRTMonitorType ParseMonitorType(std::string_view s, CRTMonitorType defaultVal) {
+    const auto low = ToLower(Trim(s));
     if (low == "rgb" || low == "0") {
-        return GUI::CRTMonitorType::RGB;
+        return CRTMonitorType::RGB;
     }
     if (low == "green p1" || low == "green" || low == "1") {
-        return GUI::CRTMonitorType::GreenP1;
+        return CRTMonitorType::GreenP1;
     }
     if (low == "amber p3" || low == "amber" || low == "2") {
-        return GUI::CRTMonitorType::AmberP3;
+        return CRTMonitorType::AmberP3;
     }
     if (low == "white p4" || low == "white" || low == "3") {
-        return GUI::CRTMonitorType::WhiteP4;
+        return CRTMonitorType::WhiteP4;
     }
     return defaultVal;
 }
 
-static const char* MonitorTypeToString(GUI::CRTMonitorType type) {
+const char* MonitorTypeToString(CRTMonitorType type) {
     switch (type) {
-        case GUI::CRTMonitorType::RGB: return "RGB";
-        case GUI::CRTMonitorType::GreenP1: return "Green P1";
-        case GUI::CRTMonitorType::AmberP3: return "Amber P3";
-        case GUI::CRTMonitorType::WhiteP4: return "White P4";
+        case CRTMonitorType::RGB: return "RGB";
+        case CRTMonitorType::GreenP1: return "Green P1";
+        case CRTMonitorType::AmberP3: return "Amber P3";
+        case CRTMonitorType::WhiteP4: return "White P4";
         default: return "RGB";
     }
 }
+
+}  // namespace
 
 std::filesystem::path ConfigManager::GetConfigPath() {
     return Frontend::Platform::GetAppConfigDirectory() / "config.ini";
 }
 
-void ConfigManager::Init(AppState& state) {
+void ConfigManager::Init(EmulationState& emulation, CRTParams& crt) {
     std::error_code ec;
-    auto configPath = GetConfigPath();
+    const auto configPath = GetConfigPath();
     if (std::filesystem::exists(configPath, ec)) {
-        if (Load(state)) {
+        if (Load(emulation, crt)) {
             Core::Logger::Info("Loaded configuration from {}", configPath.string());
         }
-    } else {
-        if (Save(state)) {
-            Core::Logger::Info("Created default configuration at {}", configPath.string());
-        }
+    } else if (Save(emulation, crt)) {
+        Core::Logger::Info("Created default configuration at {}", configPath.string());
     }
 }
 
-bool ConfigManager::Save(const AppState& state) {
-    auto configPath = GetConfigPath();
+bool ConfigManager::Save(const EmulationState& emulation, const CRTParams& crt) {
+    const auto configPath = GetConfigPath();
     std::ofstream ofs(configPath);
     if (!ofs.is_open()) {
         Core::Logger::Warn("Failed to open {} for writing", configPath.string());
@@ -110,49 +115,49 @@ bool ConfigManager::Save(const AppState& state) {
     }
 
     ofs << "[Emulation]\n";
-    ofs << "cycle_accurate = " << (state.emulation.cycleAccurate ? "true" : "false") << "\n";
-    ofs << "force_load_savestate = " << (state.emulation.forceLoadSaveState ? "true" : "false") << "\n";
-    ofs << "auto_reload = " << (state.emulation.autoReload ? "true" : "false") << "\n";
-    ofs << "sd_latency = " << (state.emulation.sdLatencyEnabled ? "true" : "false") << "\n";
-    ofs << "ram_power_on_pattern = " << (state.emulation.ramPowerOnPattern ? "true" : "false") << "\n";
-    ofs << "sid_phase_trigger = " << (state.emulation.sidPhaseTrigger ? "true" : "false") << "\n";
-    ofs << "sid_adsr_warning = " << (state.emulation.sidADSRWarning ? "true" : "false") << "\n";
-    ofs << "vram_pixel_inspector = " << (state.emulation.vramPixelInspector ? "true" : "false") << "\n\n";
+    ofs << "cycle_accurate = " << (emulation.cycleAccurate ? "true" : "false") << "\n";
+    ofs << "force_load_savestate = " << (emulation.forceLoadSaveState ? "true" : "false") << "\n";
+    ofs << "auto_reload = " << (emulation.autoReload ? "true" : "false") << "\n";
+    ofs << "sd_latency = " << (emulation.sdLatencyEnabled ? "true" : "false") << "\n";
+    ofs << "ram_power_on_pattern = " << (emulation.ramPowerOnPattern ? "true" : "false") << "\n";
+    ofs << "sid_phase_trigger = " << (emulation.sidPhaseTrigger ? "true" : "false") << "\n";
+    ofs << "sid_adsr_warning = " << (emulation.sidADSRWarning ? "true" : "false") << "\n";
+    ofs << "vram_pixel_inspector = " << (emulation.vramPixelInspector ? "true" : "false") << "\n\n";
 
     ofs << "[CRT]\n";
-    ofs << "scanlines = " << (state.crt.scanlines ? "true" : "false") << "\n";
-    ofs << "interlacing = " << (state.crt.interlacing ? "true" : "false") << "\n";
-    ofs << "curvature = " << (state.crt.curvature ? "true" : "false") << "\n";
-    ofs << "chromatic = " << (state.crt.chromatic ? "true" : "false") << "\n";
-    ofs << "blur = " << (state.crt.blur ? "true" : "false") << "\n";
-    ofs << "shadow_mask = " << (state.crt.shadowMask ? "true" : "false") << "\n";
-    ofs << "vignette = " << (state.crt.vignette ? "true" : "false") << "\n";
-    ofs << "corner_rounding = " << (state.crt.cornerRounding ? "true" : "false") << "\n";
-    ofs << "glass_glare = " << (state.crt.glassGlare ? "true" : "false") << "\n";
-    ofs << "color_bleeding = " << (state.crt.colorBleeding ? "true" : "false") << "\n";
-    ofs << "noise = " << (state.crt.noise ? "true" : "false") << "\n";
-    ofs << "vsync_jitter = " << (state.crt.vsyncJitter ? "true" : "false") << "\n";
-    ofs << "phosphor_decay = " << (state.crt.phosphorDecay ? "true" : "false") << "\n";
-    ofs << "bloom = " << (state.crt.bloom ? "true" : "false") << "\n";
-    ofs << "halation = " << (state.crt.halation ? "true" : "false") << "\n";
-    ofs << "ghosting = " << (state.crt.ghosting ? "true" : "false") << "\n";
-    ofs << "moire = " << (state.crt.moire ? "true" : "false") << "\n";
+    ofs << "scanlines = " << (crt.scanlines ? "true" : "false") << "\n";
+    ofs << "interlacing = " << (crt.interlacing ? "true" : "false") << "\n";
+    ofs << "curvature = " << (crt.curvature ? "true" : "false") << "\n";
+    ofs << "chromatic = " << (crt.chromatic ? "true" : "false") << "\n";
+    ofs << "blur = " << (crt.blur ? "true" : "false") << "\n";
+    ofs << "shadow_mask = " << (crt.shadowMask ? "true" : "false") << "\n";
+    ofs << "vignette = " << (crt.vignette ? "true" : "false") << "\n";
+    ofs << "corner_rounding = " << (crt.cornerRounding ? "true" : "false") << "\n";
+    ofs << "glass_glare = " << (crt.glassGlare ? "true" : "false") << "\n";
+    ofs << "color_bleeding = " << (crt.colorBleeding ? "true" : "false") << "\n";
+    ofs << "noise = " << (crt.noise ? "true" : "false") << "\n";
+    ofs << "vsync_jitter = " << (crt.vsyncJitter ? "true" : "false") << "\n";
+    ofs << "phosphor_decay = " << (crt.phosphorDecay ? "true" : "false") << "\n";
+    ofs << "bloom = " << (crt.bloom ? "true" : "false") << "\n";
+    ofs << "halation = " << (crt.halation ? "true" : "false") << "\n";
+    ofs << "ghosting = " << (crt.ghosting ? "true" : "false") << "\n";
+    ofs << "moire = " << (crt.moire ? "true" : "false") << "\n";
     ofs << "# Range: 1.00 - 3.50\n";
-    ofs << "gamma = " << std::format("{:.2f}", state.crt.gamma) << "\n";
-    ofs << "sharp_pixels = " << (state.crt.sharpPixels ? "true" : "false") << "\n";
-    ofs << "hum_bar = " << (state.crt.humBar ? "true" : "false") << "\n";
+    ofs << "gamma = " << std::format("{:.2f}", crt.gamma) << "\n";
+    ofs << "sharp_pixels = " << (crt.sharpPixels ? "true" : "false") << "\n";
+    ofs << "hum_bar = " << (crt.humBar ? "true" : "false") << "\n";
     ofs << "# Options: RGB, Green P1, Amber P3, White P4\n";
-    ofs << "monitor_type = " << MonitorTypeToString(state.crt.monitorType) << "\n";
-    ofs << "raster_beam = " << (state.crt.rasterBeam ? "true" : "false") << "\n";
+    ofs << "monitor_type = " << MonitorTypeToString(crt.monitorType) << "\n";
+    ofs << "raster_beam = " << (crt.rasterBeam ? "true" : "false") << "\n";
 
     ofs.close();
 
-    ConfigPlatform::UpdateFileTimestamp(configPath);
+    ConfigWatcher::UpdateFileTimestamp(configPath);
     return true;
 }
 
-bool ConfigManager::Load(AppState& state) {
-    auto configPath = GetConfigPath();
+bool ConfigManager::Load(EmulationState& emulation, CRTParams& crt) {
+    const auto configPath = GetConfigPath();
     std::ifstream ifs(configPath);
     if (!ifs.is_open()) {
         return false;
@@ -162,7 +167,7 @@ bool ConfigManager::Load(AppState& state) {
     std::string currentSection;
 
     while (std::getline(ifs, line)) {
-        auto trimmed = Trim(line);
+        const auto trimmed = Trim(line);
         if (trimmed.empty() || trimmed.starts_with('#') || trimmed.starts_with(';')) {
             continue;
         }
@@ -172,107 +177,92 @@ bool ConfigManager::Load(AppState& state) {
             continue;
         }
 
-        auto eqPos = trimmed.find('=');
+        const auto eqPos = trimmed.find('=');
         if (eqPos == std::string_view::npos) {
             continue;
         }
 
-        auto key = ToLower(Trim(trimmed.substr(0, eqPos)));
-        auto val = Trim(trimmed.substr(eqPos + 1));
+        const auto key = ToLower(Trim(trimmed.substr(0, eqPos)));
+        const auto val = Trim(trimmed.substr(eqPos + 1));
 
         if (currentSection == "emulation") {
             if (key == "cycle_accurate") {
-                state.emulation.cycleAccurate = ParseBool(val, state.emulation.cycleAccurate);
-                if (state.backend) {
-                    bool cycleOverridden = state.backend->GetCartridge().config.cycleAccurate.has_value();
-                    if (!cycleOverridden) {
-                        state.backend->SetCycleAccurate(state.emulation.cycleAccurate);
-                    }
-                }
+                emulation.cycleAccurate = ParseBool(val, emulation.cycleAccurate);
             } else if (key == "force_load_savestate") {
-                state.emulation.forceLoadSaveState = ParseBool(val, state.emulation.forceLoadSaveState);
+                emulation.forceLoadSaveState = ParseBool(val, emulation.forceLoadSaveState);
             } else if (key == "auto_reload") {
-                state.emulation.autoReload = ParseBool(val, state.emulation.autoReload);
-                ConfigPlatform::SetAutoReload(state, state.emulation.autoReload);
+                emulation.autoReload = ParseBool(val, emulation.autoReload);
             } else if (key == "sd_latency") {
-                state.emulation.sdLatencyEnabled = ParseBool(val, state.emulation.sdLatencyEnabled);
-                if (state.backend) {
-                    state.backend->GetSDCard().SetReadLatencyEnabled(state.emulation.sdLatencyEnabled);
-                }
+                emulation.sdLatencyEnabled = ParseBool(val, emulation.sdLatencyEnabled);
             } else if (key == "ram_power_on_pattern") {
-                state.emulation.ramPowerOnPattern = ParseBool(val, state.emulation.ramPowerOnPattern);
-                if (state.backend) {
-                    state.backend->GetRAM().SetPowerOnPattern(state.emulation.ramPowerOnPattern);
-                }
+                emulation.ramPowerOnPattern = ParseBool(val, emulation.ramPowerOnPattern);
             } else if (key == "sid_phase_trigger") {
-                state.emulation.sidPhaseTrigger = ParseBool(val, state.emulation.sidPhaseTrigger);
+                emulation.sidPhaseTrigger = ParseBool(val, emulation.sidPhaseTrigger);
             } else if (key == "sid_adsr_warning") {
-                state.emulation.sidADSRWarning = ParseBool(val, state.emulation.sidADSRWarning);
+                emulation.sidADSRWarning = ParseBool(val, emulation.sidADSRWarning);
             } else if (key == "vram_pixel_inspector") {
-                state.emulation.vramPixelInspector = ParseBool(val, state.emulation.vramPixelInspector);
+                emulation.vramPixelInspector = ParseBool(val, emulation.vramPixelInspector);
             }
         } else if (currentSection == "crt") {
             if (key == "scanlines") {
-                state.crt.scanlines = ParseBool(val, state.crt.scanlines);
+                crt.scanlines = ParseBool(val, crt.scanlines);
             } else if (key == "interlacing") {
-                state.crt.interlacing = ParseBool(val, state.crt.interlacing);
+                crt.interlacing = ParseBool(val, crt.interlacing);
             } else if (key == "curvature") {
-                state.crt.curvature = ParseBool(val, state.crt.curvature);
+                crt.curvature = ParseBool(val, crt.curvature);
             } else if (key == "chromatic") {
-                state.crt.chromatic = ParseBool(val, state.crt.chromatic);
+                crt.chromatic = ParseBool(val, crt.chromatic);
             } else if (key == "blur") {
-                state.crt.blur = ParseBool(val, state.crt.blur);
+                crt.blur = ParseBool(val, crt.blur);
             } else if (key == "shadow_mask") {
-                state.crt.shadowMask = ParseBool(val, state.crt.shadowMask);
+                crt.shadowMask = ParseBool(val, crt.shadowMask);
             } else if (key == "vignette") {
-                state.crt.vignette = ParseBool(val, state.crt.vignette);
+                crt.vignette = ParseBool(val, crt.vignette);
             } else if (key == "corner_rounding") {
-                state.crt.cornerRounding = ParseBool(val, state.crt.cornerRounding);
+                crt.cornerRounding = ParseBool(val, crt.cornerRounding);
             } else if (key == "glass_glare") {
-                state.crt.glassGlare = ParseBool(val, state.crt.glassGlare);
+                crt.glassGlare = ParseBool(val, crt.glassGlare);
             } else if (key == "color_bleeding") {
-                state.crt.colorBleeding = ParseBool(val, state.crt.colorBleeding);
+                crt.colorBleeding = ParseBool(val, crt.colorBleeding);
             } else if (key == "noise") {
-                state.crt.noise = ParseBool(val, state.crt.noise);
+                crt.noise = ParseBool(val, crt.noise);
             } else if (key == "vsync_jitter") {
-                state.crt.vsyncJitter = ParseBool(val, state.crt.vsyncJitter);
+                crt.vsyncJitter = ParseBool(val, crt.vsyncJitter);
             } else if (key == "phosphor_decay") {
-                state.crt.phosphorDecay = ParseBool(val, state.crt.phosphorDecay);
+                crt.phosphorDecay = ParseBool(val, crt.phosphorDecay);
             } else if (key == "bloom") {
-                state.crt.bloom = ParseBool(val, state.crt.bloom);
+                crt.bloom = ParseBool(val, crt.bloom);
             } else if (key == "halation") {
-                state.crt.halation = ParseBool(val, state.crt.halation);
+                crt.halation = ParseBool(val, crt.halation);
             } else if (key == "ghosting") {
-                state.crt.ghosting = ParseBool(val, state.crt.ghosting);
+                crt.ghosting = ParseBool(val, crt.ghosting);
             } else if (key == "moire") {
-                state.crt.moire = ParseBool(val, state.crt.moire);
+                crt.moire = ParseBool(val, crt.moire);
             } else if (key == "gamma") {
-                state.crt.gamma = ParseFloat(val, state.crt.gamma);
+                crt.gamma = ParseFloat(val, crt.gamma);
             } else if (key == "sharp_pixels") {
-                state.crt.sharpPixels = ParseBool(val, state.crt.sharpPixels);
+                crt.sharpPixels = ParseBool(val, crt.sharpPixels);
             } else if (key == "hum_bar") {
-                state.crt.humBar = ParseBool(val, state.crt.humBar);
+                crt.humBar = ParseBool(val, crt.humBar);
             } else if (key == "monitor_type") {
-                state.crt.monitorType = ParseMonitorType(val, state.crt.monitorType);
+                crt.monitorType = ParseMonitorType(val, crt.monitorType);
             } else if (key == "raster_beam") {
-                state.crt.rasterBeam = ParseBool(val, state.crt.rasterBeam);
-                if (state.backend) {
-                    state.backend->SetRasterBeamSlowMotion(state.crt.rasterBeam);
-                }
+                crt.rasterBeam = ParseBool(val, crt.rasterBeam);
             }
         }
     }
 
-    ConfigPlatform::UpdateFileTimestamp(configPath);
+    ConfigWatcher::UpdateFileTimestamp(configPath);
     return true;
 }
 
-void ConfigManager::CheckAutoReload(AppState& state) {
-    auto configPath = GetConfigPath();
-    if (ConfigPlatform::CheckFileModified(configPath)) {
+bool ConfigManager::CheckAutoReload(EmulationState& emulation, CRTParams& crt) {
+    const auto configPath = GetConfigPath();
+    if (ConfigWatcher::CheckFileModified(configPath)) {
         Core::Logger::Info("External change detected in {}. Reloading...", configPath.string());
-        Load(state);
+        return Load(emulation, crt);
     }
+    return false;
 }
 
 }  // namespace Control

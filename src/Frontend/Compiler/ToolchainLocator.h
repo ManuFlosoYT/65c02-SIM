@@ -1,7 +1,5 @@
 #pragma once
 
-#ifndef TARGET_WASM
-
 #include <filesystem>
 #include <string>
 
@@ -16,5 +14,3 @@ public:
     static std::filesystem::path GetExecutableDir();
     static std::string NormalizePath(const std::filesystem::path& p);
 };
-
-#endif

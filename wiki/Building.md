@@ -37,7 +37,7 @@ This guide provides a comprehensive walkthrough for building the **65c02-SIM** e
 
 ## Overview & Architecture
 
-The 65c02-SIM build system is modularized using modern **CMake 3.24+** and **C++23**, accelerated with `mold` and `ccache`. The project is divided into clean CMake modules located in `cmake/`:
+The 65c02-SIM build system is modularized using modern **CMake 3.28+** and **C++23**, accelerated with `mold` and `ccache`. The project is divided into clean CMake modules located in `cmake/`:
 
 - `CompilerOptions.cmake`: Global C++23 standards, optimization flags, mold linker configuration, and ccache launchers.
 - `Dependencies.cmake`: Automated external dependency acquisition via `FetchContent`.
@@ -446,12 +446,12 @@ External libraries are fetched and built automatically during the first CMake ru
 
 | Dependency | Version / Branch | Purpose | Integration Method |
 |---|---|---|---|
-| **SDL3** | `release-3.4.20` | Audio callbacks, window creation, keyboard/mouse events | `FetchContent` + `patch_sdl3.cmake` (or system when `USE_SYSTEM_SDL3=ON`) |
+| **SDL3** | `release-3.4.20` | Audio callbacks, window creation, keyboard/mouse events | `FetchContent` (or system when `USE_SYSTEM_SDL3=ON`) |
 | **Dear ImGui** | `v1.93.0` | Dockable GUI panels, memory editor, debugger windows | `FetchContent` static library (`imgui_lib`) |
-| **ImGuiFileDialog** | `v0.6.8` | Cross-platform file picker modal dialogs | `FetchContent` + `patch_imguifiledialog.cmake` |
+| **ImGuiFileDialog** | `v0.6.8` | Cross-platform file picker modal dialogs | `FetchContent` + `patch_imguifiledialog.cmake` (clipper fix) |
 | **ImGuiColorTextEdit**| `ca2f9f1462e3b60e56351bc466acda448c5ea50d` | In-app assembly and script code editor | `FetchContent` + `patch_imguicolortextedit.cmake` |
 | **nlohmann/json** | `v3.12.0` | Cartridge manifests, profiler export, configuration JSON | `FetchContent` (header-only archive) |
-| **Miniz** | `3.1.2` | ZIP cartridge decompression and save-state compression | `FetchContent` + `patch_miniz.cmake` |
+| **Miniz** | `3.1.2` | ZIP cartridge decompression and save-state compression | `FetchContent` |
 | **ASIO** | `asio-1-39-0` | Standalone asynchronous I/O for ESP8266 Wi-Fi emulation | `FetchContent` (`ASIO_STANDALONE`) |
 | **cpp-httplib** | `v0.66.0` | HTTP/HTTPS client for online update checks and web assets | `FetchContent` + MbedTLS / OpenSSL TLS support |
 | **MbedTLS / OpenSSL** | `mbedtls-3.6.5` / System | TLS encryption for HTTP client | Static `FetchContent` MbedTLS (`USE_SYSTEM_OPENSSL=OFF`) or System OpenSSL (`USE_SYSTEM_OPENSSL=ON`) |

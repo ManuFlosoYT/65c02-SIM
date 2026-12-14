@@ -23,6 +23,9 @@ file(GLOB_RECURSE FRONTEND_SOURCES CONFIGURE_DEPENDS
 )
 list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*_(Win32|Posix|Linux|Wasm|Default|Dynamic|Direct|Stub)\\.cpp$")
 list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*FFmpegEncoder\\.cpp$")
+if(EMSCRIPTEN)
+    list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*/Frontend/Compiler/.*\\.cpp$")
+endif()
 
 if(WIN32)
     add_executable(SIM_65C02 WIN32
@@ -117,27 +120,62 @@ target_include_directories(SIM_65C02 PRIVATE
 )
 
 target_sources(SIM_65C02 PRIVATE "${CASCADIA_MONO_CPP}")
-if(WIN32)
+if(EMSCRIPTEN)
     target_sources(SIM_65C02 PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/ProcessRunner_Win32.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Win32.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Default.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLLoader_Default.cpp"
-    )
-elseif(EMSCRIPTEN)
-    target_sources(SIM_65C02 PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/CompilerFrontend_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/ConfigWatcher_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKInstaller_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKManager_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformAppRuntime_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformCapabilities_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformFileTransfer_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/PlatformBootstrap_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLLoader_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLShaderDialect_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GLPboFrameGrabber_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GUI/MIDI/MIDICompilerPipeline_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GUI/Video/VideoReadback_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/MediaExporter_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/UpdateChecker_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/BrowserFileBridge_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/SharedUrlLoader_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/WebExports_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder_Stub.cpp"
     )
 else()
     target_sources(SIM_65C02 PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/ProcessRunner_Posix.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Posix.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Linux.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/ConfigWatcher_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKInstaller_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKManager_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformAppRuntime_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformCapabilities_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformFileTransfer_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/PlatformBootstrap_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLLoader_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLShaderDialect_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GLPboFrameGrabber_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GUI/MIDI/MIDICompilerPipeline_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GUI/Video/VideoReadback_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/MediaExporter_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/UpdateChecker_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/BrowserFileBridge_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/SharedUrlLoader_Default.cpp"
     )
+    if(WIN32)
+        target_sources(SIM_65C02 PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/ProcessRunner_Win32.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Win32.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Default.cpp"
+        )
+    else()
+        target_sources(SIM_65C02 PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/ProcessRunner_Posix.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformUtils_Posix.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformHooks_Linux.cpp"
+        )
+    endif()
 endif()
 add_dependencies(SIM_65C02 crt_shaders app_icons cascadia_mono)
 if(NOT EMSCRIPTEN)

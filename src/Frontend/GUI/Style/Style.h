@@ -1,7 +1,6 @@
 #pragma once
 
 #include <imgui.h>
-#include <string>
 #include <string_view>
 
 namespace Theme {
@@ -24,9 +23,7 @@ inline constexpr ImU32 LcdCellInactive = IM_COL32(13, 38, 30, 255);
 inline constexpr ImU32 LcdActivePixel = IM_COL32(16, 185, 129, 255);
 
 ImVec4 GetDeviceColor(std::string_view name);
-inline ImVec4 GetDeviceColor(const std::string& name) { return GetDeviceColor(std::string_view(name)); }
 }  // namespace Theme
 
 void SetupImGuiStyle();
 void SetupModernStyle();
-void SetupFont();

@@ -3,207 +3,56 @@
 #include <imgui.h>
 
 #include <array>
-#include <iomanip>
-#include <sstream>
+#include <string>
+#include <utility>
 
+#include "Backend/IEmulatorBackend.h"
+#include "Frontend/GUI/Debugger/DebuggerContext.h"
 #include "Hardware/Core/BreakpointManager.h"
 
 namespace GUI {
 
 namespace {
 
-constexpr std::array<const char*, 6> kTypeNames = {"PC Address", "Register", "Flag", "Memory Value", "Watchpoint", "Expression"};
+constexpr std::array<const char*, 6> kTypeNames = {
+    "PC Address", "Register", "Flag", "Memory Value", "Watchpoint", "Expression"};
 constexpr std::array<const char*, 6> kOpNames = {"==", "!=", "<", "<=", ">", ">="};
 constexpr std::array<const char*, 5> kRegNames = {"A", "X", "Y", "SP", "PC"};
 constexpr std::array<const char*, 7> kFlagNames = {"C", "Z", "I", "D", "B", "V", "N"};
+constexpr std::array<const char*, 2> kLogicOps = {"AND", "OR"};
 
-struct BreakpointFormState {
-    int typeIndex = 0;
-    int regIndex = 0;
-    int flagIndex = 0;
-    int opIndex = 0;
-    uint16_t address = 0;
+static_assert(kTypeNames.size() == static_cast<size_t>(Hardware::BreakpointType::Expression) + 1);
+static_assert(kOpNames.size() == static_cast<size_t>(Hardware::CompareOp::GreaterEqual) + 1);
+static_assert(kRegNames.size() == static_cast<size_t>(Hardware::RegisterId::PC) + 1);
+static_assert(kFlagNames.size() == static_cast<size_t>(Hardware::FlagId::N) + 1);
+static_assert(kLogicOps.size() == static_cast<size_t>(Hardware::LogicOp::Or) + 1);
+
+struct QuickBreakpointPreset {
+    const char* label;
+    bool newRow;
+    Hardware::BreakpointType type;
+    Hardware::RegisterId reg = Hardware::RegisterId::A;
+    Hardware::FlagId flag = Hardware::FlagId::Z;
+    Hardware::CompareOp op = Hardware::CompareOp::Equal;
+    bool setValue = false;
     uint16_t value = 0;
-    int compoundOpIndex = 0;
-    bool hitOnce = false;
-    std::array<char, 64> labelBuf = {{0}};
-    std::array<char, 256> exprBuf = {{0}};
-    std::string exprError;
-    std::vector<Hardware::BreakCondition> conditions;
+    bool clearExpr = false;
 };
 
-Hardware::BreakCondition BuildConditionFromForm(const BreakpointFormState& form) {
-    Hardware::BreakCondition cond;
-    cond.type = static_cast<Hardware::BreakpointType>(form.typeIndex);
-    cond.reg = static_cast<Hardware::RegisterId>(form.regIndex);
-    cond.flag = static_cast<Hardware::FlagId>(form.flagIndex);
-    cond.op = static_cast<Hardware::CompareOp>(form.opIndex);
-    cond.address = form.address;
-    cond.value = form.value;
-    cond.expression = form.exprBuf.data();
-    return cond;
-}
+constexpr std::array<QuickBreakpointPreset, 9> kQuickPresets = {{
+    {"PC == addr", true, Hardware::BreakpointType::PCAddress},
+    {"A == val", false, Hardware::BreakpointType::RegisterCondition, Hardware::RegisterId::A},
+    {"X == val", false, Hardware::BreakpointType::RegisterCondition, Hardware::RegisterId::X},
+    {"Y == val", false, Hardware::BreakpointType::RegisterCondition, Hardware::RegisterId::Y},
+    {"[addr] == val", true, Hardware::BreakpointType::MemoryCondition},
+    {"Write @ addr", false, Hardware::BreakpointType::MemoryWatchpoint},
+    {"Z flag set", false, Hardware::BreakpointType::FlagCondition, Hardware::RegisterId::A, Hardware::FlagId::Z, Hardware::CompareOp::Equal, true, 1},
+    {"C flag set", false, Hardware::BreakpointType::FlagCondition, Hardware::RegisterId::A, Hardware::FlagId::C, Hardware::CompareOp::Equal, true, 1},
+    {"Expression", false, Hardware::BreakpointType::Expression, Hardware::RegisterId::A, Hardware::FlagId::Z, Hardware::CompareOp::Equal, false, 0, true},
+}};
 
-void DrawConditionForm(BreakpointFormState& form, float scale) {
-    ImGui::PushItemWidth(160.0F * scale);
-    ImGui::Combo("Type", &form.typeIndex, kTypeNames.data(), static_cast<int>(kTypeNames.size()));
-    ImGui::PopItemWidth();
-
-    auto typeEnum = static_cast<Hardware::BreakpointType>(form.typeIndex);
-
-    ImGui::PushItemWidth(100.0F * scale);
-    switch (typeEnum) {
-        case Hardware::BreakpointType::PCAddress:
-            ImGui::InputScalar("Address##cond", ImGuiDataType_U16, &form.address, nullptr, nullptr, "%04X",
-                               ImGuiInputTextFlags_CharsHexadecimal);
-            break;
-
-        case Hardware::BreakpointType::RegisterCondition:
-            ImGui::Combo("Register", &form.regIndex, kRegNames.data(), static_cast<int>(kRegNames.size()));
-            ImGui::SameLine();
-            ImGui::Combo("Op##reg", &form.opIndex, kOpNames.data(), static_cast<int>(kOpNames.size()));
-            ImGui::SameLine();
-            ImGui::InputScalar("Value##reg", ImGuiDataType_U16, &form.value, nullptr, nullptr, "%04X",
-                               ImGuiInputTextFlags_CharsHexadecimal);
-            break;
-
-        case Hardware::BreakpointType::FlagCondition:
-            ImGui::Combo("Flag", &form.flagIndex, kFlagNames.data(), static_cast<int>(kFlagNames.size()));
-            ImGui::SameLine();
-            ImGui::Combo("Op##flag", &form.opIndex, kOpNames.data(), static_cast<int>(kOpNames.size()));
-            ImGui::SameLine();
-            ImGui::InputScalar("Value##flag", ImGuiDataType_U16, &form.value, nullptr, nullptr, "%X",
-                               ImGuiInputTextFlags_CharsHexadecimal);
-            break;
-
-        case Hardware::BreakpointType::MemoryCondition:
-            ImGui::InputScalar("Address##mem", ImGuiDataType_U16, &form.address, nullptr, nullptr, "%04X",
-                               ImGuiInputTextFlags_CharsHexadecimal);
-            ImGui::SameLine();
-            ImGui::Combo("Op##mem", &form.opIndex, kOpNames.data(), static_cast<int>(kOpNames.size()));
-            ImGui::SameLine();
-            ImGui::InputScalar("Value##mem", ImGuiDataType_U16, &form.value, nullptr, nullptr, "%02X",
-                               ImGuiInputTextFlags_CharsHexadecimal);
-            break;
-
-        case Hardware::BreakpointType::MemoryWatchpoint:
-            ImGui::InputScalar("Address##wp", ImGuiDataType_U16, &form.address, nullptr, nullptr, "%04X",
-                               ImGuiInputTextFlags_CharsHexadecimal);
-            break;
-
-        case Hardware::BreakpointType::Expression: {
-            ImGui::PopItemWidth();
-            ImGui::PushItemWidth(360.0F * scale);
-            if (ImGui::InputTextWithHint("Expression##expr", "e.g. PC == $8000 && A > $10 || MEM[$0200] changed",
-                                         form.exprBuf.data(), form.exprBuf.size())) {
-                form.exprError.clear();
-            }
-            if (!form.exprError.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.4F, 0.4F, 1.0F));
-                ImGui::TextUnformatted(form.exprError.c_str());
-                ImGui::PopStyleColor();
-            }
-            ImGui::PushItemWidth(100.0F * scale);
-            break;
-        }
-    }
-    ImGui::PopItemWidth();
-}
-
-void DrawHelperSection(BreakpointFormState& form, float scale) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
-    ImGui::TextUnformatted("Quick Breakpoints");
-    ImGui::PopStyleColor();
-
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0F * scale, 3.0F * scale));
-
-    if (ImGui::Button("PC == addr")) {
-        form.typeIndex = 0;
-        form.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("A == val")) {
-        form.typeIndex = 1;
-        form.regIndex = 0;
-        form.opIndex = 0;
-        form.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("X == val")) {
-        form.typeIndex = 1;
-        form.regIndex = 1;
-        form.opIndex = 0;
-        form.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Y == val")) {
-        form.typeIndex = 1;
-        form.regIndex = 2;
-        form.opIndex = 0;
-        form.conditions.clear();
-    }
-
-    if (ImGui::Button("[addr] == val")) {
-        form.typeIndex = 3;
-        form.opIndex = 0;
-        form.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Write @ addr")) {
-        form.typeIndex = 4;
-        form.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Z flag set")) {
-        form.typeIndex = 2;
-        form.flagIndex = 1;
-        form.opIndex = 0;
-        form.value = 1;
-        form.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("C flag set")) {
-        form.typeIndex = 2;
-        form.flagIndex = 0;
-        form.opIndex = 0;
-        form.value = 1;
-        form.conditions.clear();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Expression")) {
-        form.typeIndex = 5;
-        form.conditions.clear();
-        form.exprBuf.fill(0);
-        form.exprError.clear();
-    }
-
-    ImGui::PopStyleVar();
-}
-
-void DrawConditionList(BreakpointFormState& form) {
-    if (form.conditions.empty()) {
-        return;
-    }
-
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextUnformatted("Pending conditions:");
-    ImGui::PopStyleColor();
-
-    int removeIdx = -1;
-    for (size_t idx = 0; idx < form.conditions.size(); idx++) {
-        ImGui::Bullet();
-        ImGui::SameLine();
-        ImGui::TextUnformatted(Hardware::BreakpointConditionEvaluator::ConditionToString(form.conditions[idx]).c_str());
-        ImGui::SameLine();
-        std::string btnLabel = "X##cond" + std::to_string(idx);
-        if (ImGui::SmallButton(btnLabel.c_str())) {
-            removeIdx = static_cast<int>(idx);
-        }
-    }
-    if (removeIdx >= 0) {
-        form.conditions.erase(form.conditions.begin() + removeIdx);
-    }
-}
+static_assert(kQuickPresets.size() == 9);
+static_assert(kQuickPresets[0].newRow);
 
 void DrawBreakpointList(Hardware::BreakpointManager& manager, const std::vector<Hardware::Breakpoint>& bpList) {
     if (bpList.empty()) {
@@ -248,7 +97,7 @@ void DrawBreakpointList(Hardware::BreakpointManager& manager, const std::vector<
             }
 
             ImGui::TableNextColumn();
-            std::string summary = Hardware::BreakpointConditionEvaluator::BreakpointSummary(entry);
+            const std::string summary = Hardware::BreakpointConditionEvaluator::BreakpointSummary(entry);
             ImGui::TextUnformatted(summary.c_str());
 
             ImGui::TableNextColumn();
@@ -273,24 +122,197 @@ void DrawBreakpointList(Hardware::BreakpointManager& manager, const std::vector<
 
 }  // namespace
 
-void DrawBreakpointWindow(Control::AppState& state) {
-    if (!state.backend) {
+void BreakpointPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
+    lastManager_ = nullptr;
+    lastVersion_ = UINT64_MAX;
+    bpSnapshot_.clear();
+}
+
+void BreakpointPanel::Reset() {
+    OnBackendChanged(nullptr);
+    form_ = FormState{};
+}
+
+Hardware::BreakCondition BreakpointPanel::BuildConditionFromForm() const {
+    Hardware::BreakCondition cond;
+    cond.type = form_.type;
+    cond.reg = form_.reg;
+    cond.flag = form_.flag;
+    cond.op = form_.op;
+    cond.address = form_.address;
+    cond.value = form_.value;
+    cond.expression = form_.exprBuf.data();
+    return cond;
+}
+
+bool BreakpointPanel::TryBuildCondition(Hardware::BreakCondition& outCond) {
+    if (form_.type == Hardware::BreakpointType::Expression) {
+        std::string err;
+        if (!Hardware::BreakpointManager::ValidateExpression(form_.exprBuf.data(), &err)) {
+            form_.exprError = std::move(err);
+            return false;
+        }
+        form_.exprError.clear();
+    }
+    outCond = BuildConditionFromForm();
+    return true;
+}
+
+void BreakpointPanel::DrawConditionForm(float scale) {
+    int typeIndex = static_cast<int>(form_.type);
+    ImGui::PushItemWidth(160.0F * scale);
+    if (ImGui::Combo("Type", &typeIndex, kTypeNames.data(), static_cast<int>(kTypeNames.size()))) {
+        form_.type = static_cast<Hardware::BreakpointType>(typeIndex);
+    }
+    ImGui::PopItemWidth();
+
+    ImGui::PushItemWidth(100.0F * scale);
+    switch (form_.type) {
+        case Hardware::BreakpointType::PCAddress:
+            ImGui::InputScalar("Address##cond", ImGuiDataType_U16, &form_.address, nullptr, nullptr, "%04X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            break;
+
+        case Hardware::BreakpointType::RegisterCondition: {
+            int regIndex = static_cast<int>(form_.reg);
+            if (ImGui::Combo("Register", &regIndex, kRegNames.data(), static_cast<int>(kRegNames.size()))) {
+                form_.reg = static_cast<Hardware::RegisterId>(regIndex);
+            }
+            ImGui::SameLine();
+            int opIndex = static_cast<int>(form_.op);
+            if (ImGui::Combo("Op##reg", &opIndex, kOpNames.data(), static_cast<int>(kOpNames.size()))) {
+                form_.op = static_cast<Hardware::CompareOp>(opIndex);
+            }
+            ImGui::SameLine();
+            ImGui::InputScalar("Value##reg", ImGuiDataType_U16, &form_.value, nullptr, nullptr, "%04X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            break;
+        }
+
+        case Hardware::BreakpointType::FlagCondition: {
+            int flagIndex = static_cast<int>(form_.flag);
+            if (ImGui::Combo("Flag", &flagIndex, kFlagNames.data(), static_cast<int>(kFlagNames.size()))) {
+                form_.flag = static_cast<Hardware::FlagId>(flagIndex);
+            }
+            ImGui::SameLine();
+            int opIndex = static_cast<int>(form_.op);
+            if (ImGui::Combo("Op##flag", &opIndex, kOpNames.data(), static_cast<int>(kOpNames.size()))) {
+                form_.op = static_cast<Hardware::CompareOp>(opIndex);
+            }
+            ImGui::SameLine();
+            ImGui::InputScalar("Value##flag", ImGuiDataType_U16, &form_.value, nullptr, nullptr, "%X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            break;
+        }
+
+        case Hardware::BreakpointType::MemoryCondition: {
+            ImGui::InputScalar("Address##mem", ImGuiDataType_U16, &form_.address, nullptr, nullptr, "%04X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            ImGui::SameLine();
+            int opIndex = static_cast<int>(form_.op);
+            if (ImGui::Combo("Op##mem", &opIndex, kOpNames.data(), static_cast<int>(kOpNames.size()))) {
+                form_.op = static_cast<Hardware::CompareOp>(opIndex);
+            }
+            ImGui::SameLine();
+            ImGui::InputScalar("Value##mem", ImGuiDataType_U16, &form_.value, nullptr, nullptr, "%02X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            break;
+        }
+
+        case Hardware::BreakpointType::MemoryWatchpoint:
+            ImGui::InputScalar("Address##wp", ImGuiDataType_U16, &form_.address, nullptr, nullptr, "%04X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            break;
+
+        case Hardware::BreakpointType::Expression: {
+            ImGui::PopItemWidth();
+            ImGui::PushItemWidth(360.0F * scale);
+            if (ImGui::InputTextWithHint("Expression##expr", "e.g. PC == $8000 && A > $10 || MEM[$0200] changed",
+                                         form_.exprBuf.data(), form_.exprBuf.size())) {
+                form_.exprError.clear();
+            }
+            if (!form_.exprError.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.4F, 0.4F, 1.0F));
+                ImGui::TextUnformatted(form_.exprError.c_str());
+                ImGui::PopStyleColor();
+            }
+            ImGui::PushItemWidth(100.0F * scale);
+            break;
+        }
+    }
+    ImGui::PopItemWidth();
+}
+
+void BreakpointPanel::DrawHelperSection(float scale) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
+    ImGui::TextUnformatted("Quick Breakpoints");
+    ImGui::PopStyleColor();
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0F * scale, 3.0F * scale));
+
+    for (const auto& preset : kQuickPresets) {
+        if (!preset.newRow) {
+            ImGui::SameLine();
+        }
+        if (ImGui::Button(preset.label)) {
+            form_.type = preset.type;
+            form_.reg = preset.reg;
+            form_.flag = preset.flag;
+            form_.op = preset.op;
+            if (preset.setValue) {
+                form_.value = preset.value;
+            }
+            form_.conditions.clear();
+            if (preset.clearExpr) {
+                form_.exprBuf.fill(0);
+                form_.exprError.clear();
+            }
+        }
+    }
+
+    ImGui::PopStyleVar();
+}
+
+void BreakpointPanel::DrawConditionList() {
+    if (form_.conditions.empty()) {
         return;
     }
-    static BreakpointFormState form;
-    auto& manager = state.backend->GetBreakpointManager();
-    static const Hardware::BreakpointManager* lastManager = nullptr;
-    static uint64_t lastVersion = UINT64_MAX;
-    static std::vector<Hardware::Breakpoint> bpSnapshot;
+
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextUnformatted("Pending conditions:");
+    ImGui::PopStyleColor();
+
+    int removeIdx = -1;
+    for (size_t idx = 0; idx < form_.conditions.size(); idx++) {
+        ImGui::Bullet();
+        ImGui::SameLine();
+        ImGui::TextUnformatted(Hardware::BreakpointConditionEvaluator::ConditionToString(form_.conditions[idx]).c_str());
+        ImGui::SameLine();
+        const std::string btnLabel = "X##cond" + std::to_string(idx);
+        if (ImGui::SmallButton(btnLabel.c_str())) {
+            removeIdx = static_cast<int>(idx);
+        }
+    }
+    if (removeIdx >= 0) {
+        form_.conditions.erase(form_.conditions.begin() + removeIdx);
+    }
+}
+
+void BreakpointPanel::Draw(DebuggerContext& ctx) {
+    if (!ctx.backend) {
+        return;
+    }
+
+    auto& manager = ctx.backend->GetBreakpointManager();
     const uint64_t currentVersion = manager.GetVersion();
-    if (&manager != lastManager || currentVersion != lastVersion) {
-        bpSnapshot = manager.GetBreakpointsSnapshot();
-        lastManager = &manager;
-        lastVersion = currentVersion;
+    if (&manager != lastManager_ || currentVersion != lastVersion_) {
+        bpSnapshot_ = manager.GetBreakpointsSnapshot();
+        lastManager_ = &manager;
+        lastVersion_ = currentVersion;
     }
 
     int activeCount = 0;
-    for (const auto& entry : bpSnapshot) {
+    for (const auto& entry : bpSnapshot_) {
         if (entry.enabled) {
             activeCount++;
         }
@@ -301,25 +323,25 @@ void DrawBreakpointWindow(Control::AppState& state) {
     ImGui::PopStyleColor();
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    std::string activeText = "(" + std::to_string(activeCount) + " active)";
+    const std::string activeText = "(" + std::to_string(activeCount) + " active)";
     ImGui::TextUnformatted(activeText.c_str());
     ImGui::PopStyleColor();
-    float clearBtnWidth = ImGui::CalcTextSize("Clear All").x + (ImGui::GetStyle().FramePadding.x * 2.0F);
+    const float clearBtnWidth = ImGui::CalcTextSize("Clear All").x + (ImGui::GetStyle().FramePadding.x * 2.0F);
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - clearBtnWidth + ImGui::GetCursorPosX() -
                     ImGui::GetStyle().ItemSpacing.x);
-    if (ImGui::Button("Clear All") && !bpSnapshot.empty()) {
+    if (ImGui::Button("Clear All") && !bpSnapshot_.empty()) {
         manager.ClearAll();
     }
 
     ImGui::Separator();
 
-    DrawBreakpointList(manager, bpSnapshot);
+    DrawBreakpointList(manager, bpSnapshot_);
 
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
-    DrawHelperSection(form, state.render.uiScale);
+    DrawHelperSection(ctx.uiScale);
 
     ImGui::Spacing();
 
@@ -327,73 +349,62 @@ void DrawBreakpointWindow(Control::AppState& state) {
     ImGui::TextUnformatted("New Breakpoint");
     ImGui::PopStyleColor();
 
-    DrawConditionForm(form, state.render.uiScale);
+    DrawConditionForm(ctx.uiScale);
 
     ImGui::Spacing();
 
     if (ImGui::Button("Add Condition")) {
-        if (form.typeIndex == 5) {
-            std::string err;
-            if (Hardware::BreakpointManager::ValidateExpression(form.exprBuf.data(), &err)) {
-                form.conditions.push_back(BuildConditionFromForm(form));
-                form.exprBuf.fill(0);
-                form.exprError.clear();
-            } else {
-                form.exprError = err;
+        if (Hardware::BreakCondition cond; TryBuildCondition(cond)) {
+            form_.conditions.push_back(std::move(cond));
+            if (form_.type == Hardware::BreakpointType::Expression) {
+                form_.exprBuf.fill(0);
             }
-        } else {
-            form.conditions.push_back(BuildConditionFromForm(form));
         }
     }
     ImGui::SameLine();
 
-    constexpr std::array<const char*, 2> logicOps = {"AND", "OR"};
-    ImGui::PushItemWidth(75.0F * state.render.uiScale);
-    ImGui::Combo("Logic##compound", &form.compoundOpIndex, logicOps.data(), static_cast<int>(logicOps.size()));
+    int compoundOpIndex = static_cast<int>(form_.compoundOp);
+    ImGui::PushItemWidth(75.0F * ctx.uiScale);
+    if (ImGui::Combo("Logic##compound", &compoundOpIndex, kLogicOps.data(), static_cast<int>(kLogicOps.size()))) {
+        form_.compoundOp = static_cast<Hardware::LogicOp>(compoundOpIndex);
+    }
     ImGui::PopItemWidth();
 
-    DrawConditionList(form);
+    DrawConditionList();
 
     ImGui::Spacing();
 
-    ImGui::Checkbox("Hit Once (auto-disable)", &form.hitOnce);
+    ImGui::Checkbox("Hit Once (auto-disable)", &form_.hitOnce);
 
-    ImGui::PushItemWidth(200.0F * state.render.uiScale);
-    ImGui::InputText("Label", form.labelBuf.data(), form.labelBuf.size());
+    ImGui::PushItemWidth(200.0F * ctx.uiScale);
+    ImGui::InputText("Label", form_.labelBuf.data(), form_.labelBuf.size());
     ImGui::PopItemWidth();
 
     ImGui::Spacing();
 
     if (ImGui::Button("Create Breakpoint")) {
         bool canCreate = true;
-        if (form.conditions.empty()) {
-            if (form.typeIndex == 5) {
-                std::string err;
-                if (Hardware::BreakpointManager::ValidateExpression(form.exprBuf.data(), &err)) {
-                    form.conditions.push_back(BuildConditionFromForm(form));
-                    form.exprError.clear();
-                } else {
-                    form.exprError = err;
-                    canCreate = false;
-                }
+        if (form_.conditions.empty()) {
+            if (Hardware::BreakCondition cond; TryBuildCondition(cond)) {
+                form_.conditions.push_back(std::move(cond));
             } else {
-                form.conditions.push_back(BuildConditionFromForm(form));
+                canCreate = false;
             }
         }
-        if (canCreate && !form.conditions.empty()) {
+        if (canCreate && !form_.conditions.empty()) {
             Hardware::Breakpoint newBp;
-            newBp.hitOnce = form.hitOnce;
-            newBp.compoundOp = static_cast<Hardware::LogicOp>(form.compoundOpIndex);
-            newBp.label = std::string(form.labelBuf.data());
-            newBp.conditions = form.conditions;
+            newBp.hitOnce = form_.hitOnce;
+            newBp.compoundOp = form_.compoundOp;
+            newBp.label = std::string(form_.labelBuf.data());
+            newBp.conditions = form_.conditions;
 
             manager.AddBreakpoint(std::move(newBp));
 
-            form.conditions.clear();
-            form.hitOnce = false;
-            form.labelBuf.fill(0);
-            form.exprBuf.fill(0);
-            form.exprError.clear();
+            form_.conditions.clear();
+            form_.hitOnce = false;
+            form_.labelBuf.fill(0);
+            form_.exprBuf.fill(0);
+            form_.exprError.clear();
         }
     }
 }

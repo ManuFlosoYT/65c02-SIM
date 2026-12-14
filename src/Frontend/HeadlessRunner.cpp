@@ -37,28 +37,35 @@ std::string ResolveHeadlessRomPath(const Args& args) {
 
 int HeadlessRunner::Run(const Args& args, int sidSampleRate) {
     if (!args.nsfTracePath.empty()) {
-        if (args.romPath.empty()) {
-            Core::Logger::Error("[NSFRunner] Error: No input .nsf path specified.");
-            return 1;
-        }
-        const Hardware::NSFRunConfig nsfConfig{
-            .maxDurationSec = args.nsfMaxDuration,
-            .songIndex = args.nsfSong,
-        };
-        const Hardware::NSFRunResult res = Hardware::NSFRunner::RunFile(args.romPath, nsfConfig);
-        if (!res.success) {
-            Core::Logger::Error("[NSFRunner] Error: {}", res.errorMessage);
-            return 1;
-        }
-        if (!Hardware::NSFRunner::WriteTraceJson(res, args.nsfTracePath)) {
-            Core::Logger::Error("[NSFRunner] Error: Failed to write trace JSON to {}", args.nsfTracePath);
-            return 1;
-        }
-        Core::Logger::Info("[NSFRunner] Trace written to {} ({} frames, {:.2f}s, stop={})",
-                           args.nsfTracePath, res.totalFrames, res.durationSec, res.stopReason);
-        return 0;
+        return RunNSFTrace(args);
     }
+    return RunEmulation(args, sidSampleRate);
+}
 
+int HeadlessRunner::RunNSFTrace(const Args& args) {
+    if (args.romPath.empty()) {
+        Core::Logger::Error("[NSFRunner] Error: No input .nsf path specified.");
+        return 1;
+    }
+    const Hardware::NSFRunConfig nsfConfig{
+        .maxDurationSec = args.nsfMaxDuration,
+        .songIndex = args.nsfSong,
+    };
+    const Hardware::NSFRunResult res = Hardware::NSFRunner::RunFile(args.romPath, nsfConfig);
+    if (!res.success) {
+        Core::Logger::Error("[NSFRunner] Error: {}", res.errorMessage);
+        return 1;
+    }
+    if (!Hardware::NSFRunner::WriteTraceJson(res, args.nsfTracePath)) {
+        Core::Logger::Error("[NSFRunner] Error: Failed to write trace JSON to {}", args.nsfTracePath);
+        return 1;
+    }
+    Core::Logger::Info("[NSFRunner] Trace written to {} ({} frames, {:.2f}s, stop={})",
+                       args.nsfTracePath, res.totalFrames, res.durationSec, res.stopReason);
+    return 0;
+}
+
+int HeadlessRunner::RunEmulation(const Args& args, int sidSampleRate) {
     auto backend = Backend::CreateEmulatorBackend();
     if (!backend) {
         Core::Logger::Error("Headless: Failed to create backend instance.");

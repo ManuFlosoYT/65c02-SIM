@@ -1,4 +1,3 @@
-#ifndef TARGET_WASM
 #include "LinkerScriptGenerator.h"
 #include <algorithm>
 #include <array>
@@ -62,11 +61,13 @@ std::string LinkerScriptGenerator::StripComments(const std::string& source) {
     return clean;
 }
 
-CompilerFrontend::HardwareRequirements LinkerScriptGenerator::DetectHardwareRequirements(const std::string& code) {
+HardwareRequirements LinkerScriptGenerator::DetectHardwareRequirements(const std::string& code) {
     std::string cleanCode = StripComments(code);
-    CompilerFrontend::HardwareRequirements hw;
+    HardwareRequirements hw;
     hw.gpu = cleanCode.find("--gpu") != std::string::npos || cleanCode.find("GPU.h") != std::string::npos ||
              cleanCode.find("Mouse.h") != std::string::npos ||
+             cleanCode.find("Font5x5.h") != std::string::npos ||
+             cleanCode.find("Font3x5.h") != std::string::npos ||
              cleanCode.find("--double-buffer") != std::string::npos ||
              cleanCode.find("GPUDoubleBuffer.h") != std::string::npos;
     hw.sid = cleanCode.find("--sid") != std::string::npos || cleanCode.find("SID.h") != std::string::npos;
@@ -76,13 +77,10 @@ CompilerFrontend::HardwareRequirements LinkerScriptGenerator::DetectHardwareRequ
 }
 
 std::string LinkerScriptGenerator::GenerateLinkerScript(const std::string& code) {
-    std::string cleanCode = StripComments(code);
-    bool hasGpu = cleanCode.find("--gpu") != std::string::npos || cleanCode.find("GPU.h") != std::string::npos ||
-                  cleanCode.find("Mouse.h") != std::string::npos;
-    bool hasDoubleBuffer =
+    const HardwareRequirements hw = DetectHardwareRequirements(code);
+    const std::string cleanCode = StripComments(code);
+    const bool hasDoubleBuffer =
         cleanCode.find("--double-buffer") != std::string::npos || cleanCode.find("GPUDoubleBuffer.h") != std::string::npos;
-    bool hasNet = cleanCode.find("--net") != std::string::npos || cleanCode.find("NET.h") != std::string::npos;
-    bool hasSid = cleanCode.find("--sid") != std::string::npos || cleanCode.find("SID.h") != std::string::npos;
 
     struct Block {
         uint32_t start;
@@ -95,13 +93,13 @@ std::string LinkerScriptGenerator::GenerateLinkerScript(const std::string& code)
         {.start = 0x6000, .end = 0x600F, .name = "VIA"}
     };
 
-    if (hasSid) {
+    if (hw.sid) {
         res.push_back({.start = 0x4800, .end = 0x481F, .name = "SID"});
     }
-    if (hasNet) {
+    if (hw.net) {
         res.push_back({.start = 0x5004, .end = 0x5007, .name = "ESP8266"});
     }
-    if (hasGpu || hasDoubleBuffer) {
+    if (hw.gpu || hasDoubleBuffer) {
         res.push_back({.start = 0x2000, .end = 0x3FFF, .name = "GPU VRAM Front Buffer"});
     }
     if (hasDoubleBuffer) {
@@ -357,5 +355,3 @@ std::string LinkerScriptGenerator::GenerateAppLinkerScript(const AppLinkerOption
 
     return ld;
 }
-
-#endif

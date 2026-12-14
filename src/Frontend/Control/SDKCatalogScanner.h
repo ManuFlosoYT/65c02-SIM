@@ -4,12 +4,12 @@
 
 namespace Control {
 
-struct AppState;
+struct SDKState;
 
 class SDKCatalogScanner {
 public:
-    static void ScanExtractedSDK(AppState& state, const std::filesystem::path& sdkDir);
-    static void ScanExtractedSDK(AppState& state);
+    static void ScanExtractedSDK(SDKState& sdk, const std::filesystem::path& sdkDir);
+    static void ScanExtractedSDK(SDKState& sdk);
 };
 
-} // namespace Control
+}  // namespace Control

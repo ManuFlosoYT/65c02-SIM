@@ -16,6 +16,7 @@ struct ActiveSIDVoice {
     double filterSweepAmount = 0.0;
     double filterEnvDurSec = 0.15;
     double filterEnvTimerSec = 0.0;
+    double syncSweepSemitones = 0.0;
     int index = 0;
     int note = -1;
     int channel = -1;
@@ -25,8 +26,9 @@ struct ActiveSIDVoice {
     int pwmDir = 1;
     int lfoCounter = 0;
     int kickSlideStep = 0;
+    int ringModOffset = -12;
     std::uint16_t pulseWidth = 0x0800;
-    std::uint16_t features = 0;
+    std::uint32_t features = 0;
     std::uint16_t kickBaseFreqHi = 0;
     MIDITrackRole role = MIDITrackRole::Harmony;
     std::uint8_t waveMask = SID_WAVE_PULSE;
@@ -37,6 +39,9 @@ struct ActiveSIDVoice {
     bool released = false;
     bool isModulator = false;
     bool filterEnabled = false;
+    bool syncActive = false;
+    bool ringActive = false;
+    bool modUsesDedicated = false;
 };
 
 class SIDLiveSynthesizer {
@@ -52,7 +57,7 @@ class SIDLiveSynthesizer {
     [[nodiscard]] int ComputePriority(int note, int channel, MIDITrackRole role, int mainChannel,
                                       int bassChannel) const;
 
-    int AllocateVoice(int note, int channel, double nowSec, std::uint16_t features,
+    int AllocateVoice(int note, int channel, double nowSec, std::uint32_t features,
                       MIDITrackRole role, int mainChannel, int bassChannel);
 
     void TriggerVoiceNoteOn(Hardware::SID& sid, int voiceIdx, int channel, int program, int note,
@@ -80,7 +85,26 @@ class SIDLiveSynthesizer {
     [[nodiscard]] int GetRegCache(std::size_t reg) const { return sidRegCache_.at(reg); }
 
    private:
+    static constexpr int PrevVoiceIdx(int i) { return (i + 2) % 3; }
+    static constexpr int NextVoiceIdx(int i) { return (i + 1) % 3; }
+
+    void ReleaseModulator(Hardware::SID& sid, int modIdx);
+    void DisengageModulation(Hardware::SID& sid, int slaveIdx);
     void UpdateFilterRouting(Hardware::SID& sid);
+
+    void ConfigureVoiceModulation(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx, int channel,
+                                  int program, int note, std::uint32_t features,
+                                  std::uint8_t customWaveOverride);
+    void ProgramVoiceOscillatorAndEnv(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx, int note,
+                                      const SIDPatchParams& params, std::uint8_t effectiveSr,
+                                      std::uint8_t effWave, bool wantsTest);
+    void ConfigureVoiceFilter(Hardware::SID& sid, ActiveSIDVoice& v, int voiceIdx, int velocity,
+                              std::uint32_t features);
+
+    bool AdvanceReleasedVoice(Hardware::SID& sid, ActiveSIDVoice& v, double stepSec);
+    void StepVoicePitchAndModulation(Hardware::SID& sid, ActiveSIDVoice& v, double stepSec,
+                                     int mainChannel);
+    void StepFilterEnvelopeAndLFO(Hardware::SID& sid);
 
     std::array<ActiveSIDVoice, 3> voices_{{{.index = 0}, {.index = 1}, {.index = 2}}};
     std::array<int, 25> sidRegCache_{

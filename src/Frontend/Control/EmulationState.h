@@ -8,6 +8,8 @@
 
 namespace Control {
 
+inline constexpr int kDefaultSidSampleRate = 48000;
+
 struct ROMState {
     std::string bin;
     bool loaded = false;
@@ -38,6 +40,22 @@ struct RecordingSettings {
     bool recordProcessed = true;
 };
 
+struct MediaExportConfig {
+    std::string filename;
+    int rawWidth = 0;
+    int rawHeight = 0;
+    int processedWidth = 0;
+    int processedHeight = 0;
+    int sampleRate = kDefaultSidSampleRate;
+    int channels = 1;
+    int bitDepth = 16;
+    RecordingType type = RecordingType::Audio;
+    VideoFormat format = VideoFormat::MKV;
+    AudioFormat audioFormat = AudioFormat::WAV;
+    bool recordRaw = true;
+    bool recordProcessed = true;
+};
+
 struct EmulationState {
     int instructionsPerFrame = 1000000;
     bool gpuEnabled = false;
@@ -54,7 +72,17 @@ struct EmulationState {
     bool isRecordingVideo = false;
     std::string recordingVideoPath;
     RecordingSettings recordingSettings;
-};
 
+    [[nodiscard]] constexpr bool PersistentSettingsEqual(const EmulationState& other) const noexcept {
+        return cycleAccurate == other.cycleAccurate &&
+               forceLoadSaveState == other.forceLoadSaveState &&
+               autoReload == other.autoReload &&
+               sdLatencyEnabled == other.sdLatencyEnabled &&
+               ramPowerOnPattern == other.ramPowerOnPattern &&
+               sidPhaseTrigger == other.sidPhaseTrigger &&
+               sidADSRWarning == other.sidADSRWarning &&
+               vramPixelInspector == other.vramPixelInspector;
+    }
+};
 
 }  // namespace Control

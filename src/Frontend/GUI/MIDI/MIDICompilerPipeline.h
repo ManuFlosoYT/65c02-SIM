@@ -4,32 +4,44 @@
 #include <string>
 #include <vector>
 
+#include "Hardware/Audio/SID.h"
+
+namespace Backend {
+class IEmulatorBackend;
+}
+
 namespace Control {
-struct AppState;
+class RomCartridgeController;
 }
 
 namespace GUI::MIDI {
 class MIDIAudioEngine;
 class MIDIProjectSession;
 
+struct MIDICompileRunResult {
+    bool success = false;
+    bool closeIde = false;
+    std::string outputLog;
+};
+
 class MIDICompilerPipeline {
 public:
     static std::string SanitizeCleanStem(const std::string& path);
 
-#ifndef TARGET_WASM
     static bool CompileMIDIProjectToBinary(
         MIDIProjectSession& session,
-        Control::AppState& state,
+        Hardware::SIDModel chipModel,
         bool isNtsc,
         bool microDosSid,
         std::vector<std::uint8_t>& outBinary,
-        std::string& outSavedPath);
+        std::string& outSavedPath,
+        std::string& outLog);
 
-    static bool HandleCompileAndRunROM(
+    static MIDICompileRunResult HandleCompileAndRunROM(
         MIDIProjectSession& session,
         MIDIAudioEngine& audioEngine,
-        Control::AppState& state);
-#endif
+        Control::RomCartridgeController& romCartridge,
+        Backend::IEmulatorBackend* backend);
 };
 
 } // namespace GUI::MIDI

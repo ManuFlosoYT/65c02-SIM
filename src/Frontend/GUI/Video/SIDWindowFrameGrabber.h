@@ -1,19 +1,14 @@
 #pragma once
 
-#include "Frontend/Control/AppState.h"
+#include <imgui.h>
 
 namespace GUI {
 
+class VideoRenderSurface;
+
 class SIDWindowFrameGrabber {
 public:
-    static void CaptureSIDWindow(Control::AppState& state);
+    static void CaptureSIDWindow(VideoRenderSurface& surface, ImVec2 pos, ImVec2 size);
 };
 
-void CaptureSIDWindow(Control::AppState& state);
-
 }  // namespace GUI
-
-namespace Frontend {
-using GUI::SIDWindowFrameGrabber;
-using GUI::CaptureSIDWindow;
-}  // namespace Frontend

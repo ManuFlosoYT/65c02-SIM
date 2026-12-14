@@ -1,9 +1,12 @@
 #pragma once
 
-#include "Frontend/Control/AppState.h"
+namespace Control {
+struct SDKState;
+class RomCartridgeController;
+}  // namespace Control
 
 namespace GUI {
 
-void DrawSDKBrowserPopup(Control::AppState& state);
+void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController& romCartridge);
 
 }  // namespace GUI
