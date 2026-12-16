@@ -28,9 +28,9 @@ class ScriptEngine {
     [[nodiscard]] std::deque<std::string> GetOutput() const;
     void ClearOutput();
     void AppendOutput(const std::string& text);
-    void SetMirrorToStdout(bool enabled) { mirrorToStdout = enabled; }
+    void SetMirrorToStdout(bool enabled);
 
-    bool HasPendingScript() const;
+    [[nodiscard]] bool HasPendingScript() const noexcept { return hasPending.load(std::memory_order_relaxed); }
     void ExecutePendingScript();
 
    private:
@@ -39,7 +39,7 @@ class ScriptEngine {
     std::unique_ptr<Impl> pImpl;
     
     std::atomic<bool> isRunning{false};
-    std::atomic<bool> mirrorToStdout{false};
+    std::atomic<bool> hasPending{false};
 };
 
 }  // namespace Hardware

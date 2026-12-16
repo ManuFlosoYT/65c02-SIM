@@ -5,14 +5,13 @@
 
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/Core/Bus.h"
-#include "Scripting/Lang/Interpreter.h"
-#include "Scripting/Lang/Lexer.h"
-#include "Scripting/Lang/Parser.h"
+#include "Scripting/EmulatorInterpreter.h"
+#include "Scripting/Lang/ScriptCompiler.h"
 
 namespace Hardware {
 
 BreakpointConditionEvaluator::BreakpointConditionEvaluator()
-    : interpreter(std::make_unique<System::Hardware::Scripting::Lang::Interpreter>()) {}
+    : interpreter(std::make_unique<EmulatorInterpreter>()) {}
 
 BreakpointConditionEvaluator::~BreakpointConditionEvaluator() = default;
 
@@ -107,12 +106,12 @@ bool BreakpointConditionEvaluator::EvaluateCondition(const BreakCondition& cond,
                 return false;
             }
             if (!interpreter) {
-                interpreter = std::make_unique<System::Hardware::Scripting::Lang::Interpreter>();
+                interpreter = std::make_unique<EmulatorInterpreter>();
             }
             interpreter->setContext(&cpu, &bus);
             try {
                 auto val = interpreter->evaluate(cond.ast.get());
-                return System::Hardware::Scripting::Lang::Interpreter::isTruthy(val);
+                return System::Hardware::Scripting::Lang::isTruthy(val);
             } catch (...) {
                 return false;
             }
@@ -126,53 +125,14 @@ std::shared_ptr<System::Hardware::Scripting::Lang::Expr> BreakpointConditionEval
         return nullptr;
     }
     try {
-        System::Hardware::Scripting::Lang::Lexer lexer(expr);
-        auto tokens = lexer.scanTokens();
-        System::Hardware::Scripting::Lang::Parser parser(tokens);
-        return parser.parseExpression();
+        return System::Hardware::Scripting::Lang::ScriptCompiler::compileExpression(expr);
     } catch (...) {
         return nullptr;
     }
 }
 
 bool BreakpointConditionEvaluator::ValidateExpression(std::string_view expr, std::string* outError) {
-    if (expr.empty()) {
-        if (outError != nullptr) {
-            *outError = "Expression is empty";
-        }
-        return false;
-    }
-    try {
-        System::Hardware::Scripting::Lang::Lexer lexer(expr);
-        auto tokens = lexer.scanTokens();
-        for (const auto& token : tokens) {
-            if (token.type == System::Hardware::Scripting::Lang::TokenType::Error) {
-                if (outError != nullptr) {
-                    *outError = token.lexeme;
-                }
-                return false;
-            }
-        }
-        System::Hardware::Scripting::Lang::Parser parser(tokens);
-        auto ast = parser.parseExpression();
-        if (ast == nullptr) {
-            if (outError != nullptr) {
-                *outError = "Failed to parse expression";
-            }
-            return false;
-        }
-        return true;
-    } catch (const std::exception& e) {
-        if (outError != nullptr) {
-            *outError = e.what();
-        }
-        return false;
-    } catch (...) {
-        if (outError != nullptr) {
-            *outError = "Unknown parse error";
-        }
-        return false;
-    }
+    return System::Hardware::Scripting::Lang::ScriptCompiler::validateExpression(expr, outError);
 }
 
 namespace {

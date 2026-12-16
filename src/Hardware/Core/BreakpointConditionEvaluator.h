@@ -8,13 +8,13 @@
 
 namespace System::Hardware::Scripting::Lang {
 struct Expr;
-class Interpreter;
 }
 
 namespace Hardware {
 
 class CPU;
 class Bus;
+class EmulatorInterpreter;
 
 enum class BreakpointType : uint8_t {
     PCAddress,
@@ -93,7 +93,7 @@ class BreakpointConditionEvaluator {
     static std::string BreakpointSummary(const Breakpoint& bkpt);
 
    private:
-    mutable std::unique_ptr<System::Hardware::Scripting::Lang::Interpreter> interpreter;
+    mutable std::unique_ptr<EmulatorInterpreter> interpreter;
 };
 
 inline std::string ConditionToString(const BreakCondition& cond) {

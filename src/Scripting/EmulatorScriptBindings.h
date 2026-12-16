@@ -7,7 +7,7 @@ class Emulator;
 }
 
 namespace System::Hardware::Scripting::Lang {
-class Interpreter;
+class BuiltinRegistry;
 }
 
 namespace Hardware {
@@ -15,7 +15,7 @@ namespace Hardware {
 class EmulatorScriptBindings {
 public:
     static void Register(
-        System::Hardware::Scripting::Lang::Interpreter& interp,
+        System::Hardware::Scripting::Lang::BuiltinRegistry& registry,
         Core::Emulator& emu,
         const std::atomic<bool>* abortFlag = nullptr
     );
