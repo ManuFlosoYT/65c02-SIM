@@ -8,10 +8,10 @@
 - Resonant Filter: [`src/Hardware/Audio/SIDFilter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDFilter.h)
 - Band-Limited Resampler: [`src/Hardware/Audio/SIDResampler.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDResampler.h)
 - Audio Output Sink: [`src/Hardware/Audio/SIDAudioSink.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDAudioSink.h) / [`src/Hardware/Audio/SIDAudioSink.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDAudioSink.cpp)
-- Audio Recorder: [`src/Hardware/Audio/AudioRecorder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h) / [`src/Hardware/Audio/AudioRecorder.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.cpp)
+- Audio Recorder: [`src/Hardware/Audio/AudioRecorder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h) / [`src/Hardware/Audio/AudioRecorder_Default.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder_Default.cpp) / [`src/Hardware/Audio/AudioRecorder_Wasm.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder_Wasm.cpp)
 - Tracker Logger: [`src/Hardware/Audio/SIDTrackerLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDTrackerLogger.h)
 - Waveform Look-Up Tables: [`src/Hardware/Audio/SIDWaveTables.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDWaveTables.h)
-- NSF Runner: [`src/Hardware/Audio/NSFRunner.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.h) / [`src/Hardware/Audio/NSFRunner.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.cpp)
+- NSF Runner: [`src/Hardware/Audio/NSFRunner.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.h) / [`src/Hardware/Audio/NSFRunner.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.cpp) (`src/Hardware/Audio/NSF/`: `NSFImageParser`, `SimulatedNESAPU`, `NSFBusDevice`, `NSFLoopDetector`, `NSFTraceWriter`)
 
 ---
 
@@ -225,20 +225,25 @@ When all 3 voices have zero envelope output, zero frequency, and the filter is q
 
 ### 7.2 Cache-Line Layout & Lock-Free Emulation-Thread Pipeline
 
-- **Hot/Cold `SID` Layout:** Hot 1 MHz synthesis scalars (`clockCounter`, `sidCycleAccumulator`, atomic rate/state flags, `voices`, `filter`, `resampler`) occupy the leading cache lines, while `alignas(64)` isolates cold data (`registers`, extracted `adsrBugMonitors`, `uiWriteQueue`, `audioSink`, `trackerLogger`, `sidMutex`, `profilingStats`).
-- **Emulation-Thread Ownership & ~94 Hz Sync:** `SIDResampler` and `SIDAudioSink::sampleBuffer` (`SAMPLE_BUFFER_CAPACITY = 512`) are owned exclusively by the emulation thread, eliminating `sidMutex` from the 1 MHz loop. `SetCpuClockRate()` caches integer rate thresholds (`cpuClockRateInt`, `trackerFramePeriod`, `twoFramesClocks`) as relaxed atomics. `SIDAudioSink::FlushAvailableOutput()` only acquires `sinkControlMutex` once per 512-sample chunk (~94 Hz at 48 kHz) when recording or a user audio callback is active.
+- **Hot/Cold `SID` Layout & `const_cast`-Free `SaveState`:** Hot 1 MHz synthesis scalars (`clockCounter`, `sidCycleAccumulator`, atomic rate/state flags, `voices`, `filter`, `resampler`) occupy the leading cache lines, while `alignas(64)` isolates cold data (`registers`, extracted `adsrBugMonitors`, `uiWriteQueue`, `audioSink`, `trackerLogger`, `sidMutex`, `profilingStats`). `SID::SaveState()` is genuinely `const` with zero `const_cast`, computing `dormantElapsed` locally and delegating to `Oscillator::SaveState(out, dormantElapsed)` / `ADSREnvelope::SaveState(out, dormantElapsed)` and `SIDFilter::SaveState(out)`.
+- **Information Expert Helpers:** `Oscillator` owns `ApplyVoiceRegisters()`, `IsSilent()`, and `GetADSRDelayBugClock()`; `ADSREnvelope` owns `SetTargetRates()`, `AdvanceDormant()`, `IsSilent()`, `IsHardRestartTarget()`, and `ComputeEffectiveRateCounter()`; `SIDFilter` owns `IsSilent()`, `ClearDcBlocker()`, `MarkDirty()`, and `SaveState()`/`LoadState()`.
+- **Zero-Overhead Stage Profiling (`ScopedStageTimer<Profiled>`):** In [`SID.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SID.cpp), `ScopedStageTimer<false>` compiles away completely while `ScopedStageTimer<true>` accumulates per-stage nanoseconds into `profilingStats` (`oscillator`, `envelope`, `filter`, `resampler`, `output`).
+- **Emulation-Thread Ownership & ~94 Hz Sync:** `SIDResampler` and `SIDAudioSink::sampleBuffer` (`SAMPLE_BUFFER_CAPACITY = 512`) are owned exclusively by the emulation thread, eliminating `sidMutex` from the 1 MHz loop. `SetCpuClockRate()` caches integer rate thresholds (`cpuClockRateInt`, `trackerFramePeriod`, `twoFramesClocks`) as relaxed atomics. `SIDAudioSink::FlushAvailableOutput()` only acquires `sinkControlMutex` once per 512-sample chunk (~94 Hz at 48 kHz) when recording or a user audio callback is active, and publishes oscilloscope samples through a shared `Hardware::Seqlock` (`visualizerLock`).
 - **UI Command Queue (`EnqueueUIWrite`):** UI register edits are pushed lock-free into `SPSCQueue<UIWriteCommand, 64> uiWriteQueue` and drained on the emulation thread via `ProcessPendingUIWrites()`.
-- **WAV Recording (`AudioRecorder`):** [`AudioRecorder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h) streams fixed 512-sample `AudioChunk` structs through `SPSCQueue<AudioChunk, 128>` to a dedicated writer thread. A `seq_cst` `wakeUpCount` (`fetch_add` + `notify_one()` on push, loaded before `audioQueue.pop()` and passed to `wait()`) prevents lost wakeups.
-- **Tracker Logging (`SIDTrackerLogger`):** [`SIDTrackerLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDTrackerLogger.h) records register snapshots into a fixed 512-entry (`TRACKER_LOG_CAPACITY = 512`) ring buffer protected by an `alignas(64)` seqlock (`seq`) and generation-counter clear handshake (`clearRequestedGen`/`clearHandledGen`), allowing lock-free UI reads via `GetTrackerLog()`.
+- **WAV Recording (`AudioRecorder`):** [`AudioRecorder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h) uses link-time platform TU selection (`AudioRecorder_Default.cpp` / `AudioRecorder_Wasm.cpp`, zero `#ifdef TARGET_WASM`) and streams fixed 512-sample `AudioChunk` structs through `SPSCQueue<AudioChunk, 128>` to a dedicated writer thread. A `seq_cst` `wakeUpCount` (`fetch_add` + `notify_one()` on push, loaded before `audioQueue.pop()` and passed to `wait()`) prevents lost wakeups.
+- **Tracker Logging (`SIDTrackerLogger`):** [`SIDTrackerLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDTrackerLogger.h) records register snapshots into a fixed 512-entry (`TRACKER_LOG_CAPACITY = 512`) ring buffer protected by the shared [`Hardware::Seqlock`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Seqlock.h) (`lock`, read via `ReadValidated()`) and generation-counter clear handshake (`clearRequestedGen`/`clearHandledGen`), allowing lock-free UI reads via `GetTrackerLog()`.
 
 ---
 
 ## 8. NSF Runner Subsystem (`NSFRunner`)
 
-[`NSFRunner`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.h) provides automated playback, tracing, and analysis of NES Sound Format (NSF) chiptune music files:
+[`NSFRunner`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/NSFRunner.h) provides automated playback, tracing, and analysis of NES Sound Format (NSF) chiptune music files, split into 5 cohesive modules under `src/Hardware/Audio/NSF/`:
 
-- **Frame Tracing:** Records per-frame volume, period, duty cycle, and retrigger events for 4 NES channels (Pulse 1, Pulse 2, Triangle, Noise).
-- **JSON Export:** `NSFRunner::WriteTraceJson()` exports execution traces to disk for analysis in external visualizers and audio benchmark tools.
+- **`NSFImageParser`:** Parses NSF headers, bankswitch init tables, metadata, and payload spans (`ParsedNSFImage`).
+- **`SimulatedNESAPU`:** Tracks Pulse 1, Pulse 2, Triangle, and Noise channel register state and per-frame snapshots.
+- **`NSFBusDevice`:** `IBusDevice` hosting NSF RAM/ROM bankswitching, sentinel return (`kSentinelAddr = 0x5FF0`), and APU register intercepts.
+- **`NSFLoopDetector`:** Detects silent tails and repeating channel-state loops (`LoopStopDecision`).
+- **`NSFTraceWriter`:** `NSFTraceWriter::WriteJson()` exports `NSFRunResult` traces to JSON for external visualizers and audio benchmark tools.
 
 ---
 

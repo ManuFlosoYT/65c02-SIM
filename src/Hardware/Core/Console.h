@@ -40,6 +40,10 @@ struct RenderSnapshot {
     bool cursorVisible = true;
 };
 
+class TerminalSession;
+
+[[nodiscard]] TerminalSession& DefaultSession();
+
 [[nodiscard]] std::vector<std::string> GetLines();
 [[nodiscard]] std::string GetCurrentLine();
 

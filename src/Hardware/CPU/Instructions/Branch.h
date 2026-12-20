@@ -64,20 +64,14 @@ public:
 }  // namespace Hardware::Instructions
 
 #include "Hardware/CPU/CPU.h"
+#include "Hardware/CPU/Instructions/AddressingModes.h"
 #include "Hardware/Core/Bus.h"
 
 namespace Hardware::Instructions {
 
 template <bool Debug>
 inline void TakeBranch(CPU& cpu, Bus& bus, int8_t dir) {
-    const Word oldPC = cpu.PC;
-    const Word target = static_cast<Word>(oldPC + dir);
-    cpu.remainingCycles++;
-    cpu.AddPageCrossPenalty<Debug>(oldPC, target);
-    cpu.PC = target;
-    if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
-        cpu.UpdatePagePtr(bus);
-    }
+    Addressing::BranchRelative<Debug>(cpu, bus, dir);
 }
 
 template <bool Debug>
@@ -147,13 +141,7 @@ inline void BVS::Execute(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void BRA::Execute(CPU& cpu, Bus& bus) {
     const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    const Word oldPC = cpu.PC;
-    const Word target = static_cast<Word>(oldPC + offset);
-    cpu.AddPageCrossPenalty<Debug>(oldPC, target);
-    cpu.PC = target;
-    if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
-        cpu.UpdatePagePtr(bus);
-    }
+    Addressing::BranchRelative<Debug, false>(cpu, bus, offset);
 }
 
 }  // namespace Hardware::Instructions

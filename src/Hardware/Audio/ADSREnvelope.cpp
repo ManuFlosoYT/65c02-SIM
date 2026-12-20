@@ -83,9 +83,14 @@ namespace Hardware {
 }
 
 bool ADSREnvelope::SaveState(std::ostream& out) const {
+    return SaveState(out, 0);
+}
+
+bool ADSREnvelope::SaveState(std::ostream& out, uint64_t dormantElapsed) const {
+    const uint16_t effectiveRateCounter = ComputeEffectiveRateCounter(dormantElapsed);
     Hardware::ISerializable::Serialize(out, state);
     Hardware::ISerializable::Serialize(out, level);
-    Hardware::ISerializable::Serialize(out, rateCounter);
+    Hardware::ISerializable::Serialize(out, effectiveRateCounter);
     Hardware::ISerializable::Serialize(out, ratePeriod);
     Hardware::ISerializable::Serialize(out, exponentialCounter);
     Hardware::ISerializable::Serialize(out, exponentialCounterPeriod);

@@ -5,6 +5,7 @@ The processor core in **65c02-SIM** models the **Western Design Center (WDC) 65C
 **Primary Files:**
 - Header: [`src/Hardware/CPU/CPU.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPU.h)
 - Registers: [`src/Hardware/CPU/CPURegisters.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPURegisters.h)
+- Addressing Modes: [`src/Hardware/CPU/Instructions/AddressingModes.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Instructions/AddressingModes.h)
 - Dispatcher: [`src/Hardware/CPU/Dispatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Dispatch.h)
 - Disassembler: [`src/Hardware/CPU/Disassembler.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Disassembler.h)
 - Implementation: [`src/Hardware/CPU/CPU.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/CPU.cpp)
@@ -56,7 +57,8 @@ static_assert(std::is_standard_layout_v<CPURegisters>);
 static_assert(std::is_trivially_copyable_v<CPURegisters>);
 ```
 
-- **Non-Virtual `CPU` Layout (`CPUSerializable`)**: `Hardware::CPU` inherits directly from `CPURegisters` without inheriting from `ISerializable`, eliminating the vtable pointer (`vptr`) from the `alignas(64) CPU cpu` instance in `Core::Emulator`. Savestate serialization is instead bridged through the lightweight `Emulator::CPUSerializable` adapter.
+- **Non-Virtual `CPU` Layout (`static_assert(!std::is_polymorphic_v<CPU>)`)**: `Hardware::CPU` inherits directly from `CPURegisters` without inheriting from `ISerializable`, enforced at compile time by `static_assert(!std::is_polymorphic_v<CPU>)`. This eliminates the vtable pointer (`vptr`) from the `alignas(64) CPU cpu` instance in `Core::HardwareRig`; savestate serialization is bridged through the local `CPUSerializable` adapter in `SavestateManager.cpp`.
+- **Shared Flag Helper (`CPURegisters::UpdateZN`)**: `CPURegisters::UpdateZN(Byte value)` updates the unpacked `Z` and `N` flags branchlessly (`Z = value == 0`, `N = value >> 7U`) across instruction executors.
 - **Lock-Free NMI Signaling (`std::atomic<bool> pendingNMI`)**: `CPU::pendingNMI` is stored as `std::atomic<bool>` (`TriggerNMI()`, `ClearPendingNMI()`, `HasPendingNMI()` with `std::memory_order_relaxed`) for lock-free cross-thread NMI signaling, while `instructionPC` lives on `CPU` itself.
 
 ### Processor Status Register (`P` / `NV-BDIZC`)
@@ -167,7 +169,8 @@ inline Hardware::Byte Hardware::CPU::FetchOpcode(Bus& bus) {
 }
 ```
 
-- **Read-Only Page Base Indexing**: `FetchOpcode<Debug>` and `FetchByte<Debug>` index `current_page_base[static_cast<Byte>(PC)]` without mutating a cursor pointer, while `FetchWord<Debug>` reads both 16-bit operand bytes in one check whenever `static_cast<Byte>(PC) < 0xFE`.
+- **Addressing Mode Helpers (`AddressingModes.h`)**: [`src/Hardware/CPU/Instructions/AddressingModes.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Instructions/AddressingModes.h) centralizes `ZP`, `ZPX`, `ZPY`, `ABS`, `ABSX`, `ABSY`, `INDX`, `INDY`, `IND_ZP`, and `BranchRelative` as `[[gnu::always_inline]]` templates parameterized on `<bool Debug>` (and `<bool PageCrossPenalty>` / `<bool AddTakenCycle>`).
+- **Read-Only Page Base Indexing (`FetchPCByte`)**: `FetchOpcode<Debug>` and `FetchByte<Debug>` delegate to the private `[[gnu::always_inline]]` helper `FetchPCByte<Debug, CdlFlag>`, indexing `current_page_base[static_cast<Byte>(PC)]` without mutating a cursor pointer, while `FetchWord<Debug>` reads both 16-bit operand bytes in one check whenever `static_cast<Byte>(PC) < 0xFE`.
 - **Cold Page Refresh**: When `PC` crosses a 256-byte page boundary (`(PC & 0xFF) == 0`), `[[gnu::noinline, gnu::cold]] UpdatePagePtr(bus)` resolves `bus.GetPageReadPtr(PC >> 8)` and marks `pagePtrValid = true`.
 - **Zero-Page & Word Read Fast Paths**: When `!Debug`, `ReadWord` and `ReadWordZP` also read both bytes directly from `bus.GetPageReadPtr(...)` whenever the 16-bit read does not straddle a page boundary.
 
@@ -252,6 +255,8 @@ Triggered on power-up or emulator reset:
 1. `CPURegisters::Reset()` initializes `PC = 0xFFFC`, `SP = 0x01FF`, and all flags to `0`.
 2. `isInit = false`, `waiting = false`, `pendingNMI = false`, `remainingCycles = 0`.
 3. On the first step, `EnsureInit()` fetches the 16-bit address stored at `$FFFC`–`$FFFD` into `PC` and initializes `current_page_base`.
+
+Hardware `IRQ` and `NMI` share the private `CPU::EnterInterrupt<Debug, VectorAddr>(bus, traceName)` template (pushing `PC` and `P` with `B = 0`, setting `I = 1` / `D = 0`, consuming 7 cycles when `cycleAccurate`, logging to `profiler` under `Debug`, clearing `waiting`/`pendingNMI` for `$FFFA`, and refreshing `current_page_base`).
 
 ### 2. Maskable Interrupt (`IRQ`)
 

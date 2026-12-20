@@ -4,6 +4,7 @@ The save-state and time-travel debugging system in **65c02-SIM** provides determ
 
 **Primary Files:**
 - Manager: [`src/Hardware/Core/Emulator/SavestateManager.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.h) / [`.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp)
+- Wire Format: [`src/Hardware/Core/Emulator/SavestateFormat.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateFormat.h) / [`.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateFormat.cpp)
 - Rewind Buffer: [`src/Hardware/Core/Emulator/RewindHistoryBuffer.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.h) / [`.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.cpp)
 - Interface: [`src/Hardware/Core/ISerializable.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/ISerializable.h)
 - Serializer: [`src/Hardware/Core/BinarySerializer.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/BinarySerializer.h)
@@ -87,7 +88,7 @@ Strings and dynamic vectors are encoded with an explicit 32-bit length prefix an
 
 ### Hardware Component Serialization Sequence
 
-When serializing machine state, [`SavestateManager::SaveComponentsState()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp) walks `Emulator::components` in strict deterministic order:
+When serializing machine state, [`SavestateManager`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp) builds the 13-element component list via `MakeComponents(rig, cpuAdapter)` — wrapping the non-virtual `Hardware::CPU` in the file-local `CPUSerializable` adapter and referencing the terminal directly via `Console::DefaultSession()` (`Console::TerminalSession`) — and hands it to [`SavestateFormat`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateFormat.cpp) in strict deterministic order:
 
 | Step | Component | Class | Contents Serialized |
 | :---: | :--- | :--- | :--- |
@@ -103,19 +104,19 @@ When serializing machine state, [`SavestateManager::SaveComponentsState()`](http
 | **10**| **LCD Display**| `Hardware::LCD` | 16×2 character DDRAM buffer, CGRAM custom characters, cursor position, display on/off and shift modes. |
 | **11**| **GPU** | `Hardware::GPU` | 7.5 KB VRAM buffer (`$2000`–`$3DFF`), raster beam coordinates, color palette registers, render flags. |
 | **12**| **MicroDOS GPU**| `Hardware::MicroDosGPU`| 80×25 text buffer, attribute matrix, cursor position, hardware font bank. |
-| **13**| **Console** | `Console::TerminalBuffer` (`ConsoleSerializable`) | Cursor/color state, scrollback history, and bulk-buffered `screen` / `altScreen` cell grids (13-byte packed wire format per cell). |
+| **13**| **Console** | `Console::TerminalSession` (`Console::DefaultSession()`) | Cursor/color state, scrollback history, and bulk-buffered `screen` / `altScreen` cell grids (13-byte packed wire format per cell). |
 
 - **Bulk-Buffered `TerminalBuffer` Serialization**: In [`TerminalBuffer.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/TerminalBuffer.cpp), `SaveState()` and `LoadState()` pack/unpack each cell's 13-byte wire layout (`kSerializedCellSize = 13`: 4-byte `codepoint`, 4-byte `fg`, 4-byte `bg`, 1-byte `attributes`) into a single contiguous staging buffer (`std::vector<char> gridBuf(kSerializedGridBytes)`) and execute one `out.write` / `inputStream.read` per grid (`screen` and `altScreen`), eliminating thousands of per-field stream calls while preserving exact binary wire compatibility.
 
 ### Zero-Copy Span Deserialization & Reusable Snapshot Buffer
 
-[`SavestateManager`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateManager.cpp) avoids intermediate `std::stringstream` heap allocations on both load and 100 Hz rewind capture paths:
-- **Zero-Copy Deserialization (`std::ispanstream` / `SpanStreamBuf`)**: Both `LoadState()` and `Rewind()` read directly from the in-memory `std::span<char>` buffer (`payload` or `scratchBuffer`) using C++23 `std::ispanstream` when `__cpp_lib_spanstream >= 202106L` is available, or a lightweight `SpanStreamBuf` (`std::streambuf::setg`) fallback otherwise.
-- **Reusable `scratchBuffer` (`StringBufferStreamBuf`)**: Pre-reserved to `131072` bytes in `SavestateManager`'s constructor, `scratchBuffer` is written directly via a custom `StringBufferStreamBuf` (`overflow` / `xsputn`) during `SaveStateToBuffer()` and `CapturePreStepSnapshot()` at 100 Hz.
+[`SavestateFormat`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateFormat.cpp) owns the `SIM65C02SST` wire-format framing (`SaveFile`, `LoadFile`, `SaveToBuffer`, `LoadFromBuffer`, `SaveInternalState`, `LoadInternalState`), preserving 100% byte-for-byte binary compatibility with existing savestate files while avoiding intermediate `std::stringstream` heap allocations on both load and 100 Hz rewind capture paths:
+- **Zero-Copy Deserialization (`std::ispanstream` / `SpanStreamBuf`)**: Both `LoadFile()` and `LoadFromBuffer()` (used by `SavestateManager::Rewind()`) read directly from the in-memory `std::span<char>` buffer using C++23 `std::ispanstream` when `__cpp_lib_spanstream >= 202106L` is available, or a lightweight `SpanStreamBuf` (`std::streambuf::setg`) fallback otherwise.
+- **Reusable `scratchBuffer` (`StringBufferStreamBuf`)**: Pre-reserved to `131072` bytes in `SavestateManager`'s constructor, `scratchBuffer` is written directly via a custom `StringBufferStreamBuf` (`overflow` / `xsputn`) during `SavestateFormat::SaveToBuffer()` calls from `SaveStateToBuffer()` and `CapturePreStepSnapshot()` at 100 Hz.
 
 ### Internal Emulator State Serialization
 
-Following the hardware components, [`Emulator::SaveInternalState()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/Emulator.cpp) appends runtime engine configuration:
+Following the hardware components, [`SavestateFormat::SaveInternalState()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateFormat.cpp) appends runtime engine configuration from `HardwareRig` and `EmulationEngine`:
 - `baudDelay` (current ACIA serial delay counter)
 - `gpuEnabled` (active GPU flag)
 - `targetIPS` (target execution frequency)

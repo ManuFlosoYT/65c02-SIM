@@ -4,7 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iosfwd>
 #include <numbers>
+
+#include "Hardware/Core/BinarySerializer.h"
 
 namespace Hardware {
 
@@ -73,6 +76,38 @@ struct SIDFilter {
 
     [[nodiscard]] inline bool IsSilent() const noexcept {
         return filterLow == 0.0F && filterBand == 0.0F && dcBlockerState == 0.0 && dcBlockerPrevIn == 0.0;
+    }
+
+    constexpr void ClearDcBlocker() noexcept {
+        dcBlockerState = 0.0;
+        dcBlockerPrevIn = 0.0;
+    }
+
+    constexpr void MarkDirty() noexcept {
+        filterCoefficientsDirty = true;
+    }
+
+    bool SaveState(std::ostream& out) const {
+        const auto tmpLow = static_cast<double>(filterLow);
+        const auto tmpBand = static_cast<double>(filterBand);
+        BinarySerializer::Serialize(out, tmpLow);
+        BinarySerializer::Serialize(out, tmpBand);
+        BinarySerializer::Serialize(out, dcBlockerState);
+        BinarySerializer::Serialize(out, dcBlockerPrevIn);
+        return out.good();
+    }
+
+    bool LoadState(std::istream& inStream) {
+        double tmpLow = 0.0;
+        double tmpBand = 0.0;
+        BinarySerializer::Deserialize(inStream, tmpLow);
+        BinarySerializer::Deserialize(inStream, tmpBand);
+        filterLow = static_cast<float>(tmpLow);
+        filterBand = static_cast<float>(tmpBand);
+        BinarySerializer::Deserialize(inStream, dcBlockerState);
+        BinarySerializer::Deserialize(inStream, dcBlockerPrevIn);
+        filterCoefficientsDirty = true;
+        return inStream.good();
     }
 
     inline void UpdateVolumeAndMode(uint8_t reg18, SIDModel model) noexcept {

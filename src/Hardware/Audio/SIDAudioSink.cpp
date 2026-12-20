@@ -43,14 +43,12 @@ void SIDAudioSink::Init(int sampleRate) {
 
 void SIDAudioSink::Reset() {
     sampleCount = 0;
-    const uint32_t seq = visualizerSeq.load(std::memory_order_relaxed);
-    visualizerSeq.store(seq + 1U, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
-    for (auto& s : visualizerBuffer) {
-        s.store(0.0F, std::memory_order_relaxed);
-    }
-    visualizerWriteIndex.store(0, std::memory_order_relaxed);
-    visualizerSeq.store(seq + 2U, std::memory_order_release);
+    visualizerLock.Write([this]() noexcept {
+        for (auto& s : visualizerBuffer) {
+            s.store(0.0F, std::memory_order_relaxed);
+        }
+        visualizerWriteIndex.store(0, std::memory_order_relaxed);
+    });
     if (audioStream != nullptr) {
         SDL_ClearAudioStream(audioStream);
     }
@@ -74,7 +72,6 @@ void SIDAudioSink::UpdateAudioState(bool soundEnabled, bool emulationPaused) {
 }
 
 void SIDAudioSink::OnResumePlayback(bool soundEnabled) {
-#ifndef TARGET_WASM
     if (!soundEnabled) {
         return;
     }
@@ -101,9 +98,6 @@ void SIDAudioSink::OnResumePlayback(bool soundEnabled) {
             oldRecorder->Stop();
         }
     }
-#else
-    (void)soundEnabled;
-#endif
 }
 
 void SIDAudioSink::FlushAvailableOutput(SIDResampler& resampler, bool emulationPaused, bool soundEnabled) {
@@ -111,13 +105,11 @@ void SIDAudioSink::FlushAvailableOutput(SIDResampler& resampler, bool emulationP
         const double finalMix = resampler.GetOutput();
         sampleBuffer[sampleCount++] = static_cast<int16_t>(std::clamp(finalMix * 18000.0, -32768.0, 32767.0));
 
-        const uint32_t seq = visualizerSeq.load(std::memory_order_relaxed);
-        visualizerSeq.store(seq + 1U, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-        const size_t wIdx = visualizerWriteIndex.load(std::memory_order_relaxed);
-        visualizerBuffer[wIdx & (AUDIO_SNAPSHOT_SIZE - 1U)].store(static_cast<float>(finalMix), std::memory_order_relaxed);
-        visualizerWriteIndex.store(wIdx + 1U, std::memory_order_relaxed);
-        visualizerSeq.store(seq + 2U, std::memory_order_release);
+        visualizerLock.Write([this, finalMix]() noexcept {
+            const size_t wIdx = visualizerWriteIndex.load(std::memory_order_relaxed);
+            visualizerBuffer[wIdx & (AUDIO_SNAPSHOT_SIZE - 1U)].store(static_cast<float>(finalMix), std::memory_order_relaxed);
+            visualizerWriteIndex.store(wIdx + 1U, std::memory_order_relaxed);
+        });
 
         if (sampleCount >= SAMPLE_BUFFER_CAPACITY) {
             if (audioStream != nullptr && !emulationPaused) {
@@ -126,11 +118,9 @@ void SIDAudioSink::FlushAvailableOutput(SIDResampler& resampler, bool emulationP
             }
             if (hasRecorderFlag.load(std::memory_order_acquire) || hasAudioCallbackFlag.load(std::memory_order_acquire)) {
                 std::lock_guard<std::mutex> lock(sinkControlMutex);
-#ifndef TARGET_WASM
                 if (recorder && soundEnabled && !emulationPaused) {
                     recorder->PushAudio(std::span<const int16_t>(sampleBuffer.data(), sampleCount));
                 }
-#endif
                 if (audioCallback) {
                     audioCallback(sampleBuffer.data(), static_cast<int>(sampleCount));
                 }
@@ -141,7 +131,6 @@ void SIDAudioSink::FlushAvailableOutput(SIDResampler& resampler, bool emulationP
 }
 
 void SIDAudioSink::StartRecording(const std::string& filename, bool emulationPaused, bool soundEnabled) {
-#ifndef TARGET_WASM
     if (!emulationPaused && soundEnabled) {
         auto newRecorder = std::make_unique<AudioRecorder>();
         if (!newRecorder->Start(filename, sampleRate)) {
@@ -164,15 +153,9 @@ void SIDAudioSink::StartRecording(const std::string& filename, bool emulationPau
         pendingFilename = filename;
         isRecordingFlag.store(true, std::memory_order_release);
     }
-#else
-    (void)filename;
-    (void)emulationPaused;
-    (void)soundEnabled;
-#endif
 }
 
 void SIDAudioSink::StopRecording() {
-#ifndef TARGET_WASM
     std::unique_ptr<AudioRecorder> oldRecorder;
     {
         std::lock_guard<std::mutex> lock(sinkControlMutex);
@@ -184,11 +167,6 @@ void SIDAudioSink::StopRecording() {
     if (oldRecorder) {
         oldRecorder->Stop();
     }
-#else
-    std::lock_guard<std::mutex> lock(sinkControlMutex);
-    pendingFilename.clear();
-    isRecordingFlag.store(false, std::memory_order_release);
-#endif
 }
 
 bool SIDAudioSink::IsRecording() const {
@@ -217,22 +195,13 @@ void SIDAudioSink::GetAudioSnapshot(std::span<float> outBuffer) const {
     }
     const size_t count = std::min(outBuffer.size(), AUDIO_SNAPSHOT_SIZE);
     std::array<float, AUDIO_SNAPSHOT_SIZE> localCopy{};
-    for (;;) {
-        const uint32_t seq1 = visualizerSeq.load(std::memory_order_acquire);
-        if ((seq1 & 1U) != 0U) {
-            continue;
-        }
+    visualizerLock.Read([&]() noexcept {
         const size_t writeIdx = visualizerWriteIndex.load(std::memory_order_relaxed);
         for (size_t i = 0; i < count; ++i) {
             const size_t bufIdx = (writeIdx + AUDIO_SNAPSHOT_SIZE - count + i) & (AUDIO_SNAPSHOT_SIZE - 1U);
             localCopy[i] = visualizerBuffer[bufIdx].load(std::memory_order_relaxed);
         }
-        std::atomic_thread_fence(std::memory_order_acquire);
-        const uint32_t seq2 = visualizerSeq.load(std::memory_order_relaxed);
-        if (seq1 == seq2) {
-            break;
-        }
-    }
+    });
     std::copy_n(localCopy.data(), count, outBuffer.data());
     for (size_t i = count; i < outBuffer.size(); ++i) {
         outBuffer[i] = 0.0F;

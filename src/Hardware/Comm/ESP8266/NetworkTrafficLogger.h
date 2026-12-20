@@ -5,12 +5,35 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <vector>
 
-#include "Hardware/Comm/ESP8266/ATHandler.h"
-
 namespace Hardware {
+
+enum class TrafficDirection : uint8_t {
+    TX,
+    RX,
+    NetTX,
+    NetRX
+};
+
+enum class TrafficChannel : uint8_t {
+    ATCommand,
+    ATResponse,
+    DataPayload,
+    TLS_HTTP,
+    System
+};
+
+struct TrafficPacket {
+    uint64_t timestampMs{0};
+    TrafficDirection direction{TrafficDirection::TX};
+    TrafficChannel channel{TrafficChannel::ATCommand};
+    int linkId{-1};
+    std::string tag;
+    std::string payload;
+};
 
 class NetworkTrafficLogger {
 public:
@@ -94,7 +117,7 @@ public:
         SetSnifferPaused(paused);
     }
 
-    [[nodiscard]] inline bool IsSnifferPaused() const {
+    [[nodiscard]] inline bool IsSnifferPaused() const noexcept {
         return snifferPaused.load(std::memory_order_relaxed);
     }
 

@@ -1,40 +1,19 @@
 #pragma once
-#include <array>
+
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
-#include <mutex>
+#include <iosfwd>
+#include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 
-#include "Hardware/Audio/SID.h"
-#include "Hardware/CPU/CPU.h"
-#include "Hardware/Comm/ACIA.h"
-#include "Hardware/Storage/SDCard.h"
-#include "Hardware/Comm/VIA.h"
-#include "Hardware/Comm/ESP8266/ESP8266.h"
-#include "Scripting/ScriptEngine.h"
-#include "Hardware/Core/BreakpointManager.h"
-#include "Hardware/Core/Bus.h"
-#include "Hardware/Memory/RAM.h"
-#include "Hardware/Memory/ROM.h"
-#include "Hardware/Video/GPU.h"
-#include "Hardware/Video/MicroDosGPU.h"
-#include "Hardware/Video/LCD.h"
-#include "Hardware/Core/ISerializable.h"
-#include "Hardware/Core/Cartridge.h"
-#include "Hardware/Core/LogicAnalyzer.h"
-#include "Hardware/Core/SubroutineProfiler.h"
-#include "Hardware/Core/Console.h"
-#include "Hardware/Core/Emulator/SavestateManager.h"
-#include "Hardware/Core/Emulator/EmulationEngine.h"
-#include "Hardware/Core/Emulator/SerialIOBridge.h"
-#include "Hardware/Core/Emulator/SystemConfigurator.h"
 #include "Backend/IEmulatorBackend.h"
+#include "Hardware/Core/Emulator/EmulationEngine.h"
+#include "Hardware/Core/Emulator/HardwareRig.h"
+#include "Hardware/Core/Emulator/LogicAnalyzerSampler.h"
+#include "Hardware/Core/Emulator/SavestateManager.h"
+#include "Scripting/ScriptEngine.h"
 
 namespace Core {
 
@@ -42,9 +21,6 @@ using namespace Hardware;
 
 class Emulator final : public Backend::IEmulatorBackend {
    public:
-    friend class EmulationEngine;
-    friend class SavestateManager;
-
     using RuntimeStats = EmulationEngine::RuntimeStats;
 
     Emulator();
@@ -112,17 +88,17 @@ class Emulator final : public Backend::IEmulatorBackend {
     Hardware::ESP8266& GetESP8266() override;
     [[nodiscard]] const Hardware::ESP8266& GetESP8266() const override;
     Hardware::ACIA& GetACIA();
-    const Hardware::ACIA& GetACIA() const;
+    [[nodiscard]] const Hardware::ACIA& GetACIA() const;
     void SetACIAESPBridge(bool enabled) override;
     [[nodiscard]] bool IsACIAESPBridge() const override;
 
     Hardware::SID& GetSID() override;
     [[nodiscard]] const Hardware::SID& GetSID() const override;
-    [[nodiscard]] bool IsSIDEnabled() const override { return sidEnabled; }
+    [[nodiscard]] bool IsSIDEnabled() const override { return rig.sidEnabled; }
     Hardware::VIA& GetVIA();
     Hardware::ROM& GetROM() override;
     Hardware::SDCard& GetSDCard() override;
-    Hardware::RAM& GetRAM() override { return ram; }
+    Hardware::RAM& GetRAM() override { return rig.ram; }
     [[nodiscard]] const Hardware::SDCard& GetSDCard() const override;
     Hardware::ScriptEngine& GetScriptEngine() override;
     Hardware::BreakpointManager& GetBreakpointManager() override;
@@ -145,8 +121,8 @@ class Emulator final : public Backend::IEmulatorBackend {
     [[nodiscard]] bool IsPaused() const override;
     [[nodiscard]] bool IsHalted() const override;
 
-    [[nodiscard]] uint64_t GetTotalCycles() const override { return totalCycles; }
-    [[nodiscard]] uint64_t GetTotalInstructions() const { return totalInstructions; }
+    [[nodiscard]] uint64_t GetTotalCycles() const override { return rig.totalCycles; }
+    [[nodiscard]] uint64_t GetTotalInstructions() const { return rig.totalInstructions; }
     void SetTargetIPS(int ips) override;
     [[nodiscard]] int GetTargetIPS() const override;
     [[nodiscard]] RuntimeStats GetRuntimeStats() const override;
@@ -170,10 +146,10 @@ class Emulator final : public Backend::IEmulatorBackend {
     [[nodiscard]] const std::string& GetLastLoadVersion() const override;
     [[nodiscard]] const std::string& GetCurrentBinPath() const override;
 
-    void SetCartridge(const Cartridge& cart) override { cartridge = cart; }
-    [[nodiscard]] const Cartridge& GetCartridge() const override { return cartridge; }
-    Cartridge& GetCartridge() override { return cartridge; }
-    void ClearCartridge() override { cartridge = Cartridge(); }
+    void SetCartridge(const Cartridge& cart) override { rig.cartridge = cart; }
+    [[nodiscard]] const Cartridge& GetCartridge() const override { return rig.cartridge; }
+    Cartridge& GetCartridge() override { return rig.cartridge; }
+    void ClearCartridge() override { rig.cartridge = Cartridge(); }
 
     void SetupHardware();
     void SetRewindSnapshotsEnabled(bool enabled) override;
@@ -183,9 +159,9 @@ class Emulator final : public Backend::IEmulatorBackend {
     void SaveStateToBuffer();
 
     EmulationEngine& GetEngine() { return engine; }
-    const EmulationEngine& GetEngine() const { return engine; }
+    [[nodiscard]] const EmulationEngine& GetEngine() const { return engine; }
     SavestateManager& GetSavestateManager() { return savestateManager; }
-    const SavestateManager& GetSavestateManager() const { return savestateManager; }
+    [[nodiscard]] const SavestateManager& GetSavestateManager() const { return savestateManager; }
 
     int ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
                      uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode);
@@ -194,157 +170,76 @@ class Emulator final : public Backend::IEmulatorBackend {
     bool LoadInternalState(std::istream& stateStream);
 
    private:
-    friend class SystemConfigurator;
-    friend class SavestateManager;
-    friend class EmulationEngine;
-    friend class BinaryFileWatcher;
-
-    enum class GpuMode : uint8_t { None, Standard, MicroDos };
-
-    [[nodiscard]] GpuMode GetActiveGpuMode() const noexcept {
-        if (!gpuEnabled) {
-            return GpuMode::None;
-        }
-        return (activeGpu.load(std::memory_order_relaxed) == &microDosGpu) ? GpuMode::MicroDos : GpuMode::Standard;
-    }
-
-    std::atomic<bool> pendingIRQ{false};
-    std::atomic<bool> pendingNMI{false};
-    std::atomic<bool> pendingInterruptAny{false};
-
-    void HandleVIAPortB(Byte val);
-    void EnsureWatchpointWriteHook();
-
-    template <bool Debug, bool CycleAccurateMode, GpuMode Mode>
-    inline void RunCPUTick(int& res, bool& cpuStepped);
-    template <GpuMode Mode>
-    inline void SyncHardwareCycles(bool cpuStepped, bool isNewInstruction, int ips);
-    template <bool Debug, bool CycleAccurateMode, GpuMode Mode>
-    int StepInternal(int ips);
-    template <GpuMode Mode, bool CycleAccurateMode>
-    int ProcessBatchImpl(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
-                         uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode, int ips);
-    template <bool Debug>
-    void HandleInterrupts();
-    void HandleSerialInput(int ips);
-
-    struct ConsoleSerializable : public ISerializable {
-        bool SaveState(std::ostream& out) const override { return Console::SaveState(out); }
-        bool LoadState(std::istream& inStream) override { return Console::LoadState(inStream); }
-    };
-
-    struct CPUSerializable final : public ISerializable {
-        explicit CPUSerializable(CPU& target) noexcept : cpu(target) {}
-        bool SaveState(std::ostream& out) const override { return cpu.SaveState(out); }
-        bool LoadState(std::istream& inStream) override { return cpu.LoadState(inStream); }
-        CPU& cpu;
-    };
-
-    Bus bus;
-    alignas(64) CPU cpu;
-    LCD lcd;
-    RAM ram;
-    ROM rom;
-    ACIA acia;
-    GPU gpu;
-    Hardware::MicroDosGPU microDosGpu;
-    std::atomic<Hardware::GPU*> activeGpu{&gpu};
-    Hardware::SID sid;
-    Hardware::VIA via;
-    Hardware::SDCard sdcard;
-    Hardware::ESP8266 esp8266;
+    HardwareRig rig;
     Hardware::ScriptEngine scriptEngine;
-    Hardware::BreakpointManager breakpointManager;
-    Hardware::LogicAnalyzer logicAnalyzer;
-    Hardware::SubroutineProfiler subroutineProfiler;
-    std::atomic<bool> logicAnalyzerEnabled{false};
-    bool watchpointWriteHookInstalled = false;
-
-    ConsoleSerializable consoleSerializable;
-    CPUSerializable cpuSerializable{cpu};
-    std::array<ISerializable*, 13> components{};
-
-    SerialIOBridge serialBridge;
-    bool gpuEnabled = false;
-    bool lcdEnabled = true;
-    bool sidEnabled = true;
-    bool sidEnabledOverride = false;
-    bool espEnabled = false;
-    bool sdEnabled = false;
-
-    std::atomic<uint64_t> totalCycles{0};
-    std::atomic<uint64_t> totalInstructions{0};
-    uint64_t lastStepCpuCycles = 0;
-    uint64_t lastStepGpuCycles = 0;
-
-    std::string currentBinPath;
-    std::atomic<bool> rasterBeamSlowMotion{false};
-    Cartridge cartridge;
-    bool hasError = false;
-    std::string lastError;
-
     EmulationEngine engine;
     SavestateManager savestateManager;
+    bool hasError = false;
+    std::string lastError;
 };
 
 }  // namespace Core
 
-inline const Hardware::LCD& Core::Emulator::GetLCD() const { return lcd; }
-inline const Hardware::CPU& Core::Emulator::GetCPU() const { return cpu; }
-inline Hardware::CPU& Core::Emulator::GetCPU() { return cpu; }
-inline const Hardware::Bus& Core::Emulator::GetMem() const { return bus; }
-inline Hardware::Bus& Core::Emulator::GetMem() { return bus; }
-inline const Hardware::GPU& Core::Emulator::GetGPU() const { return *activeGpu.load(std::memory_order_relaxed); }
-inline Hardware::GPU& Core::Emulator::GetGPU() { return *activeGpu.load(std::memory_order_relaxed); }
-inline void Core::Emulator::PublishActiveGpuFrame() noexcept {
-    activeGpu.load(std::memory_order_relaxed)->PublishFrameIfDirty();
-}
-inline Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() { return microDosGpu; }
-inline const Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() const { return microDosGpu; }
-inline void Core::Emulator::SetGPUEnabled(bool enabled) { 
-    if (gpuEnabled == enabled) { return; }
-    gpuEnabled = enabled; 
+inline const Hardware::LCD& Core::Emulator::GetLCD() const { return rig.lcd; }
+inline const Hardware::CPU& Core::Emulator::GetCPU() const { return rig.cpu; }
+inline Hardware::CPU& Core::Emulator::GetCPU() { return rig.cpu; }
+inline const Hardware::Bus& Core::Emulator::GetMem() const { return rig.bus; }
+inline Hardware::Bus& Core::Emulator::GetMem() { return rig.bus; }
+inline const Hardware::GPU& Core::Emulator::GetGPU() const { return *rig.activeGpu.load(std::memory_order_relaxed); }
+inline Hardware::GPU& Core::Emulator::GetGPU() { return *rig.activeGpu.load(std::memory_order_relaxed); }
+inline void Core::Emulator::PublishActiveGpuFrame() noexcept { rig.PublishActiveGpuFrame(); }
+inline Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() { return rig.microDosGpu; }
+inline const Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() const { return rig.microDosGpu; }
+inline void Core::Emulator::SetGPUEnabled(bool enabled) {
+    if (rig.gpuEnabled == enabled) {
+        return;
+    }
+    rig.gpuEnabled = enabled;
     SetupHardware();
 }
-inline bool Core::Emulator::IsGPUEnabled() const { return gpuEnabled; }
+inline bool Core::Emulator::IsGPUEnabled() const { return rig.gpuEnabled; }
 inline void Core::Emulator::SetRasterBeamSlowMotion(bool enabled) {
-    rasterBeamSlowMotion.store(enabled, std::memory_order_relaxed);
+    rig.rasterBeamSlowMotion.store(enabled, std::memory_order_relaxed);
 }
 inline bool Core::Emulator::IsRasterBeamSlowMotion() const {
-    return rasterBeamSlowMotion.load(std::memory_order_relaxed);
+    return rig.rasterBeamSlowMotion.load(std::memory_order_relaxed);
 }
 
 inline void Core::Emulator::SetESPEnabled(bool enabled) {
-    if (espEnabled == enabled) { return; }
-    espEnabled = enabled;
+    if (rig.espEnabled == enabled) {
+        return;
+    }
+    rig.espEnabled = enabled;
     SetupHardware();
 }
-inline bool Core::Emulator::IsESPEnabled() const { return espEnabled; }
-inline Hardware::ESP8266& Core::Emulator::GetESP8266() { return esp8266; }
-inline const Hardware::ESP8266& Core::Emulator::GetESP8266() const { return esp8266; }
-inline Hardware::ACIA& Core::Emulator::GetACIA() { return acia; }
-inline const Hardware::ACIA& Core::Emulator::GetACIA() const { return acia; }
-inline void Core::Emulator::SetACIAESPBridge(bool enabled) { serialBridge.SetACIAESPBridge(enabled); }
-inline bool Core::Emulator::IsACIAESPBridge() const { return serialBridge.IsACIAESPBridge(); }
+inline bool Core::Emulator::IsESPEnabled() const { return rig.espEnabled; }
+inline Hardware::ESP8266& Core::Emulator::GetESP8266() { return rig.esp8266; }
+inline const Hardware::ESP8266& Core::Emulator::GetESP8266() const { return rig.esp8266; }
+inline Hardware::ACIA& Core::Emulator::GetACIA() { return rig.acia; }
+inline const Hardware::ACIA& Core::Emulator::GetACIA() const { return rig.acia; }
+inline void Core::Emulator::SetACIAESPBridge(bool enabled) { rig.serialBridge.SetACIAESPBridge(enabled); }
+inline bool Core::Emulator::IsACIAESPBridge() const { return rig.serialBridge.IsACIAESPBridge(); }
 
 inline void Core::Emulator::SetSDEnabled(bool enabled) {
-    if (sdEnabled == enabled) { return; }
-    sdEnabled = enabled;
+    if (rig.sdEnabled == enabled) {
+        return;
+    }
+    rig.sdEnabled = enabled;
     SetupHardware();
 }
-inline bool Core::Emulator::IsSDEnabled() const { return sdEnabled; }
+inline bool Core::Emulator::IsSDEnabled() const { return rig.sdEnabled; }
 
-inline Hardware::SID& Core::Emulator::GetSID() { return sid; }
-inline const Hardware::SID& Core::Emulator::GetSID() const { return sid; }
-inline Hardware::VIA& Core::Emulator::GetVIA() { return via; }
-inline Hardware::ROM& Core::Emulator::GetROM() { return rom; }
-inline Hardware::SDCard& Core::Emulator::GetSDCard() { return sdcard; }
-inline const Hardware::SDCard& Core::Emulator::GetSDCard() const { return sdcard; }
+inline Hardware::SID& Core::Emulator::GetSID() { return rig.sid; }
+inline const Hardware::SID& Core::Emulator::GetSID() const { return rig.sid; }
+inline Hardware::VIA& Core::Emulator::GetVIA() { return rig.via; }
+inline Hardware::ROM& Core::Emulator::GetROM() { return rig.rom; }
+inline Hardware::SDCard& Core::Emulator::GetSDCard() { return rig.sdcard; }
+inline const Hardware::SDCard& Core::Emulator::GetSDCard() const { return rig.sdcard; }
 inline Hardware::ScriptEngine& Core::Emulator::GetScriptEngine() { return scriptEngine; }
-inline Hardware::BreakpointManager& Core::Emulator::GetBreakpointManager() { return breakpointManager; }
+inline Hardware::BreakpointManager& Core::Emulator::GetBreakpointManager() { return rig.breakpointManager; }
 
-inline void Core::Emulator::SetCycleAccurate(bool enabled) { cpu.SetCycleAccurate(enabled); }
-inline bool Core::Emulator::IsCycleAccurate() const { return cpu.IsCycleAccurate(); }
+inline void Core::Emulator::SetCycleAccurate(bool enabled) { rig.cpu.SetCycleAccurate(enabled); }
+inline bool Core::Emulator::IsCycleAccurate() const { return rig.cpu.IsCycleAccurate(); }
 
 inline void Core::Emulator::Start() { engine.Start(); }
 inline void Core::Emulator::Stop() { engine.Stop(); }
@@ -357,37 +252,39 @@ inline bool Core::Emulator::IsHalted() const { return engine.IsHalted(); }
 
 inline void Core::Emulator::SetTargetIPS(int ips) { engine.SetTargetIPS(ips); }
 inline int Core::Emulator::GetTargetIPS() const { return engine.GetTargetIPS(); }
-inline Core::Emulator::RuntimeStats Core::Emulator::GetRuntimeStats() const {
-    return engine.GetRuntimeStats();
-}
+inline Core::Emulator::RuntimeStats Core::Emulator::GetRuntimeStats() const { return engine.GetRuntimeStats(); }
 
 inline void Core::Emulator::SetProfilingEnabled(bool enabled) {
-    bus.SetProfilingEnabled(enabled);
-    subroutineProfiler.SetEnabled(enabled);
+    rig.bus.SetProfilingEnabled(enabled);
+    rig.subroutineProfiler.SetEnabled(enabled);
 }
 inline void Core::Emulator::ClearProfiler() {
-    bus.ClearProfiler();
-    subroutineProfiler.Clear();
+    rig.bus.ClearProfiler();
+    rig.subroutineProfiler.Clear();
 }
-inline Hardware::SubroutineProfiler& Core::Emulator::GetSubroutineProfiler() { return subroutineProfiler; }
-inline const Hardware::SubroutineProfiler& Core::Emulator::GetSubroutineProfiler() const { return subroutineProfiler; }
-inline uint32_t* Core::Emulator::GetProfilerCounts() { return bus.GetProfilerCounts(); }
-inline uint32_t* Core::Emulator::GetProfilerReadCounts() { return bus.GetProfilerReadCounts(); }
-inline uint32_t* Core::Emulator::GetProfilerWriteCounts() { return bus.GetProfilerWriteCounts(); }
+inline Hardware::SubroutineProfiler& Core::Emulator::GetSubroutineProfiler() { return rig.subroutineProfiler; }
+inline const Hardware::SubroutineProfiler& Core::Emulator::GetSubroutineProfiler() const {
+    return rig.subroutineProfiler;
+}
+inline uint32_t* Core::Emulator::GetProfilerCounts() { return rig.bus.GetProfilerCounts(); }
+inline uint32_t* Core::Emulator::GetProfilerReadCounts() { return rig.bus.GetProfilerReadCounts(); }
+inline uint32_t* Core::Emulator::GetProfilerWriteCounts() { return rig.bus.GetProfilerWriteCounts(); }
 
-inline void Core::Emulator::SetHeatmapEnabled(bool enabled) { bus.SetHeatmapEnabled(enabled); }
-inline void Core::Emulator::ClearHeatmap() { bus.ClearHeatmap(); }
-inline void Core::Emulator::DecayHeatmap(uint8_t amount) { bus.DecayHeatmap(amount); }
+inline void Core::Emulator::SetHeatmapEnabled(bool enabled) { rig.bus.SetHeatmapEnabled(enabled); }
+inline void Core::Emulator::ClearHeatmap() { rig.bus.ClearHeatmap(); }
+inline void Core::Emulator::DecayHeatmap(uint8_t amount) { rig.bus.DecayHeatmap(amount); }
 
 inline void Core::Emulator::SetAutoReload(bool enabled) { engine.SetAutoReload(enabled); }
 inline bool Core::Emulator::IsAutoReloadEnabled() const { return engine.IsAutoReloadEnabled(); }
 
 inline Core::SavestateLoadResult Core::Emulator::GetLastLoadResult() const { return savestateManager.GetLastLoadResult(); }
 inline const std::string& Core::Emulator::GetLastLoadVersion() const { return savestateManager.GetLastLoadVersion(); }
-inline const std::string& Core::Emulator::GetCurrentBinPath() const { return currentBinPath; }
+inline const std::string& Core::Emulator::GetCurrentBinPath() const { return rig.currentBinPath; }
 
 inline bool Core::Emulator::SaveState(const std::string& filename) { return savestateManager.SaveState(filename); }
-inline bool Core::Emulator::LoadState(const std::string& filename, bool forceLoad) { return savestateManager.LoadState(filename, forceLoad); }
+inline bool Core::Emulator::LoadState(const std::string& filename, bool forceLoad) {
+    return savestateManager.LoadState(filename, forceLoad);
+}
 inline void Core::Emulator::Rewind() { savestateManager.Rewind(); }
 inline bool Core::Emulator::CanRewind() const { return savestateManager.CanRewind(); }
 inline void Core::Emulator::StepBack() { savestateManager.StepBack(); }
@@ -399,14 +296,13 @@ inline void Core::Emulator::SetRewindSnapshotsEnabled(bool enabled) { savestateM
 inline void Core::Emulator::SaveStateToBuffer() { savestateManager.SaveStateToBuffer(); }
 
 inline void Core::Emulator::SetLogicAnalyzerEnabled(bool enabled) {
-    logicAnalyzerEnabled.store(enabled, std::memory_order_relaxed);
+    rig.logicAnalyzerEnabled.store(enabled, std::memory_order_relaxed);
 }
 inline bool Core::Emulator::IsLogicAnalyzerEnabled() const {
-    return logicAnalyzerEnabled.load(std::memory_order_relaxed);
+    return rig.logicAnalyzerEnabled.load(std::memory_order_relaxed);
 }
-inline Hardware::LogicAnalyzer& Core::Emulator::GetLogicAnalyzer() {
-    return logicAnalyzer;
-}
-inline const Hardware::LogicAnalyzer& Core::Emulator::GetLogicAnalyzer() const {
-    return logicAnalyzer;
+inline Hardware::LogicAnalyzer& Core::Emulator::GetLogicAnalyzer() { return rig.logicAnalyzer; }
+inline const Hardware::LogicAnalyzer& Core::Emulator::GetLogicAnalyzer() const { return rig.logicAnalyzer; }
+inline void Core::Emulator::SampleLogicAnalyzer(Word addr, Byte data, bool rw, bool sync) {
+    LogicAnalyzerSampler::Sample(rig, addr, data, rw, sync);
 }

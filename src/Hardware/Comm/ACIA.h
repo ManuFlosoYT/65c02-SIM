@@ -51,6 +51,8 @@ class ACIA final : public IBusDevice {
     [[nodiscard]] inline bool IsIdle() const noexcept;
 
    private:
+    enum class Register : Byte { Data = 0, Status = 1, Cmd = 2, Ctrl = 3 };
+
     void ClockSlow(int ips);
     inline void UpdateIRQ() noexcept;
     inline void UpdateActive() noexcept;
@@ -81,8 +83,6 @@ class ACIA final : public IBusDevice {
 
 }  // namespace Hardware
 
-#include "Hardware/Core/Bus.h"
-
 namespace Hardware {
 
 inline std::string ACIA::GetName() const { return "ACIA"; }
@@ -108,21 +108,21 @@ inline void ACIA::UpdateActive() noexcept {
 }
 
 inline Hardware::Byte ACIA::Read(Word address) {
-    switch (address & 0x03) {
-        case ACIA_DATA & 0x03:
+    switch (static_cast<Register>(address & 0x03U)) {
+        case Register::Data:
             STATUS &= ~ACIA_STATUS_RDRF;
             UpdateIRQ();
             return rxData;
-        case ACIA_STATUS & 0x03: {
+        case Register::Status: {
             Byte ret = STATUS;
             dcdInterrupt = false;
             dsrInterrupt = false;
             UpdateIRQ();
             return ret;
         }
-        case ACIA_CMD & 0x03:
+        case Register::Cmd:
             return CMD;
-        case ACIA_CTRL & 0x03:
+        case Register::Ctrl:
             return CTRL;
         default:
             return 0;
@@ -130,14 +130,14 @@ inline Hardware::Byte ACIA::Read(Word address) {
 }
 
 inline Hardware::Byte ACIA::ReadDirect(Word address) {
-    switch (address & 0x03) {
-        case ACIA_DATA & 0x03:
+    switch (static_cast<Register>(address & 0x03U)) {
+        case Register::Data:
             return rxData;
-        case ACIA_STATUS & 0x03:
+        case Register::Status:
             return STATUS;
-        case ACIA_CMD & 0x03:
+        case Register::Cmd:
             return CMD;
-        case ACIA_CTRL & 0x03:
+        case Register::Ctrl:
             return CTRL;
         default:
             return 0;

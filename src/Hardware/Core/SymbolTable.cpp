@@ -106,6 +106,97 @@ void SymbolTable::Clear() {
     loaded = false;
 }
 
+void SymbolTable::AddFile(DbgFile file) {
+    const unsigned int id = file.id;
+    files.insert_or_assign(id, std::move(file));
+}
+
+void SymbolTable::AddSeg(DbgSeg seg) {
+    const unsigned int id = seg.id;
+    segs.insert_or_assign(id, std::move(seg));
+}
+
+void SymbolTable::AddSpan(DbgSpan span) {
+    spans.insert_or_assign(span.id, span);
+}
+
+void SymbolTable::AddSym(DbgSym sym) {
+    const unsigned int id = sym.id;
+    syms.insert_or_assign(id, std::move(sym));
+}
+
+void SymbolTable::AddLine(DbgLine line) {
+    const unsigned int id = line.id;
+    lines.insert_or_assign(id, std::move(line));
+}
+
+void SymbolTable::IndexAddressSymbol(uint16_t address, unsigned int symId, bool overwrite) {
+    if (overwrite) {
+        addrToSymId[address] = symId;
+    } else {
+        addrToSymId.try_emplace(address, symId);
+    }
+    addrSymReady.store(false, std::memory_order_relaxed);
+}
+
+void SymbolTable::IndexSymbolName(const std::string& name, unsigned int symId, bool overwrite) {
+    if (overwrite) {
+        nameToSymId[name] = symId;
+    } else {
+        nameToSymId.try_emplace(name, symId);
+    }
+}
+
+void SymbolTable::IndexAddressLine(uint16_t address, unsigned int lineId) {
+    addrToLineId[address] = lineId;
+    addrLineReady.store(false, std::memory_order_relaxed);
+}
+
+void SymbolTable::RebuildIndicesFromParsed() {
+    addrToSymId.reserve(syms.size());
+    nameToSymId.reserve(syms.size());
+    for (const auto& [symId, sym] : syms) {
+        if (sym.val >= 0 && !sym.name.empty() && sym.name[0] != '@') {
+            addrToSymId[static_cast<uint16_t>(sym.val)] = symId;
+        }
+        if (!sym.name.empty()) {
+            nameToSymId[sym.name] = symId;
+        }
+    }
+
+    for (const auto& [lineId, dbgLine] : lines) {
+        for (unsigned int spanId : dbgLine.spanIds) {
+            auto itSpan = spans.find(spanId);
+            if (itSpan != spans.end()) {
+                auto itSeg = segs.find(itSpan->second.segId);
+                if (itSeg != segs.end()) {
+                    const auto absAddr = static_cast<uint16_t>(itSeg->second.start + itSpan->second.start);
+                    addrToLineId[absAddr] = lineId;
+                }
+            }
+        }
+    }
+
+    addrSymReady.store(false, std::memory_order_relaxed);
+    addrLineReady.store(false, std::memory_order_relaxed);
+}
+
+void SymbolTable::MarkLoaded(bool isLoaded) {
+    loaded = isLoaded;
+    addrSymReady.store(false, std::memory_order_relaxed);
+    addrLineReady.store(false, std::memory_order_relaxed);
+}
+
+const DbgSeg* SymbolTable::GetSegment(unsigned int segId) const {
+    auto iter = segs.find(segId);
+    return iter != segs.end() ? &iter->second : nullptr;
+}
+
+const DbgSpan* SymbolTable::GetSpan(unsigned int spanId) const {
+    auto iter = spans.find(spanId);
+    return iter != spans.end() ? &iter->second : nullptr;
+}
+
 bool SymbolTable::LoadFromFile(const std::string& path) {
     if (path.ends_with(".elf")) {
         return LoadFromELF(path);

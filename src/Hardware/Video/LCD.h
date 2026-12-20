@@ -6,6 +6,7 @@
 #include <functional>
 
 #include "Hardware/Core/IBusDevice.h"
+#include "Hardware/Core/Seqlock.h"
 #include "Hardware/Video/HD44780BusLatch.h"
 
 namespace Hardware {
@@ -56,7 +57,7 @@ class LCD final : public IBusDevice {
     bool cursor_on = false;
     bool cursor_increment = true;
 
-    alignas(64) std::atomic<uint32_t> snapshotSeq{0};
+    Seqlock snapshotLock;
     LCDSnapshot publishedSnapshot{};
 
     void WriteCharToScreen(char character);

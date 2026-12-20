@@ -1,12 +1,8 @@
 #include "Hardware/Storage/SDCard.h"
-#include "Hardware/Storage/VirtualFAT16Synchronizer.h"
+#include "Hardware/Storage/SDCardCrc.h"
 #include "Hardware/Core/ISerializable.h"
 
 #include <algorithm>
-#include <cctype>
-#include <chrono>
-#include <cstring>
-#include <filesystem>
 #include <iostream>
 #include <span>
 #include <string_view>
@@ -17,49 +13,9 @@
 
 namespace Hardware {
 
-namespace {
-
-// Paths are stored as UTF-8; on Windows std::string -> path would use the ANSI code page.
-std::filesystem::path PathFromUtf8(std::string_view str) {
-    return std::filesystem::path(std::u8string(str.begin(), str.end()));
-}
-
-consteval std::array<uint8_t, 256> MakeCrc7Table() noexcept {
-    std::array<uint8_t, 256> table{};
-    for (size_t i = 0; i < 256; ++i) {
-        uint8_t crc = static_cast<uint8_t>(i);
-        for (int j = 0; j < 8; ++j) {
-            if ((crc & 0x80U) != 0) {
-                crc ^= 0x89U;
-            }
-            crc = static_cast<uint8_t>(crc << 1);
-        }
-        table[i] = crc;
-    }
-    return table;
-}
-
-consteval std::array<uint16_t, 256> MakeCrc16Table() noexcept {
-    std::array<uint16_t, 256> table{};
-    for (size_t i = 0; i < 256; ++i) {
-        uint16_t crc = static_cast<uint16_t>(i << 8);
-        for (int j = 0; j < 8; ++j) {
-            if ((crc & 0x8000U) != 0) {
-                crc = static_cast<uint16_t>((crc << 1) ^ 0x1021U);
-            } else {
-                crc = static_cast<uint16_t>(crc << 1);
-            }
-        }
-        table[i] = crc;
-    }
-    return table;
-}
-
-}  // namespace
-
 SDCard::SDCard() { ResetSpiState(); }
 
-SDCard::~SDCard() { Unmount(); }
+SDCard::~SDCard() = default;
 
 void SDCard::ResetSpiState() noexcept {
     state = State::IDLE;
@@ -81,140 +37,37 @@ void SDCard::ResetSpiState() noexcept {
 void SDCard::Reset() {
     ResetSpiState();
 
-    if (is_folder_mount && !currentPath.empty()) {
-        SyncFromHost();
+    if (storage.IsFolderMount() && !storage.GetMountedPath().empty()) {
+        storage.SyncFromHost();
     }
 }
 
 bool SDCard::Mount(const std::string& imagePath) {
-    const std::filesystem::path fsPath = PathFromUtf8(imagePath);
-    if (std::filesystem::is_directory(fsPath)) {
-        return MountFolder(imagePath);
+    if (!storage.Mount(imagePath)) {
+        return false;
     }
-
-    if (mounted) {
-        Unmount();
-    }
-
-    imageFile.open(fsPath, std::ios::in | std::ios::out | std::ios::binary);
-    if (imageFile.is_open()) {
-        is_read_only = false;
-    } else {
-        imageFile.clear();
-        imageFile.open(fsPath, std::ios::in | std::ios::binary);
-        if (imageFile.is_open()) {
-            is_read_only = true;
-        } else {
-            imageFile.clear();
-            imageFile.open(fsPath, std::ios::out | std::ios::binary);
-            if (imageFile.is_open()) {
-                imageFile.close();
-                imageFile.open(fsPath, std::ios::in | std::ios::out | std::ios::binary);
-                is_read_only = false;
-            }
-        }
-    }
-
-    if (imageFile.is_open()) {
-        currentPath = imagePath;
-        mounted = true;
-        
-        imageFile.seekg(0, std::ios::end);
-        const std::streamoff fileSize = imageFile.tellg();
-        total_blocks = (fileSize > 0) ? static_cast<uint32_t>(static_cast<uint64_t>(fileSize) >> 9) : 0U;
-        imageFile.seekg(0, std::ios::beg);
-        lastFileOffset = -1;
-        lastWasWrite = false;
-        
-        is_modified = false;
-        Reset();
-        return true;
-    }
-    return false;
+    ResetSpiState();
+    return true;
 }
 
 void SDCard::Unmount() {
-    sfnToHostMap.clear();
-    if (is_folder_mount) {
-        if (is_modified) {
-            SyncToHost();
-        }
-        virtual_disk.clear();
-        virtual_disk.shrink_to_fit();
-        is_folder_mount = false;
-        allow_host_deletion = false;
-    }
-    if (imageFile.is_open()) {
-        if (lastWasWrite) {
-            imageFile.flush();
-        }
-        imageFile.close();
-    }
-    lastFileOffset = -1;
-    lastWasWrite = false;
-    mounted = false;
-    is_modified = false;
+    storage.Unmount();
 }
 
 bool SDCard::MountFolder(const std::string& folderPath, bool allowDeletion) {
-    const std::filesystem::path hostFolder = PathFromUtf8(folderPath);
-    if (!std::filesystem::exists(hostFolder) || !std::filesystem::is_directory(hostFolder)) {
+    if (!storage.MountFolder(folderPath, allowDeletion)) {
         return false;
     }
-
-    std::error_code ec;
-    std::filesystem::path canPath = std::filesystem::canonical(hostFolder, ec);
-    if (ec || VirtualFAT16Synchronizer::IsProtectedHostPath(canPath)) {
-        return false;
-    }
-
-    if (std::filesystem::exists(hostFolder / ".65C02_SIM_mount")) {
-        allow_host_deletion = true;
-    } else {
-        allow_host_deletion = allowDeletion;
-    }
-
-    if (mounted) {
-        Unmount();
-    }
-
-    mounted = true;
-    is_folder_mount = true;
-    currentPath = folderPath;
-    total_blocks = 65536;
-    is_read_only = false;
-    is_modified = false;
-
-    if (!VirtualFAT16Synchronizer::Build(virtual_disk, hostFolder, sfnToHostMap)) {
-        Unmount();
-        return false;
-    }
-
     ResetSpiState();
     return true;
 }
 
 bool SDCard::SyncFromHost() {
-    if (!is_folder_mount || currentPath.empty()) {
-        return false;
-    }
-    if (is_modified) {
-        SyncToHost();
-    }
-    return VirtualFAT16Synchronizer::Build(virtual_disk, PathFromUtf8(currentPath), sfnToHostMap);
+    return storage.SyncFromHost();
 }
 
 bool SDCard::SyncToHost() {
-    if (imageFile.is_open() && lastWasWrite) {
-        imageFile.flush();
-        lastWasWrite = false;
-    }
-    if (!is_folder_mount || currentPath.empty()) {
-        return false;
-    }
-    VirtualFAT16Synchronizer::Extract(virtual_disk, PathFromUtf8(currentPath), sfnToHostMap, allow_host_deletion);
-    is_modified = false;
-    return true;
+    return storage.SyncToHost();
 }
 
 void SDCard::SetCS(bool csVal) {
@@ -244,7 +97,7 @@ void SDCard::Write(Word address, Byte data) {
 }
 
 uint8_t SDCard::TransferByte(uint8_t mosi) {
-    if (!mounted) [[unlikely]] {
+    if (!storage.IsMounted()) [[unlikely]] {
         return 0xFFU;
     }
     if (!cs_active) [[unlikely]] {
@@ -374,7 +227,7 @@ void SDCard::HandleReadPendingState(uint8_t mosi, uint8_t& miso) {
         return;
     }
     miso = 0xFFU;
-    current_crc = crc_enabled ? CalculateCrc16(data_buffer) : 0xFFFFU;
+    current_crc = crc_enabled ? SDCardCrc::ComputeCrc16(data_buffer) : 0xFFFFU;
     if (read_latency_enabled) {
         read_delay_bytes = static_cast<uint8_t>((NextRandom() % 20U) + 5U);
     } else {
@@ -432,7 +285,7 @@ void SDCard::HandleReadDataCrcState(uint8_t mosi, uint8_t& miso) {
     if (data_index == 2) {
         if (is_read_multiblock) {
             current_lba++;
-            if (current_lba >= total_blocks) {
+            if (current_lba >= storage.GetTotalBlocks()) {
                 state = State::IDLE;
             } else {
                 ReadBlockFromImage();
@@ -475,7 +328,7 @@ void SDCard::HandleWriteDataCrcState(uint8_t mosi, uint8_t& miso) {
 
     data_index++;
     if (data_index == 3) {
-        if (crc_enabled && received_crc != CalculateCrc16(data_buffer)) {
+        if (crc_enabled && received_crc != SDCardCrc::ComputeCrc16(data_buffer)) {
             miso = 0x0BU;
             state = State::IDLE;
         } else {
@@ -524,7 +377,7 @@ void SDCard::ProcessCommand() {
     response_size = 0;
 
     if (cmd == 0 || cmd == 8) {
-        if (cmd_buffer[5] != CalculateCrc7(cmd_buffer)) {
+        if (cmd_buffer[5] != SDCardCrc::ComputeCrc7(cmd_buffer)) {
             QueueResponse1(0x09U);
             return;
         }
@@ -636,7 +489,7 @@ bool SDCard::PrepareBlockTransfer(uint32_t arg, State nextState, bool isMultiblo
         QueueResponse1(0x05U);
         return false;
     }
-    if (arg >= total_blocks && is_sdhc) {
+    if (arg >= storage.GetTotalBlocks() && is_sdhc) {
         sd_status_byte |= 0x40U;
         QueueResponse1(0x40U);
         return false;
@@ -644,7 +497,7 @@ bool SDCard::PrepareBlockTransfer(uint32_t arg, State nextState, bool isMultiblo
     current_lba = arg;
     if (!is_sdhc) {
         current_lba /= 512U;
-        if (current_lba >= total_blocks) {
+        if (current_lba >= storage.GetTotalBlocks()) {
             sd_status_byte |= 0x40U;
             QueueResponse1(0x40U);
             return false;
@@ -723,78 +576,22 @@ void SDCard::QueueResponse7(uint8_t response1, uint32_t response7) {
 }
 
 void SDCard::ReadBlockFromImage() {
-    if (is_folder_mount) {
-        if (current_lba < total_blocks && (static_cast<size_t>(current_lba) + 1) * 512 <= virtual_disk.size()) {
-            std::memcpy(data_buffer.data(), virtual_disk.data() + (static_cast<size_t>(current_lba) * 512), 512);
-        } else {
-            data_buffer.fill(0xFFU);
-        }
-        return;
-    }
-
-    if (!mounted || !imageFile.is_open()) {
-        data_buffer.fill(0xFFU);
-        return;
-    }
-
-    const std::streamoff targetOffset = static_cast<std::streamoff>(current_lba) * 512;
-    if (lastWasWrite) {
-        imageFile.flush();
-        lastWasWrite = false;
-        imageFile.clear();
-        imageFile.seekg(targetOffset, std::ios::beg);
-    } else if (lastFileOffset != targetOffset || !imageFile.good()) {
-        imageFile.clear();
-        imageFile.seekg(targetOffset, std::ios::beg);
-    }
-    ISerializable::Deserialize(imageFile, data_buffer);
-    lastFileOffset = imageFile.good() ? (targetOffset + 512) : -1;
+    storage.ReadBlock(current_lba, data_buffer);
 }
 
 void SDCard::WriteBlockToImage() {
-    if (is_folder_mount) {
-        if (is_read_only) {
-            return;
-        }
-        if (current_lba < total_blocks && (static_cast<size_t>(current_lba) + 1) * 512 <= virtual_disk.size()) {
-            std::memcpy(virtual_disk.data() + (static_cast<size_t>(current_lba) * 512), data_buffer.data(), 512);
-            is_modified = true;
-        }
-        return;
-    }
-
-    if (!mounted || !imageFile.is_open() || is_read_only) {
-        return;
-    }
-
-    const std::streamoff targetOffset = static_cast<std::streamoff>(current_lba) * 512;
-    if (!lastWasWrite || lastFileOffset != targetOffset || !imageFile.good()) {
-        imageFile.clear();
-        imageFile.seekp(targetOffset, std::ios::beg);
-    }
-    ISerializable::Serialize(imageFile, data_buffer);
-    if (imageFile.good()) {
-        lastFileOffset = targetOffset + 512;
-        lastWasWrite = true;
-    } else {
-        lastFileOffset = -1;
-        lastWasWrite = false;
-    }
-    is_modified = true;
+    storage.WriteBlock(current_lba, data_buffer);
 }
 
 bool SDCard::SaveState(std::ostream& out) const {
-    if (!is_folder_mount && imageFile.is_open() && lastWasWrite) {
-        imageFile.flush();
-        lastWasWrite = false;
-    }
+    storage.FlushIfDirty();
 
     std::string verStr = "SD_VER:" + std::string(PROJECT_VERSION);
     ISerializable::Serialize(out, verStr);
 
-    ISerializable::Serialize(out, currentPath);
+    ISerializable::Serialize(out, storage.GetMountedPath());
 
-    ISerializable::Serialize(out, mounted);
+    ISerializable::Serialize(out, storage.IsMounted());
     ISerializable::Serialize(out, cs_active);
     ISerializable::Serialize(out, state);
     ISerializable::Serialize(out, last_miso);
@@ -820,7 +617,7 @@ bool SDCard::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, is_write_multiblock);
     ISerializable::Serialize(out, sd_status_byte);
 
-    ISerializable::Serialize(out, is_read_only);
+    ISerializable::Serialize(out, storage.IsReadOnly());
     ISerializable::Serialize(out, warmup_bytes);
     ISerializable::Serialize(out, acmd41_attempts);
     ISerializable::Serialize(out, acmd41_target_attempts);
@@ -832,7 +629,7 @@ bool SDCard::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, read_latency_enabled);
     ISerializable::Serialize(out, current_crc);
     ISerializable::Serialize(out, received_crc);
-    ISerializable::Serialize(out, total_blocks);
+    ISerializable::Serialize(out, storage.GetTotalBlocks());
 
     return out.good();
 }
@@ -842,15 +639,16 @@ bool SDCard::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, firstStr);
     
     bool is_old_format = false;
-    std::string currentPath;
+    std::string savedPath;
     if (firstStr.find("SD_VER:") == 0) {
-        ISerializable::Deserialize(inStream, currentPath);
+        ISerializable::Deserialize(inStream, savedPath);
     } else {
         is_old_format = true;
-        currentPath = firstStr;
+        savedPath = firstStr;
     }
 
-    ISerializable::Deserialize(inStream, mounted);
+    bool savedMounted = false;
+    ISerializable::Deserialize(inStream, savedMounted);
     ISerializable::Deserialize(inStream, cs_active);
     ISerializable::Deserialize(inStream, state);
     ISerializable::Deserialize(inStream, last_miso);
@@ -880,8 +678,10 @@ bool SDCard::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, is_initialized);
     ISerializable::Deserialize(inStream, is_sdhc);
 
+    bool savedReadOnly = false;
+    uint32_t savedTotalBlocks = 0;
     if (is_old_format) {
-        is_read_only = false;
+        savedReadOnly = false;
         warmup_bytes = 10;
         acmd41_attempts = 0;
         acmd41_target_attempts = 1;
@@ -894,13 +694,13 @@ bool SDCard::LoadState(std::istream& inStream) {
         received_crc = 0;
         is_read_multiblock = false;
         is_write_multiblock = false;
-        total_blocks = 0;
+        savedTotalBlocks = 0;
         sd_status_byte = 0x00;
     } else {
         ISerializable::Deserialize(inStream, is_read_multiblock);
         ISerializable::Deserialize(inStream, is_write_multiblock);
         ISerializable::Deserialize(inStream, sd_status_byte);
-        ISerializable::Deserialize(inStream, is_read_only);
+        ISerializable::Deserialize(inStream, savedReadOnly);
         ISerializable::Deserialize(inStream, warmup_bytes);
         ISerializable::Deserialize(inStream, acmd41_attempts);
         ISerializable::Deserialize(inStream, acmd41_target_attempts);
@@ -911,105 +711,10 @@ bool SDCard::LoadState(std::istream& inStream) {
         ISerializable::Deserialize(inStream, read_latency_enabled);
         ISerializable::Deserialize(inStream, current_crc);
         ISerializable::Deserialize(inStream, received_crc);
-        ISerializable::Deserialize(inStream, total_blocks);
+        ISerializable::Deserialize(inStream, savedTotalBlocks);
     }
 
-    if (imageFile.is_open()) {
-        imageFile.close();
-    }
-    lastFileOffset = -1;
-    lastWasWrite = false;
-    if (mounted && !currentPath.empty()) {
-        if (std::filesystem::is_directory(PathFromUtf8(currentPath))) {
-            if (!(is_folder_mount && this->currentPath == currentPath && !virtual_disk.empty())) {
-                auto saved_mounted = mounted;
-                auto saved_cs_active = cs_active;
-                auto saved_state = state;
-                auto saved_last_miso = last_miso;
-                auto saved_cmd_buffer = cmd_buffer;
-                auto saved_cmd_bytes_received = cmd_bytes_received;
-                auto saved_response_buffer = response_buffer;
-                auto saved_response_size = response_size;
-                auto saved_response_index = response_index;
-                auto saved_data_buffer = data_buffer;
-                auto saved_data_index = data_index;
-                auto saved_current_lba = current_lba;
-                auto saved_is_acmd = is_acmd;
-                auto saved_is_initialized = is_initialized;
-                auto saved_is_sdhc = is_sdhc;
-                auto saved_is_read_multiblock = is_read_multiblock;
-                auto saved_is_write_multiblock = is_write_multiblock;
-                auto saved_sd_status_byte = sd_status_byte;
-                auto saved_is_read_only = is_read_only;
-                auto saved_warmup_bytes = warmup_bytes;
-                auto saved_acmd41_attempts = acmd41_attempts;
-                auto saved_acmd41_target_attempts = acmd41_target_attempts;
-                auto saved_write_busy_bytes = write_busy_bytes;
-                auto saved_cmd12_busy_bytes = cmd12_busy_bytes;
-                auto saved_read_delay_bytes = read_delay_bytes;
-                auto saved_crc_enabled = crc_enabled;
-                auto saved_read_latency_enabled = read_latency_enabled;
-                auto saved_current_crc = current_crc;
-                auto saved_received_crc = received_crc;
-                auto saved_total_blocks = total_blocks;
-
-                if (MountFolder(currentPath)) {
-                    mounted = saved_mounted;
-                    cs_active = saved_cs_active;
-                    state = saved_state;
-                    last_miso = saved_last_miso;
-                    cmd_buffer = saved_cmd_buffer;
-                    cmd_bytes_received = saved_cmd_bytes_received;
-                    response_buffer = saved_response_buffer;
-                    response_size = saved_response_size;
-                    response_index = saved_response_index;
-                    data_buffer = saved_data_buffer;
-                    data_index = saved_data_index;
-                    current_lba = saved_current_lba;
-                    is_acmd = saved_is_acmd;
-                    is_initialized = saved_is_initialized;
-                    is_sdhc = saved_is_sdhc;
-                    is_read_multiblock = saved_is_read_multiblock;
-                    is_write_multiblock = saved_is_write_multiblock;
-                    sd_status_byte = saved_sd_status_byte;
-                    is_read_only = saved_is_read_only;
-                    warmup_bytes = saved_warmup_bytes;
-                    acmd41_attempts = saved_acmd41_attempts;
-                    acmd41_target_attempts = saved_acmd41_target_attempts;
-                    write_busy_bytes = saved_write_busy_bytes;
-                    cmd12_busy_bytes = saved_cmd12_busy_bytes;
-                    read_delay_bytes = saved_read_delay_bytes;
-                    crc_enabled = saved_crc_enabled;
-                    read_latency_enabled = saved_read_latency_enabled;
-                    current_crc = saved_current_crc;
-                    received_crc = saved_received_crc;
-                    total_blocks = saved_total_blocks;
-                } else {
-                    mounted = false;
-                }
-            }
-        } else {
-            imageFile.open(PathFromUtf8(currentPath), std::ios::in | std::ios::out | std::ios::binary);
-            if (!imageFile.is_open()) {
-                imageFile.clear();
-                imageFile.open(PathFromUtf8(currentPath), std::ios::in | std::ios::binary);
-                if (imageFile.is_open()) {
-                    is_read_only = true;
-                }
-            } else {
-                is_read_only = false;
-            }
-            if (imageFile.is_open()) {
-                imageFile.seekg(0, std::ios::end);
-                const std::streamoff fileSize = imageFile.tellg();
-                total_blocks = (fileSize > 0) ? static_cast<uint32_t>(static_cast<uint64_t>(fileSize) >> 9) : 0U;
-                imageFile.seekg(0, std::ios::beg);
-            } else {
-                mounted = false;
-            }
-        }
-    }
-    this->currentPath = currentPath;
+    storage.RemountFromState(savedPath, savedMounted, savedReadOnly, savedTotalBlocks);
 
     return inStream.good();
 }
@@ -1024,25 +729,6 @@ uint32_t SDCard::NextRandom() noexcept {
     x ^= x << 5;
     rngState = x;
     return x;
-}
-
-uint8_t SDCard::CalculateCrc7(const std::array<std::uint8_t, 6>& buffer) const noexcept {
-    static constexpr std::array<uint8_t, 256> kCrc7Table = MakeCrc7Table();
-    uint8_t crc = 0;
-    for (size_t i = 0; i < 5; ++i) {
-        crc = kCrc7Table[static_cast<uint8_t>(crc ^ buffer[i])];
-    }
-    return static_cast<uint8_t>(crc | 1U);
-}
-
-uint16_t SDCard::CalculateCrc16(const std::array<std::uint8_t, 512>& buffer) const noexcept {
-    static constexpr std::array<uint16_t, 256> kCrc16Table = MakeCrc16Table();
-    uint16_t crc = 0;
-    for (uint8_t byte : buffer) {
-        const uint8_t idx = static_cast<uint8_t>((crc >> 8) ^ byte);
-        crc = static_cast<uint16_t>((crc << 8) ^ kCrc16Table[idx]);
-    }
-    return crc;
 }
 
 }  // namespace Hardware

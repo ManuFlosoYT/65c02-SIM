@@ -174,12 +174,12 @@ bool DwarfNmParser::Parse(const std::string& debugLineOutput, const std::string&
                             }
                             auto itF = pathToFileId.find(fPath);
                             if (itF == pathToFileId.end()) {
-                                globalFid = static_cast<unsigned int>(table.files.size() + 1);
+                                globalFid = static_cast<unsigned int>(table.GetFileCount() + 1);
                                 pathToFileId.emplace(fPath, globalFid);
                                 DbgFile df;
                                 df.name = std::move(fPath);
                                 df.id = globalFid;
-                                table.files.emplace(globalFid, std::move(df));
+                                table.AddFile(std::move(df));
                             } else {
                                 globalFid = itF->second;
                             }
@@ -203,12 +203,12 @@ bool DwarfNmParser::Parse(const std::string& debugLineOutput, const std::string&
         if (e.line == 0) {
             continue;
         }
-        unsigned int lineId = static_cast<unsigned int>(table.lines.size() + 1);
+        unsigned int lineId = static_cast<unsigned int>(table.GetLineCount() + 1);
         DbgLine dl;
         dl.id = lineId;
         dl.fileId = e.fileId;
         dl.line = e.line;
-        table.lines.emplace(lineId, std::move(dl));
+        table.AddLine(std::move(dl));
 
         uint16_t endAddr = e.addr;
         if (!e.isEndSeq && i + 1 < entries.size()) {
@@ -221,7 +221,7 @@ bool DwarfNmParser::Parse(const std::string& debugLineOutput, const std::string&
             endAddr = e.addr + 1;
         }
         for (uint32_t a = e.addr; a < endAddr && a <= 0xFFFF; ++a) {
-            table.addrToLineId[static_cast<uint16_t>(a)] = lineId;
+            table.IndexAddressLine(static_cast<uint16_t>(a), lineId);
         }
     }
 
@@ -239,26 +239,24 @@ bool DwarfNmParser::Parse(const std::string& debugLineOutput, const std::string&
         if (!symName.empty() && symName[0] != '.' && symName[0] != '$') {
             uint64_t symAddr = 0;
             if (ParseHex64(nAddrStr, symAddr) && symAddr <= 0xFFFF) {
-                unsigned int symId = static_cast<unsigned int>(table.syms.size() + 1);
+                unsigned int symId = static_cast<unsigned int>(table.GetSymbolCount() + 1);
                 DbgSym sym;
                 sym.name.assign(symName);
                 sym.id = symId;
                 sym.val = static_cast<int>(symAddr);
 
                 auto u16Addr = static_cast<uint16_t>(symAddr);
-                if (table.addrToSymId.find(u16Addr) == table.addrToSymId.end() || symType == 'T' || symType == 't') {
-                    table.addrToSymId[u16Addr] = symId;
-                }
-                if (table.nameToSymId.find(sym.name) == table.nameToSymId.end() || symType == 'T' || symType == 't') {
-                    table.nameToSymId[sym.name] = symId;
-                }
-                table.syms.emplace(symId, std::move(sym));
+                const bool prefer = (symType == 'T' || symType == 't');
+                table.IndexAddressSymbol(u16Addr, symId, prefer);
+                table.IndexSymbolName(sym.name, symId, prefer);
+                table.AddSym(std::move(sym));
             }
         }
     }
 
-    table.loaded = (!table.lines.empty() || !table.syms.empty());
-    return table.loaded;
+    const bool hasEntries = (table.GetLineCount() > 0 || table.GetSymbolCount() > 0);
+    table.MarkLoaded(hasEntries);
+    return hasEntries;
 }
 
 } // namespace Control

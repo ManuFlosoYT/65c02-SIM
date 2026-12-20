@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "Hardware/Core/Seqlock.h"
+
 namespace Hardware {
 
 struct SIDTrackerFrame {
@@ -17,7 +19,7 @@ struct SIDTrackerFrame {
 struct SIDTrackerLogger {
     static constexpr size_t TRACKER_LOG_CAPACITY = 512;
 
-    alignas(64) std::atomic<uint32_t> seq{0};
+    Seqlock lock;
     std::atomic<bool> enabled{true};
     std::atomic<uint64_t> clearRequestedGen{0};
     std::atomic<uint64_t> clearHandledGen{0};
@@ -38,17 +40,15 @@ struct SIDTrackerLogger {
     }
 
     void Reset() noexcept {
-        const uint32_t s = seq.load(std::memory_order_relaxed);
-        seq.store(s + 1U, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-        writeHead = 0;
-        count = 0;
-        currentTrackerFrame = {};
-        lastTrackerFrameClock = 0;
-        const uint64_t req = clearRequestedGen.load(std::memory_order_acquire);
-        localClearedGen = req;
-        clearHandledGen.store(req, std::memory_order_release);
-        seq.store(s + 2U, std::memory_order_release);
+        lock.Write([this]() noexcept {
+            writeHead = 0;
+            count = 0;
+            currentTrackerFrame = {};
+            lastTrackerFrameClock = 0;
+            const uint64_t req = clearRequestedGen.load(std::memory_order_acquire);
+            localClearedGen = req;
+            clearHandledGen.store(req, std::memory_order_release);
+        });
     }
 
     void LogWrite(uint8_t reg, uint8_t data, bool emulationPaused) noexcept {
@@ -97,15 +97,11 @@ struct SIDTrackerLogger {
         }
         std::array<SIDTrackerFrame, TRACKER_LOG_CAPACITY> snapshot{};
         size_t snapCount = 0;
-        for (;;) {
-            const uint32_t s1 = seq.load(std::memory_order_acquire);
-            if ((s1 & 1U) != 0U) {
-                continue;
-            }
+        lock.ReadValidated([&]() noexcept {
             snapCount = count;
             const size_t snapHead = writeHead;
             if (snapCount > TRACKER_LOG_CAPACITY) {
-                continue;
+                return false;
             }
             if (snapCount > 0U) {
                 const size_t startIdx = (snapHead + TRACKER_LOG_CAPACITY - snapCount) & (TRACKER_LOG_CAPACITY - 1U);
@@ -113,12 +109,8 @@ struct SIDTrackerLogger {
                     snapshot[i] = trackerLog[(startIdx + i) & (TRACKER_LOG_CAPACITY - 1U)];
                 }
             }
-            std::atomic_thread_fence(std::memory_order_acquire);
-            const uint32_t s2 = seq.load(std::memory_order_relaxed);
-            if (s1 == s2) {
-                break;
-            }
-        }
+            return true;
+        });
         if (clearHandledGen.load(std::memory_order_acquire) != clearRequestedGen.load(std::memory_order_acquire)) {
             return;
         }
@@ -133,30 +125,26 @@ struct SIDTrackerLogger {
     void SyncPendingClear() noexcept {
         const uint64_t req = clearRequestedGen.load(std::memory_order_acquire);
         if (req != localClearedGen) [[unlikely]] {
-            const uint32_t s = seq.load(std::memory_order_relaxed);
-            seq.store(s + 1U, std::memory_order_relaxed);
-            std::atomic_thread_fence(std::memory_order_release);
-            writeHead = 0;
-            count = 0;
-            currentTrackerFrame.writeMask = 0;
-            localClearedGen = req;
-            clearHandledGen.store(req, std::memory_order_release);
-            seq.store(s + 2U, std::memory_order_release);
+            lock.Write([this, req]() noexcept {
+                writeHead = 0;
+                count = 0;
+                currentTrackerFrame.writeMask = 0;
+                localClearedGen = req;
+                clearHandledGen.store(req, std::memory_order_release);
+            });
         }
     }
 
     void PushCurrentFrame() noexcept {
-        const uint32_t s = seq.load(std::memory_order_relaxed);
-        seq.store(s + 1U, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-        trackerLog[writeHead] = currentTrackerFrame;
-        writeHead = (writeHead + 1U) & (TRACKER_LOG_CAPACITY - 1U);
-        if (count < TRACKER_LOG_CAPACITY) {
-            ++count;
-        }
-        currentTrackerFrame.writeMask = 0;
-        ++currentTrackerFrame.frameNumber;
-        seq.store(s + 2U, std::memory_order_release);
+        lock.Write([this]() noexcept {
+            trackerLog[writeHead] = currentTrackerFrame;
+            writeHead = (writeHead + 1U) & (TRACKER_LOG_CAPACITY - 1U);
+            if (count < TRACKER_LOG_CAPACITY) {
+                ++count;
+            }
+            currentTrackerFrame.writeMask = 0;
+            ++currentTrackerFrame.frameNumber;
+        });
     }
 };
 

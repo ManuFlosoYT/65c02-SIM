@@ -52,49 +52,36 @@ public:
 }  // namespace Hardware::Instructions
 
 #include "Hardware/CPU/CPU.h"
+#include "Hardware/CPU/Instructions/AddressingModes.h"
 #include "Hardware/Core/Bus.h"
 
 namespace Hardware::Instructions {
 
 template <bool Debug>
 inline void BBR::Execute(CPU& cpu, Bus& bus, Byte mask) {
-    const Byte zpAddr = cpu.FetchByte<Debug>(bus);
+    const Byte zpAddr = Addressing::ZP<Debug>(cpu, bus);
     const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     const Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
 
     if ((val & mask) == 0) {
-        const Word oldPC = cpu.PC;
-        const Word target = static_cast<Word>(oldPC + offset);
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty<Debug>(oldPC, target);
-        cpu.PC = target;
-        if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
-            cpu.UpdatePagePtr(bus);
-        }
+        Addressing::BranchRelative<Debug>(cpu, bus, offset);
     }
 }
 
 template <bool Debug>
 inline void BBS::Execute(CPU& cpu, Bus& bus, Byte mask) {
-    const Byte zpAddr = cpu.FetchByte<Debug>(bus);
+    const Byte zpAddr = Addressing::ZP<Debug>(cpu, bus);
     const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
     const Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
 
     if ((val & mask) != 0) {
-        const Word oldPC = cpu.PC;
-        const Word target = static_cast<Word>(oldPC + offset);
-        cpu.remainingCycles++;
-        cpu.AddPageCrossPenalty<Debug>(oldPC, target);
-        cpu.PC = target;
-        if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
-            cpu.UpdatePagePtr(bus);
-        }
+        Addressing::BranchRelative<Debug>(cpu, bus, offset);
     }
 }
 
 template <bool Debug>
 inline void RMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
-    const Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
+    const Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
     Byte data = cpu.ReadByte<Debug>(ZP_Dir, bus);
     data &= static_cast<Byte>(~mask);
     bus.Write<Debug>(ZP_Dir, data);
@@ -102,7 +89,7 @@ inline void RMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
 
 template <bool Debug>
 inline void SMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
-    const Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
+    const Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
     Byte data = cpu.ReadByte<Debug>(ZP_Dir, bus);
     data |= mask;
     bus.Write<Debug>(ZP_Dir, data);
@@ -110,7 +97,7 @@ inline void SMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
 
 template <bool Debug>
 inline void TRB::ExecuteZP(CPU& cpu, Bus& bus) {
-    Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
+    Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
     Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
     Byte res = cpu.A & dato;
 
@@ -122,7 +109,7 @@ inline void TRB::ExecuteZP(CPU& cpu, Bus& bus) {
 
 template <bool Debug>
 inline void TRB::ExecuteABS(CPU& cpu, Bus& bus) {
-    Word Dir = cpu.FetchWord<Debug>(bus);
+    Word Dir = Addressing::ABS<Debug>(cpu, bus);
     Byte dato = cpu.ReadByte<Debug>(Dir, bus);
     Byte res = cpu.A & dato;
 
@@ -134,7 +121,7 @@ inline void TRB::ExecuteABS(CPU& cpu, Bus& bus) {
 
 template <bool Debug>
 inline void TSB::ExecuteZP(CPU& cpu, Bus& bus) {
-    Byte ZP_Dir = cpu.FetchByte<Debug>(bus);
+    Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
     Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
     Byte res = cpu.A & dato;
 
@@ -146,7 +133,7 @@ inline void TSB::ExecuteZP(CPU& cpu, Bus& bus) {
 
 template <bool Debug>
 inline void TSB::ExecuteABS(CPU& cpu, Bus& bus) {
-    Word Dir = cpu.FetchWord<Debug>(bus);
+    Word Dir = Addressing::ABS<Debug>(cpu, bus);
     Byte dato = cpu.ReadByte<Debug>(Dir, bus);
     Byte res = cpu.A & dato;
 

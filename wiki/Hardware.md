@@ -20,46 +20,65 @@ graph TB
     end
 
     subgraph Core_Services ["Modular Core Subsystems"]
+        Rig[HardwareRig<br/>Owned Hardware & Hot/Cold Layout]
+        Kernel[ExecutionKernel<br/>GpuStepPolicy Dispatch & Batching]
+        IRQCtrl[InterruptController<br/>Atomic IRQ / NMI Arbitration]
         Engine[EmulationEngine<br/>Worker Thread & IPS Scheduler]
         Config[SystemConfigurator<br/>Layout & Hardware Builder]
-        SSM[SavestateManager<br/>SHA-256 State & TTD History]
+        RomLoader[RomImageLoader<br/>File & Memory Image Loading]
+        SSM[SavestateManager / SavestateFormat<br/>SHA-256 State & TTD History]
         Bridge[SerialIOBridge<br/>Input FIFO & ACIA-ESP Bridge]
+        LASampler[LogicAnalyzerSampler<br/>Bus & Pin Snapshot Capture]
     end
 
     subgraph Bus_Subsystem ["Hardware::Bus (64 KB Address Space)"]
         direction TB
         PT[Fast 256-Entry Page Table<br/>pageReadMap / pageWriteMap]
         DM[Fallback Device Map<br/>std::array&lt;BusSlot, 65536&gt;]
+        Mapper[BusAddressMapper<br/>Map Rebuild & Layout I/O]
         Telem[BusTelemetry<br/>CDL Map, Profiler & Decay Heatmap]
     end
 
     subgraph Hardware_Peripherals ["Physical & Virtual Peripherals"]
         CPU[Hardware::CPU<br/>WDC 65C02 CMOS Core]
-        RAM[Hardware::RAM<br/>32 KB Static RAM]
-        ROM[Hardware::ROM<br/>32 KB System ROM]
+        RAM[Hardware::RAM<br/>AlignedMemoryBuffer 32 KB]
+        ROM[Hardware::ROM<br/>AlignedMemoryBuffer 32 KB]
         VIA[Hardware::VIA<br/>MOS 6522 Timers & I/O]
         ACIA[Hardware::ACIA<br/>MOS 6551 Serial UART]
-        GPU[Hardware::GPU<br/>7.5 KB Dual-Port VRAM]
+        GPU[Hardware::GPU<br/>TripleBuffer&lt;VRAMBuffer&gt;]
         SID[Hardware::SID<br/>MOS 6581/8580 Sound]
-        SD[Hardware::SDCard<br/>SPI Block Storage]
+        SD[Hardware::SDCard<br/>SPI + SDBlockStorage]
         ESP[Hardware::ESP8266<br/>Virtual Wi-Fi Modem]
-        LCD[Hardware::LCD<br/>HD44780 16x2 Display]
+        LCD[Hardware::LCD<br/>HD44780 + Seqlock Snapshot]
+        Term[Console::TerminalSession<br/>Thread-Safe Terminal State]
     end
 
     GUI --> Emu
     Script --> Emu
     Debugger --> Emu
 
+    Emu --> Rig
     Emu --> Engine
     Emu --> Config
+    Emu --> RomLoader
     Emu --> SSM
-    Emu --> Bridge
+    Engine --> Kernel
+    Kernel --> Rig
+    Kernel --> IRQCtrl
+    Kernel --> LASampler
+    Config --> Rig
+    RomLoader --> Rig
+    SSM --> Rig
+    SSM --> Term
+    Rig --> Bridge
 
-    Engine --> CPU
+    Kernel --> CPU
     CPU --> PT
     CPU --> DM
     PT --> RAM
     PT --> ROM
+    Mapper --> PT
+    Mapper --> DM
     DM --> VIA
     DM --> ACIA
     DM --> GPU
@@ -101,12 +120,22 @@ emulator.Stop();         // Joins emulation thread and terminates
 
 | Concern | Delegated Subsystem | Description |
 | :--- | :--- | :--- |
+| **Hardware Ownership & Layout** | `Core::HardwareRig` | Owns CPU, peripherals, bus, breakpoints, and profiling state with `alignas(64)` hot/cold separation (zero `friend` declarations across `src/Hardware/`). |
+| **Instruction Stepping & Batching** | `Core::ExecutionKernel` | Runs policy-specialized `StepInternal<Debug, CycleAccurateMode, Policy>` via `GpuStepPolicy` (`NoGpuPolicy`, `StandardGpuPolicy`, `MicroDosGpuPolicy`) and `ProcessBatch`. |
+| **Interrupt Arbitration** | `Core::InterruptController` | Coordinates atomic `pendingIRQ`, `pendingNMI`, and `pendingInterruptAny` flags and services CPU IRQ/NMI transitions. |
 | **Worker Thread & Throttling** | `Core::EmulationEngine` | Controls the dedicated execution thread, slice timing, and IPS clock rate. |
 | **Hardware Configuration** | `Core::SystemConfigurator` | Configures memory maps, mounts disk images, and binds devices. |
-| **Save States & Rewind** | `Core::SavestateManager` | Manages SHA-256 state hashing and circular XOR delta history. |
+| **ROM & Image Loading** | `Core::RomImageLoader` | Loads binaries/cartridges from file or memory spans and arms `BinaryFileWatcher`. |
+| **Save States & Rewind** | `Core::SavestateManager` & `Core::SavestateFormat` | Orchestrates SHA-256 `SIM65C02SST` file/buffer serialization and circular XOR delta history. |
 | **Serial Input/Output** | `Core::SerialIOBridge` | Thread-safe input FIFO, baud rate throttling, and ACIA/ESP bridging. |
-| **Subroutine Profiling** | `Hardware::SubroutineProfiler`| Call-graph, cycle timing, and page-cross penalty tracing. |
-| **Logic Analysis** | `Hardware::LogicAnalyzer` | Cycle-by-cycle signal transition logging. |
+| **Bus Mapping & Layout I/O** | `Hardware::BusAddressMapper` | Rebuilds `pageReadMap`/`pageWriteMap` and `deviceMap`, and serializes `DeviceRegistration` entries. |
+| **Address Constants & Types** | `Hardware::MemoryMap.h` | Shared `Byte`/`Word`, MMIO register addresses, and `DefaultMap` ranges without pulling in `Bus.h`. |
+| **Aligned Memory Backing** | `Hardware::AlignedMemoryBuffer` | Shared 64-byte-aligned owning buffer with `SaveState`/`LoadState` used by `RAM` and `ROM`. |
+| **Lock-Free Primitives** | `Hardware::Seqlock`, `Hardware::TripleBuffer<T>`, `Hardware::SPSCQueue<T, N>` | Reusable wait-free/lock-free cross-thread synchronization for snapshots (`LCD`, `SID`), frames (`GPU`), and queues. |
+| **Platform Hooks** | `Hardware::Platform` (`HardwarePlatform.h`) | Link-time TU-selected host utilities (`_Default.cpp` / `_Wasm.cpp`, zero `#ifdef TARGET_WASM`). |
+| **Terminal State** | `Console::TerminalSession` | Owns `TerminalBuffer`, `AnsiVt100Parser`, and `sessionMutex` as an `ISerializable` session (`Console::DefaultSession()`). |
+| **Subroutine Profiling** | `Hardware::SubroutineProfiler` | Call-graph, cycle timing, and page-cross penalty tracing. |
+| **Logic Analysis** | `Hardware::LogicAnalyzer` & `Core::LogicAnalyzerSampler` | Cycle-by-cycle signal transition logging sampled from `HardwareRig` pins. |
 
 ---
 
@@ -300,7 +329,7 @@ inline Byte Bus::Read(Word address) {
 
 - **99%+ of memory operations** (RAM variables, zero page, stack, ROM instructions) resolve with a single pointer addition and dereference (`memoryBase[address & 0xFF]`).
 - **Read-Only Protection**: For ROM pages, `pageWriteMap[page]` is set to `nullptr`. Any write attempt to ROM bypasses the fast path and is silently ignored or intercepted by the fallback table without corrupting memory.
-- **64-Byte Cache-Line Alignment**: `Emulator` aligns its hot `CPU` member on a 64-byte boundary (`alignas(64) CPU cpu;`), while [`Hardware::RAM`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Memory/RAM.h) and [`Hardware::ROM`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Memory/ROM.h) allocate their 32 KB backing arrays with `std::align_val_t{64}` via a custom `AlignedDeleter` (`std::unique_ptr<Byte[], AlignedDeleter>`).
+- **64-Byte Cache-Line Alignment & Hot-First `Bus` Layout**: `HardwareRig` aligns its hot `cpu`, `interrupts`, `via`, `acia`, `serialBridge`, and `sid` members on 64-byte boundaries (`alignas(64)`). Inside [`Hardware::Bus`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Bus.h), the hot `alignas(64)` `pageReadMap` and `pageWriteMap` arrays (and `watchpointTarget`/`hasWriteHooks`) are placed before the large `deviceMap`, `registeredDevices`, and `telemetry` fields to keep fast-path lookups on the leading cache lines. [`Hardware::RAM`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Memory/RAM.h) and [`Hardware::ROM`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Memory/ROM.h) both delegate their 32 KB backing storage to [`Hardware::AlignedMemoryBuffer`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Memory/AlignedMemoryBuffer.h) (`std::align_val_t{64}`).
 
 ### Device Registration & Conflict Resolution
 

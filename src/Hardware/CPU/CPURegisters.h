@@ -60,6 +60,11 @@ struct CPURegisters {
         V = (status >> 6) & 0x01U;
         N = (status >> 7) & 0x01U;
     }
+
+    constexpr void UpdateZN(Byte value) noexcept {
+        Z = static_cast<Byte>(value == 0);
+        N = static_cast<Byte>(value >> 7U);
+    }
 };
 
 static_assert(sizeof(CPURegisters) == 14);

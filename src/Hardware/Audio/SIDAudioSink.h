@@ -11,10 +11,9 @@
 #include <span>
 #include <string>
 
-#ifndef TARGET_WASM
 #include "Hardware/Audio/AudioRecorder.h"
-#endif
 #include "Hardware/Audio/SIDResampler.h"
+#include "Hardware/Core/Seqlock.h"
 
 namespace Hardware {
 
@@ -63,16 +62,14 @@ class SIDAudioSink {
     uint16_t sampleCount = 0;
 
     mutable std::mutex sinkControlMutex;
-#ifndef TARGET_WASM
     std::unique_ptr<AudioRecorder> recorder;
-#endif
     std::string pendingFilename;
     std::function<void(const int16_t*, int)> audioCallback;
     std::atomic<bool> hasRecorderFlag{false};
     std::atomic<bool> isRecordingFlag{false};
     std::atomic<bool> hasAudioCallbackFlag{false};
 
-    alignas(64) std::atomic<uint32_t> visualizerSeq{0};
+    Seqlock visualizerLock;
     mutable std::array<std::atomic<float>, AUDIO_SNAPSHOT_SIZE> visualizerBuffer{};
     std::atomic<size_t> visualizerWriteIndex{0};
 };

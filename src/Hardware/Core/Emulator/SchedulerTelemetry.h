@@ -3,6 +3,8 @@
 #include <atomic>
 #include <cstdint>
 
+#include "Hardware/Core/Seqlock.h"
+
 namespace Core {
 
 struct RuntimeStats {
@@ -22,7 +24,7 @@ struct RuntimeStats {
 };
 
 struct SchedulerTelemetry {
-    alignas(64) std::atomic<uint32_t> seq{0};
+    Hardware::Seqlock lock;
     std::atomic<uint64_t> actualCyclesPerSecond{0};
     std::atomic<uint64_t> actualCpuCyclesPerSecond{0};
     std::atomic<uint64_t> actualGpuCyclesPerSecond{0};
@@ -45,12 +47,9 @@ struct SchedulerTelemetry {
     uint64_t currentLastBatchCycles{0};
 
     [[nodiscard]] RuntimeStats Snapshot() const noexcept {
-        while (true) {
-            const uint32_t s0 = seq.load(std::memory_order_acquire);
-            if ((s0 & 1U) != 0U) {
-                continue;
-            }
-            const RuntimeStats stats{
+        RuntimeStats stats{};
+        lock.Read([&]() {
+            stats = RuntimeStats{
                 .cyclesPerSecond = actualCyclesPerSecond.load(std::memory_order_relaxed),
                 .cpuCyclesPerSecond = actualCpuCyclesPerSecond.load(std::memory_order_relaxed),
                 .gpuCyclesPerSecond = actualGpuCyclesPerSecond.load(std::memory_order_relaxed),
@@ -65,35 +64,28 @@ struct SchedulerTelemetry {
                 .lastBatchCycles = lastBatchCycles.load(std::memory_order_relaxed),
                 .batchesPerSecond = batchesPerSecond.load(std::memory_order_relaxed),
             };
-            std::atomic_thread_fence(std::memory_order_acquire);
-            if (seq.load(std::memory_order_relaxed) == s0) {
-                return stats;
-            }
-        }
+        });
+        return stats;
     }
 
     void CommitSecond(uint64_t cycles, uint64_t cpuCycles, uint64_t gpuCycles,
                       uint64_t instructions, uint64_t slices, uint64_t emulationNs,
                       uint64_t sleepNs, uint64_t lateNs) noexcept {
-        const uint32_t s = seq.load(std::memory_order_relaxed);
-        seq.store(s + 1U, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-
-        actualCyclesPerSecond.store(cycles, std::memory_order_relaxed);
-        actualCpuCyclesPerSecond.store(cpuCycles, std::memory_order_relaxed);
-        actualGpuCyclesPerSecond.store(gpuCycles, std::memory_order_relaxed);
-        actualInstructionsPerSecond.store(instructions, std::memory_order_relaxed);
-        slicesPerSecond.store(slices, std::memory_order_relaxed);
-        emulationNanoseconds.store(emulationNs, std::memory_order_relaxed);
-        sleepNanoseconds.store(sleepNs, std::memory_order_relaxed);
-        lateNanoseconds.store(lateNs, std::memory_order_relaxed);
-        avgBatchDurationNs.store(batchesThisSecond > 0 ? (batchDurationThisSecond / batchesThisSecond) : 0, std::memory_order_relaxed);
-        avgBatchCycles.store(batchesThisSecond > 0 ? (batchCyclesThisSecond / batchesThisSecond) : 0, std::memory_order_relaxed);
-        lastBatchDurationNs.store(currentLastBatchDurationNs, std::memory_order_relaxed);
-        lastBatchCycles.store(currentLastBatchCycles, std::memory_order_relaxed);
-        batchesPerSecond.store(batchesThisSecond, std::memory_order_relaxed);
-
-        seq.store(s + 2U, std::memory_order_release);
+        lock.Write([&]() {
+            actualCyclesPerSecond.store(cycles, std::memory_order_relaxed);
+            actualCpuCyclesPerSecond.store(cpuCycles, std::memory_order_relaxed);
+            actualGpuCyclesPerSecond.store(gpuCycles, std::memory_order_relaxed);
+            actualInstructionsPerSecond.store(instructions, std::memory_order_relaxed);
+            slicesPerSecond.store(slices, std::memory_order_relaxed);
+            emulationNanoseconds.store(emulationNs, std::memory_order_relaxed);
+            sleepNanoseconds.store(sleepNs, std::memory_order_relaxed);
+            lateNanoseconds.store(lateNs, std::memory_order_relaxed);
+            avgBatchDurationNs.store(batchesThisSecond > 0 ? (batchDurationThisSecond / batchesThisSecond) : 0, std::memory_order_relaxed);
+            avgBatchCycles.store(batchesThisSecond > 0 ? (batchCyclesThisSecond / batchesThisSecond) : 0, std::memory_order_relaxed);
+            lastBatchDurationNs.store(currentLastBatchDurationNs, std::memory_order_relaxed);
+            lastBatchCycles.store(currentLastBatchCycles, std::memory_order_relaxed);
+            batchesPerSecond.store(batchesThisSecond, std::memory_order_relaxed);
+        });
 
         batchDurationThisSecond = 0;
         batchCyclesThisSecond = 0;

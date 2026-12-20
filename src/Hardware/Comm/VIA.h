@@ -3,6 +3,7 @@
 #include <functional>
 
 #include "Hardware/Core/IBusDevice.h"
+#include "Hardware/Comm/VIAControlLines.h"
 #include "Hardware/Comm/VIATimer1.h"
 #include "Hardware/Comm/VIATimer2.h"
 #include "Hardware/Comm/VIAShiftRegister.h"
@@ -44,13 +45,10 @@ class VIA final : public IBusDevice {
     void SetCB1(bool val);
     void SetCB2(bool val);
 
-    [[nodiscard]] inline bool GetCA1() const noexcept { return ca1_in; }
-    [[nodiscard]] inline bool GetCA2() const noexcept { return (((pcr >> 1) & 0x07) >= 4) ? ca2_out : ca2_in; }
-    [[nodiscard]] inline bool GetCB1() const noexcept {
-        Byte m = (acr >> 2) & 0x07;
-        return (((0x76U >> m) & 1U) != 0) ? cb1_out : cb1_in;
-    }
-    [[nodiscard]] inline bool GetCB2() const noexcept { Byte m = (acr >> 2) & 0x07; return (m != 0) ? shiftRegister.sr_out_cb2 : (((pcr >> 5) & 0x07) >= 4 ? cb2_out : cb2_in); }
+    [[nodiscard]] inline bool GetCA1() const noexcept { return controlLines.GetCA1(); }
+    [[nodiscard]] inline bool GetCA2() const noexcept { return controlLines.GetCA2(pcr); }
+    [[nodiscard]] inline bool GetCB1() const noexcept { return controlLines.GetCB1(acr); }
+    [[nodiscard]] inline bool GetCB2() const noexcept { return controlLines.GetCB2(acr, pcr, shiftRegister.sr_out_cb2); }
 
     inline void Clock();
     inline void Clock(uint32_t cycles);
@@ -58,6 +56,25 @@ class VIA final : public IBusDevice {
     [[nodiscard]] bool IsIdle() const noexcept { return !anyActive; }
 
    private:
+    enum class Register : Byte {
+        ORB = 0x0,
+        ORA = 0x1,
+        DDRB = 0x2,
+        DDRA = 0x3,
+        T1C_L = 0x4,
+        T1C_H = 0x5,
+        T1L_L = 0x6,
+        T1L_H = 0x7,
+        T2C_L = 0x8,
+        T2C_H = 0x9,
+        SR = 0xA,
+        ACR = 0xB,
+        PCR = 0xC,
+        IFR = 0xD,
+        IER = 0xE,
+        ORA_NH = 0xF
+    };
+
     static constexpr uint8_t SLOW_CA2_PULSE = 0x01;
     static constexpr uint8_t SLOW_CB1_PULSE = 0x02;
     static constexpr uint8_t SLOW_CB2_PULSE = 0x04;
@@ -86,13 +103,7 @@ class VIA final : public IBusDevice {
     Byte irb_latched = 0;
     bool ira_latch_full = false;
     bool irb_latch_full = false;
-    bool ca1_in = true;
-    bool ca2_in = true;
-    bool cb1_in = true;
-    bool cb2_in = true;
-    bool ca2_out = true;
-    bool cb1_out = true;
-    bool cb2_out = true;
+    VIAControlLines controlLines;
 
     std::function<void(Byte)> port_b_callback;
 
@@ -135,11 +146,11 @@ inline void VIA::SetInputA(Byte val) noexcept { ira = val; }
 
 inline void VIA::SetPortBCallback(std::function<void(Byte)> callback) { port_b_callback = std::move(callback); }
 
-inline void VIA::UpdateCA2Output(bool val) noexcept { ca2_out = val; }
+inline void VIA::UpdateCA2Output(bool val) noexcept { controlLines.SetCA2Out(val); }
 
-inline void VIA::UpdateCB1Output(bool val) noexcept { cb1_out = val; }
+inline void VIA::UpdateCB1Output(bool val) noexcept { controlLines.SetCB1Out(val); }
 
-inline void VIA::UpdateCB2Output(bool val) noexcept { cb2_out = val; }
+inline void VIA::UpdateCB2Output(bool val) noexcept { controlLines.SetCB2Out(val); }
 
 inline void VIA::UpdateIRQ() noexcept {
     ifr = static_cast<Byte>((ifr & 0x7F) | (((ifr & ier & 0x7F) != 0) ? 0x80 : 0x00));
@@ -186,7 +197,7 @@ inline void VIA::HandleShiftRegister(bool timer2_underflowed) noexcept {
         return;
     }
 
-    auto res = shiftRegister.Clock(acr, timer2_underflowed, cb2_in);
+    auto res = shiftRegister.Clock(acr, timer2_underflowed, controlLines.cb2_in);
     if (res.cb1PulsePending) {
         UpdateCB1Output(false);
         slowFlags |= SLOW_CB1_PULSE;

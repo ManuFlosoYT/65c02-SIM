@@ -15,14 +15,14 @@
 
 namespace Hardware {
 
-class ESP8266;
+class IESPModemSink;
 class ATHttpClient;
 
 static constexpr int kMaxConnections = 5;
 
 class ATSocketManager {
 public:
-    explicit ATSocketManager(ESP8266& esp);
+    explicit ATSocketManager(IESPModemSink& esp);
     ~ATSocketManager();
 
     ATSocketManager(const ATSocketManager&) = delete;
@@ -36,9 +36,7 @@ public:
 
     void ConnectTCP(int linkId, std::string_view host, int port);
     void ConnectUDP(int linkId, std::string_view host, int port, int localPort, int mode);
-#ifndef TARGET_WASM
     void ConnectSSL(int linkId, std::string_view host, int port);
-#endif
     void DisconnectLink(int linkId);
     void DisconnectAll();
     void SendDataOnLink(int linkId, std::string_view data);
@@ -60,7 +58,7 @@ private:
     void RxLoopUDP(int linkId);
     void AcceptLoop();
 
-    ESP8266& esp;
+    IESPModemSink& esp;
     ATHttpClient* httpClient{nullptr};
 
     asio::io_context ioContext;

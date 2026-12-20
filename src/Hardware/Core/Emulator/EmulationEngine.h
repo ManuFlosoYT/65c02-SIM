@@ -5,15 +5,22 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
 
 #include "Hardware/Core/Emulator/BinaryFileWatcher.h"
 #include "Hardware/Core/Emulator/SchedulerTelemetry.h"
 
+namespace Hardware {
+class ScriptEngine;
+}
+
 namespace Core {
 
-class Emulator;
+struct HardwareRig;
 
 class EmulationEngine {
    public:
@@ -26,7 +33,11 @@ class EmulationEngine {
         uint64_t instructions = 0;
     };
 
-    explicit EmulationEngine(Emulator& emulator);
+    EmulationEngine(HardwareRig& rig,
+                    Hardware::ScriptEngine& scriptEngine,
+                    std::function<void()> onSliceStep,
+                    std::function<void(std::string_view)> onError,
+                    std::function<void(const std::string&)> onAutoReload);
     ~EmulationEngine();
 
     EmulationEngine(const EmulationEngine&) = delete;
@@ -72,11 +83,13 @@ class EmulationEngine {
     const BinaryFileWatcher& GetFileWatcher() const { return fileWatcher; }
 
    private:
-    friend class Emulator;
-
     void ThreadLoop();
 
-    Emulator& emulator;
+    HardwareRig& rig;
+    Hardware::ScriptEngine& scriptEngine;
+    std::function<void()> onSliceStep;
+    std::function<void(std::string_view)> onError;
+    std::function<void(const std::string&)> onAutoReload;
 
     std::atomic<bool> running{false};
     std::atomic<bool> paused{true};

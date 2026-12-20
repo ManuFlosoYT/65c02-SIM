@@ -2,6 +2,8 @@
 #include <atomic>
 #include <cstdint>
 #include <iostream>
+#include <string_view>
+#include <type_traits>
 
 #include "Hardware/Core/Bus.h"
 #include "Hardware/Core/SubroutineProfiler.h"
@@ -139,7 +141,16 @@ class CPU : public CPURegisters {
     void PushWord(Word val, Bus& bus);
     template <bool Debug>
     Word PopWord(Bus& bus);
+
+   private:
+    template <bool Debug, uint8_t CdlFlag>
+    [[gnu::always_inline]] inline Byte FetchPCByte(Bus& bus);
+
+    template <bool Debug, Word VectorAddr>
+    inline void EnterInterrupt(Bus& bus, std::string_view traceName);
 };
+
+static_assert(!std::is_polymorphic_v<CPU>);
 
 }  // namespace Hardware
 
@@ -225,43 +236,40 @@ inline int Hardware::CPU::StepFast(Bus& bus) {
     return Dispatch<Debug>(bus);
 }
 
-template <bool Debug>
-inline void Hardware::CPU::IRQ(Bus& bus) {
-    waiting = false;
-    if (!I) {
-        if (cycleAccurate) { remainingCycles += 7; }
-        if constexpr (Debug) {
-            if (profiler != nullptr) {
-                profiler->OnInterrupt(0xFFFE, cycleCount, "IRQ");
-            }
-        }
-        PushWord<Debug>(PC, bus);
-        B = 0;
-        PushByte<Debug>(GetStatus(), bus);
-        I = 1;
-        D = 0;
-        PC = ReadWord<Debug>(0xFFFE, bus);
-        UpdatePagePtr(bus);
+template <bool Debug, Hardware::Word VectorAddr>
+inline void Hardware::CPU::EnterInterrupt(Bus& bus, std::string_view traceName) {
+    if (cycleAccurate) {
+        remainingCycles += 7;
     }
-}
-
-template <bool Debug>
-inline void Hardware::CPU::NMI(Bus& bus) {
-    if (cycleAccurate) { remainingCycles += 7; }
     if constexpr (Debug) {
         if (profiler != nullptr) {
-            profiler->OnInterrupt(0xFFFA, cycleCount, "NMI");
+            profiler->OnInterrupt(VectorAddr, cycleCount, traceName);
         }
     }
-    waiting = false;
-    pendingNMI.store(false, std::memory_order_relaxed);
+    if constexpr (VectorAddr == 0xFFFA) {
+        waiting = false;
+        pendingNMI.store(false, std::memory_order_relaxed);
+    }
     PushWord<Debug>(PC, bus);
     B = 0;
     PushByte<Debug>(GetStatus(), bus);
     I = 1;
     D = 0;
-    PC = ReadWord<Debug>(0xFFFA, bus);
+    PC = ReadWord<Debug>(VectorAddr, bus);
     UpdatePagePtr(bus);
+}
+
+template <bool Debug>
+inline void Hardware::CPU::IRQ(Bus& bus) {
+    waiting = false;
+    if (!I) {
+        EnterInterrupt<Debug, 0xFFFE>(bus, "IRQ");
+    }
+}
+
+template <bool Debug>
+inline void Hardware::CPU::NMI(Bus& bus) {
+    EnterInterrupt<Debug, 0xFFFA>(bus, "NMI");
 }
 
 template <bool Debug>
@@ -292,11 +300,13 @@ inline void Hardware::CPU::AddPageCrossPenalty(Word baseAddr, Word effectiveAddr
     pagePtrValid = true;
 }
 
-template <bool Debug>
-inline Hardware::Byte Hardware::CPU::FetchOpcode(Bus& bus) {
+template <bool Debug, uint8_t CdlFlag>
+[[gnu::always_inline]] inline Hardware::Byte Hardware::CPU::FetchPCByte(Bus& bus) {
     if constexpr (Debug) {
-        instructionPC = PC;
-        bus.LogCDL(PC, CDL_OPCODE);
+        if constexpr (CdlFlag == CDL_OPCODE) {
+            instructionPC = PC;
+        }
+        bus.LogCDL(PC, CdlFlag);
     }
     Byte dato = 0;
     if (current_page_base != nullptr) [[likely]] {
@@ -312,21 +322,13 @@ inline Hardware::Byte Hardware::CPU::FetchOpcode(Bus& bus) {
 }
 
 template <bool Debug>
+inline Hardware::Byte Hardware::CPU::FetchOpcode(Bus& bus) {
+    return FetchPCByte<Debug, CDL_OPCODE>(bus);
+}
+
+template <bool Debug>
 inline Hardware::Byte Hardware::CPU::FetchByte(Bus& bus) {
-    if constexpr (Debug) {
-        bus.LogCDL(PC, CDL_OPERAND);
-    }
-    Byte dato = 0;
-    if (current_page_base != nullptr) [[likely]] {
-        dato = current_page_base[static_cast<Byte>(PC)];
-    } else {
-        dato = bus.Read<Debug>(PC);
-    }
-    PC++;
-    if ((PC & 0xFF) == 0) [[unlikely]] {
-        UpdatePagePtr(bus);
-    }
-    return dato;
+    return FetchPCByte<Debug, CDL_OPERAND>(bus);
 }
 
 template <bool Debug>

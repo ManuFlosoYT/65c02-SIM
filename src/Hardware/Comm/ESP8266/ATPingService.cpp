@@ -1,6 +1,6 @@
 #include "Hardware/Comm/ESP8266/ATPingService.h"
 #include "Hardware/Comm/ESP8266/ATPingPlatform.h"
-#include "Hardware/Comm/ESP8266/ESP8266.h"
+#include "Hardware/Comm/ESP8266/IESPModemSink.h"
 
 #include <string>
 #include <thread>
@@ -9,7 +9,7 @@ namespace Hardware {
 
 namespace Platform = Comm::Platform;
 
-ATPingService::ATPingService(ESP8266& espRef) : esp(espRef) {}
+ATPingService::ATPingService(IESPModemSink& espRef) : esp(espRef) {}
 
 ATPingService::~ATPingService() {
     Reset();

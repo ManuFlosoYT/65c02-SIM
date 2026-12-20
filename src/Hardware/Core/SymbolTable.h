@@ -74,14 +74,8 @@ struct DbgSeg {
     std::string type;
 };
 
-class DbgFormatParser;
-class DwarfNmParser;
-
 class SymbolTable {
 public:
-    friend class DbgFormatParser;
-    friend class DwarfNmParser;
-
     using ElfLoader = std::function<bool(SymbolTable& table, const std::string& elfPath)>;
     static void SetElfLoader(ElfLoader loader);
 
@@ -96,6 +90,22 @@ public:
     bool LoadFromFile(const std::string& path);
     bool LoadFromELF(const std::string& elfPath);
     bool LoadFromDebugInfo(const std::string& debugLineOutput, const std::string& nmOutput);
+
+    void AddFile(DbgFile file);
+    void AddSeg(DbgSeg seg);
+    void AddSpan(DbgSpan span);
+    void AddSym(DbgSym sym);
+    void AddLine(DbgLine line);
+    void IndexAddressSymbol(uint16_t address, unsigned int symId, bool overwrite = true);
+    void IndexSymbolName(const std::string& name, unsigned int symId, bool overwrite = true);
+    void IndexAddressLine(uint16_t address, unsigned int lineId);
+    void RebuildIndicesFromParsed();
+    void MarkLoaded(bool isLoaded);
+
+    [[nodiscard]] const DbgSeg* GetSegment(unsigned int segId) const;
+    [[nodiscard]] const DbgSpan* GetSpan(unsigned int spanId) const;
+    [[nodiscard]] std::size_t GetFileCount() const { return files.size(); }
+    [[nodiscard]] std::size_t GetLineCount() const { return lines.size(); }
 
     const DbgSym* GetSymbolAtAddress(uint16_t address) const;
     

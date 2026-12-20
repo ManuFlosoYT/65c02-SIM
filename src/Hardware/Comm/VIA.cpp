@@ -1,7 +1,5 @@
 #include "Hardware/Comm/VIA.h"
 
-#include "Hardware/Core/Bus.h"
-
 namespace Hardware {
 
 VIA::VIA() { Reset(); }
@@ -19,34 +17,23 @@ void VIA::Reset() {
     timer1.Reset();
     timer2.Reset();
     shiftRegister.Reset();
+    controlLines.Reset();
 
     ira = 0x00;
     irb = 0x00;
-    cb1_in = true;
-    cb2_in = true;
-    ca1_in = true;
-    ca2_in = true;
     ira_latched = 0;
     irb_latched = 0;
     ira_latch_full = false;
     irb_latch_full = false;
-    ca2_out = true;
-    cb1_out = true;
-    cb2_out = true;
     slowFlags = 0;
     t2Step = 1;
     UpdateAnyActive();
 }
 
 Byte VIA::Read(Word address) {
-    switch (address & 0x0F) {
-        case PORTB & 0x0F: {
-            Byte cb2_mode = (pcr >> 5) & 0x07;
-            if (cb2_mode == 1 || cb2_mode == 3) {
-                ifr &= ~0x10;
-            } else {
-                ifr &= ~0x18;
-            }
+    switch (static_cast<Register>(address & 0x0FU)) {
+        case Register::ORB: {
+            ifr &= static_cast<Byte>(~VIAControlLines::OnPortBRead(pcr));
             UpdateIRQ();
             
             Byte val = irb;
@@ -56,19 +43,12 @@ Byte VIA::Read(Word address) {
             irb_latch_full = false;
             return (val & ~ddrb) | (GetEffectiveORB() & ddrb);
         }
-        case PORTA & 0x0F: {
-            Byte ca2_mode = (pcr >> 1) & 0x07;
-            if (ca2_mode == 1 || ca2_mode == 3) {
-                ifr &= ~0x02;
-            } else {
-                ifr &= ~0x03;
-            }
+        case Register::ORA: {
+            const auto res = controlLines.OnPortARead(pcr);
+            ifr &= static_cast<Byte>(~res.ifrClearMask);
             UpdateIRQ();
             
-            if (ca2_mode == 4) {
-                UpdateCA2Output(false);
-            } else if (ca2_mode == 5) {
-                UpdateCA2Output(false);
+            if (res.pulsePending) {
                 slowFlags |= SLOW_CA2_PULSE;
                 UpdateAnyActive();
             }
@@ -80,27 +60,27 @@ Byte VIA::Read(Word address) {
             ira_latch_full = false;
             return val;
         }
-        case DDRB & 0x0F:
+        case Register::DDRB:
             return ddrb;
-        case DDRA & 0x0F:
+        case Register::DDRA:
             return ddra;
-        case T1C_L & 0x0F:
+        case Register::T1C_L:
             ifr &= ~0x40;
             UpdateIRQ();
             return timer1.ReadLow();
-        case T1C_H & 0x0F:
+        case Register::T1C_H:
             return timer1.ReadHigh();
-        case T1L_L & 0x0F:
+        case Register::T1L_L:
             return timer1.ReadLatchLow();
-        case T1L_H & 0x0F:
+        case Register::T1L_H:
             return timer1.ReadLatchHigh();
-        case T2C_L & 0x0F:
+        case Register::T2C_L:
             ifr &= ~0x20;
             UpdateIRQ();
             return timer2.ReadLow();
-        case T2C_H & 0x0F:
+        case Register::T2C_H:
             return timer2.ReadHigh();
-        case VIA_SR & 0x0F:
+        case Register::SR:
             ifr &= ~0x04;
             {
                 Byte val = shiftRegister.Read();
@@ -108,15 +88,15 @@ Byte VIA::Read(Word address) {
                 UpdateIRQ();
                 return val;
             }
-        case ACR & 0x0F:
+        case Register::ACR:
             return acr;
-        case PCR & 0x0F:
+        case Register::PCR:
             return pcr;
-        case IFR & 0x0F:
+        case Register::IFR:
             return ifr;
-        case IER & 0x0F:
+        case Register::IER:
             return ier | 0x80;
-        case ORA_NH & 0x0F: {
+        case Register::ORA_NH: {
             Byte val = (ira & ~ddra) | (ora & ddra);
             if ((acr & 0x01) != 0 && ira_latch_full) {
                 val = ira_latched;
@@ -129,47 +109,47 @@ Byte VIA::Read(Word address) {
 }
 
 Byte VIA::ReadDirect(Word address) {
-    switch (address & 0x0F) {
-        case PORTB & 0x0F: {
+    switch (static_cast<Register>(address & 0x0FU)) {
+        case Register::ORB: {
             Byte val = irb;
             if ((acr & 0x02) != 0 && irb_latch_full) {
                 val = irb_latched;
             }
             return (val & ~ddrb) | (GetEffectiveORB() & ddrb);
         }
-        case PORTA & 0x0F:
-        case ORA_NH & 0x0F: {
+        case Register::ORA:
+        case Register::ORA_NH: {
             Byte val = (ira & ~ddra) | (ora & ddra);
             if ((acr & 0x01) != 0 && ira_latch_full) {
                 val = ira_latched;
             }
             return val;
         }
-        case DDRB & 0x0F:
+        case Register::DDRB:
             return ddrb;
-        case DDRA & 0x0F:
+        case Register::DDRA:
             return ddra;
-        case T1C_L & 0x0F:
+        case Register::T1C_L:
             return timer1.ReadLow();
-        case T1C_H & 0x0F:
+        case Register::T1C_H:
             return timer1.ReadHigh();
-        case T1L_L & 0x0F:
+        case Register::T1L_L:
             return timer1.ReadLatchLow();
-        case T1L_H & 0x0F:
+        case Register::T1L_H:
             return timer1.ReadLatchHigh();
-        case T2C_L & 0x0F:
+        case Register::T2C_L:
             return timer2.ReadLow();
-        case T2C_H & 0x0F:
+        case Register::T2C_H:
             return timer2.ReadHigh();
-        case VIA_SR & 0x0F:
+        case Register::SR:
             return shiftRegister.sr;
-        case ACR & 0x0F:
+        case Register::ACR:
             return acr;
-        case PCR & 0x0F:
+        case Register::PCR:
             return pcr;
-        case IFR & 0x0F:
+        case Register::IFR:
             return ifr;
-        case IER & 0x0F:
+        case Register::IER:
             return ier | 0x80;
         default:
             return 0;
@@ -177,8 +157,8 @@ Byte VIA::ReadDirect(Word address) {
 }
 
 void VIA::Write(Word address, Byte data) {
-    switch (address & 0x0F) {
-        case PORTB & 0x0F: {
+    switch (static_cast<Register>(address & 0x0FU)) {
+        case Register::ORB: {
             Byte old_pins = (irb & ~ddrb) | (GetEffectiveORB() & ddrb);
             orb = data;
             irb_latch_full = false;
@@ -186,44 +166,30 @@ void VIA::Write(Word address, Byte data) {
             if (port_b_callback && (old_pins != new_pins)) {
                 port_b_callback(new_pins);
             }
-            Byte cb2_mode = (pcr >> 5) & 0x07;
-            if (cb2_mode == 1 || cb2_mode == 3) {
-                ifr &= ~0x10;
-            } else {
-                ifr &= ~0x18;
-            }
+            const auto res = controlLines.OnPortBWrite(pcr);
+            ifr &= static_cast<Byte>(~res.ifrClearMask);
             UpdateIRQ();
             
-            if (cb2_mode == 4) {
-                UpdateCB2Output(false);
-            } else if (cb2_mode == 5) {
-                UpdateCB2Output(false);
+            if (res.pulsePending) {
                 slowFlags |= SLOW_CB2_PULSE;
                 UpdateAnyActive();
             }
             break;
         }
-        case PORTA & 0x0F: {
+        case Register::ORA: {
             ora = data;
             ira_latch_full = false;
-            Byte ca2_mode = (pcr >> 1) & 0x07;
-            if (ca2_mode == 1 || ca2_mode == 3) {
-                ifr &= ~0x02;
-            } else {
-                ifr &= ~0x03;
-            }
+            const auto res = controlLines.OnPortAWrite(pcr);
+            ifr &= static_cast<Byte>(~res.ifrClearMask);
             UpdateIRQ();
 
-            if (ca2_mode == 4) {
-                UpdateCA2Output(false);
-            } else if (ca2_mode == 5) {
-                UpdateCA2Output(false);
+            if (res.pulsePending) {
                 slowFlags |= SLOW_CA2_PULSE;
                 UpdateAnyActive();
             }
             break;
         }
-        case DDRB & 0x0F: {
+        case Register::DDRB: {
             Byte old_pins = (irb & ~ddrb) | (GetEffectiveORB() & ddrb);
             ddrb = data;
             Byte new_pins = (irb & ~ddrb) | (GetEffectiveORB() & ddrb);
@@ -232,13 +198,13 @@ void VIA::Write(Word address, Byte data) {
             }
             break;
         }
-        case DDRA & 0x0F:
+        case Register::DDRA:
             ddra = data;
             break;
-        case T1C_L & 0x0F:
+        case Register::T1C_L:
             timer1.WriteCounterLow(data);
             break;
-        case T1C_H & 0x0F:
+        case Register::T1C_H:
             timer1.WriteCounterHigh(data);
             ifr &= ~0x40;
             UpdateAnyActive();
@@ -249,30 +215,30 @@ void VIA::Write(Word address, Byte data) {
             }
             UpdateIRQ();
             break;
-        case T1L_L & 0x0F:
+        case Register::T1L_L:
             timer1.WriteLatchLow(data);
             break;
-        case T1L_H & 0x0F:
+        case Register::T1L_H:
             timer1.WriteLatchHigh(data);
             ifr &= ~0x40;
             UpdateIRQ();
             break;
-        case T2C_L & 0x0F:
+        case Register::T2C_L:
             timer2.WriteLow(data);
             break;
-        case T2C_H & 0x0F:
+        case Register::T2C_H:
             timer2.WriteHigh(data);
             ifr &= ~0x20;
             UpdateAnyActive();
             UpdateIRQ();
             break;
-        case VIA_SR & 0x0F:
+        case Register::SR:
             shiftRegister.Write(data);
             ifr &= ~0x04;
             UpdateAnyActive();
             UpdateIRQ();
             break;
-        case ACR & 0x0F: {
+        case Register::ACR: {
             Byte old_acr = acr;
             Byte old_pins = (irb & ~ddrb) | (GetEffectiveORB() & ddrb);
             acr = data;
@@ -290,22 +256,16 @@ void VIA::Write(Word address, Byte data) {
             }
             break;
         }
-        case PCR & 0x0F: {
+        case Register::PCR: {
             pcr = data;
-            Byte ca2_mode = (pcr >> 1) & 0x07;
-            if (ca2_mode == 6) UpdateCA2Output(false);
-            else if (ca2_mode == 7) UpdateCA2Output(true);
-
-            Byte cb2_mode = (pcr >> 5) & 0x07;
-            if (cb2_mode == 6) UpdateCB2Output(false);
-            else if (cb2_mode == 7) UpdateCB2Output(true);
+            controlLines.ApplyPCR(pcr);
             break;
         }
-        case IFR & 0x0F:
+        case Register::IFR:
             ifr &= ~(data & 0x7F);
             UpdateIRQ();
             break;
-        case IER & 0x0F:
+        case Register::IER:
             if ((data & 0x80) != 0) {
                 ier |= (data & 0x7F);
             } else {
@@ -314,7 +274,7 @@ void VIA::Write(Word address, Byte data) {
             ier &= 0x7F;
             UpdateIRQ();
             break;
-        case ORA_NH & 0x0F:
+        case Register::ORA_NH:
             ora = data;
             break;
         default:
@@ -350,26 +310,11 @@ void VIA::ClockSlow() {
 }
 
 void VIA::SetCA1(bool val) {
-    bool old_ca1 = ca1_in;
-    ca1_in = val;
-    bool active_edge = false;
-    if ((pcr & 0x01) == 0) {
-        if (old_ca1 && !val) {
-            active_edge = true;
-        }
-    } else {
-        if (!old_ca1 && val) {
-            active_edge = true;
-        }
-    }
-    if (active_edge) {
+    const auto res = controlLines.OnCA1(pcr, val);
+    if (res.activeEdge) {
         if ((acr & 0x01) != 0) {
             ira_latched = (ira & ~ddra) | (ora & ddra);
             ira_latch_full = true;
-        }
-        Byte ca2_mode = (pcr >> 1) & 0x07;
-        if (ca2_mode == 4) {
-            UpdateCA2Output(true);
         }
         ifr |= 0x02;
         UpdateIRQ();
@@ -377,21 +322,7 @@ void VIA::SetCA1(bool val) {
 }
 
 void VIA::SetCA2(bool val) {
-    bool old_ca2 = ca2_in;
-    ca2_in = val;
-    Byte ca2_mode = (pcr >> 1) & 0x07;
-    bool active_edge = false;
-    if (ca2_mode == 0 || ca2_mode == 1) {
-        if (old_ca2 && !val) {
-            active_edge = true;
-        }
-    } else if (ca2_mode == 2 || ca2_mode == 3) {
-        if (!old_ca2 && val) {
-            active_edge = true;
-        }
-    }
-
-    if (active_edge) {
+    if (controlLines.OnCA2(pcr, val)) {
         ifr |= 0x01;
         UpdateIRQ();
     }
@@ -419,35 +350,20 @@ void VIA::SetInputB(Byte val) {
 }
 
 void VIA::SetCB1(bool val) {
-    bool old_cb1 = cb1_in;
-    cb1_in = val;
-    bool active_edge = false;
-    if ((pcr & 0x10) == 0) {
-        if (old_cb1 && !val) {
-            active_edge = true;
-        }
-    } else {
-        if (!old_cb1 && val) {
-            active_edge = true;
-        }
-    }
-    if (active_edge) {
+    const auto res = controlLines.OnCB1(pcr, val);
+    if (res.activeEdge) {
         if ((acr & 0x02) != 0) {
             irb_latched = irb;
             irb_latch_full = true;
         }
-        Byte cb2_mode = (pcr >> 5) & 0x07;
-        if (cb2_mode == 4) {
-            UpdateCB2Output(true);  // CB1 edge restores handshake
-        }
         ifr |= 0x10;
         
         if (shiftRegister.sr_active) {
-            auto res = shiftRegister.ShiftExternalCB1(acr, cb2_in);
-            if (res.cb2Updated) {
-                UpdateCB2Output(res.cb2Out);
+            auto srRes = shiftRegister.ShiftExternalCB1(acr, controlLines.cb2_in);
+            if (srRes.cb2Updated) {
+                UpdateCB2Output(srRes.cb2Out);
             }
-            if (res.interruptTriggered) {
+            if (srRes.interruptTriggered) {
                 ifr |= 0x04;
                 UpdateAnyActive();
             }
@@ -457,20 +373,7 @@ void VIA::SetCB1(bool val) {
 }
 
 void VIA::SetCB2(bool val) {
-    bool old_cb2 = cb2_in;
-    cb2_in = val;
-    Byte cb2_mode = (pcr >> 5) & 0x07;
-    bool active_edge = false;
-    if (cb2_mode == 0 || cb2_mode == 1) {
-        if (old_cb2 && !val) {
-            active_edge = true;
-        }
-    } else if (cb2_mode == 2 || cb2_mode == 3) {
-        if (!old_cb2 && val) {
-            active_edge = true;
-        }
-    }
-    if (active_edge) {
+    if (controlLines.OnCB2(pcr, val)) {
         ifr |= 0x08;
         UpdateIRQ();
     }
@@ -497,10 +400,10 @@ bool VIA::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, timer1.t1_pb7_output);
     ISerializable::Serialize(out, ira);
     ISerializable::Serialize(out, irb);
-    ISerializable::Serialize(out, ca1_in);
-    ISerializable::Serialize(out, ca2_in);
-    ISerializable::Serialize(out, cb1_in);
-    ISerializable::Serialize(out, cb2_in);
+    ISerializable::Serialize(out, controlLines.ca1_in);
+    ISerializable::Serialize(out, controlLines.ca2_in);
+    ISerializable::Serialize(out, controlLines.cb1_in);
+    ISerializable::Serialize(out, controlLines.cb2_in);
     ISerializable::Serialize(out, shiftRegister.sr_cnt);
     ISerializable::Serialize(out, shiftRegister.sr_active);
     ISerializable::Serialize(out, shiftRegister.sr_out_cb2);
@@ -508,9 +411,9 @@ bool VIA::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, irb_latched);
     ISerializable::Serialize(out, ira_latch_full);
     ISerializable::Serialize(out, irb_latch_full);
-    ISerializable::Serialize(out, ca2_out);
-    ISerializable::Serialize(out, cb1_out);
-    ISerializable::Serialize(out, cb2_out);
+    ISerializable::Serialize(out, controlLines.ca2_out);
+    ISerializable::Serialize(out, controlLines.cb1_out);
+    ISerializable::Serialize(out, controlLines.cb2_out);
     const bool ca2_pulse_pending = (slowFlags & SLOW_CA2_PULSE) != 0;
     const bool cb1_pulse_pending = (slowFlags & SLOW_CB1_PULSE) != 0;
     const bool cb2_pulse_pending = (slowFlags & SLOW_CB2_PULSE) != 0;
@@ -541,10 +444,10 @@ bool VIA::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, timer1.t1_pb7_output);
     ISerializable::Deserialize(inStream, ira);
     ISerializable::Deserialize(inStream, irb);
-    ISerializable::Deserialize(inStream, ca1_in);
-    ISerializable::Deserialize(inStream, ca2_in);
-    ISerializable::Deserialize(inStream, cb1_in);
-    ISerializable::Deserialize(inStream, cb2_in);
+    ISerializable::Deserialize(inStream, controlLines.ca1_in);
+    ISerializable::Deserialize(inStream, controlLines.ca2_in);
+    ISerializable::Deserialize(inStream, controlLines.cb1_in);
+    ISerializable::Deserialize(inStream, controlLines.cb2_in);
     ISerializable::Deserialize(inStream, shiftRegister.sr_cnt);
     ISerializable::Deserialize(inStream, shiftRegister.sr_active);
     ISerializable::Deserialize(inStream, shiftRegister.sr_out_cb2);
@@ -552,9 +455,9 @@ bool VIA::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, irb_latched);
     ISerializable::Deserialize(inStream, ira_latch_full);
     ISerializable::Deserialize(inStream, irb_latch_full);
-    ISerializable::Deserialize(inStream, ca2_out);
-    ISerializable::Deserialize(inStream, cb1_out);
-    ISerializable::Deserialize(inStream, cb2_out);
+    ISerializable::Deserialize(inStream, controlLines.ca2_out);
+    ISerializable::Deserialize(inStream, controlLines.cb1_out);
+    ISerializable::Deserialize(inStream, controlLines.cb2_out);
     bool ca2_pulse_pending = false;
     bool cb1_pulse_pending = false;
     bool cb2_pulse_pending = false;

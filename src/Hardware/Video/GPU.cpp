@@ -6,9 +6,7 @@
 namespace Hardware {
 
 void GPU::PublishTripleBufferSnapshot() noexcept {
-    std::memcpy(tripleBuffers[backSlot].data(), vram.data(), sizeof(VRAMBuffer));
-    backSlot = readySlot.exchange(backSlot, std::memory_order_acq_rel);
-    vramVersion.fetch_add(1U, std::memory_order_release);
+    frameBuffer.Publish(vram);
 }
 
 void GPU::PublishFrameIfDirty() noexcept {
@@ -16,19 +14,11 @@ void GPU::PublishFrameIfDirty() noexcept {
         PublishTripleBufferSnapshot();
         vramDirtyLocal = false;
     }
-    const uint32_t packed = (static_cast<uint32_t>(rasterTiming.IsInBlankingInterval() ? 1U : 0U) << 16U) |
-                            ((static_cast<uint32_t>(rasterTiming.pixelY) & 0xFFU) << 8U) |
-                            (rasterTiming.GetPixelX() & 0xFFU);
-    beamSnapshot.store(packed, std::memory_order_relaxed);
+    beamSnapshot.store(rasterTiming.PackBeamSnapshot(), std::memory_order_relaxed);
 }
 
 const GPU::VRAMBuffer& GPU::AcquireLatestFrame() const noexcept {
-    const uint32_t currentVersion = vramVersion.load(std::memory_order_acquire);
-    if (currentVersion != lastAcquiredVersion) {
-        frontSlot = readySlot.exchange(frontSlot, std::memory_order_acq_rel);
-        lastAcquiredVersion = currentVersion;
-    }
-    return tripleBuffers[frontSlot];
+    return frameBuffer.AcquireLatest();
 }
 
 GPU::BeamSnapshot GPU::GetBeamSnapshot() const noexcept {
@@ -41,7 +31,7 @@ GPU::BeamSnapshot GPU::GetBeamSnapshot() const noexcept {
 }
 
 bool GPU::ConsumeVRAMDirty() const noexcept {
-    const uint32_t currentVersion = vramVersion.load(std::memory_order_acquire);
+    const uint32_t currentVersion = frameBuffer.GetVersion();
     const bool dirty = vramDirtyLocal || (currentVersion != lastConsumedVersion);
     vramDirtyLocal = false;
     lastConsumedVersion = currentVersion;
@@ -73,34 +63,16 @@ void GPU::LoadVRAM(std::span<const uint8_t> data) noexcept {
 
 bool GPU::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, vram);
-    const uint32_t pixelX = rasterTiming.GetPixelX();
-    const uint32_t pixelY = rasterTiming.pixelY;
-    const uint32_t ticks = rasterTiming.ticksToNextEvent;
-    ISerializable::Serialize(out, pixelX);
-    ISerializable::Serialize(out, pixelY);
-    ISerializable::Serialize(out, rasterTiming.isBlanking);
-    ISerializable::Serialize(out, rasterTiming.isYDrawing);
-    ISerializable::Serialize(out, ticks);
-    return out.good();
+    return rasterTiming.SaveState(out);
 }
 
 bool GPU::LoadState(std::istream& inputStream) {
     ISerializable::Deserialize(inputStream, vram);
-    uint32_t pixelX = 0;
-    uint32_t pixelY = 0;
-    uint32_t ticks = 0;
-    ISerializable::Deserialize(inputStream, pixelX);
-    ISerializable::Deserialize(inputStream, pixelY);
-    ISerializable::Deserialize(inputStream, rasterTiming.isBlanking);
-    ISerializable::Deserialize(inputStream, rasterTiming.isYDrawing);
-    ISerializable::Deserialize(inputStream, ticks);
-    rasterTiming.pixelY = static_cast<uint8_t>(pixelY);
-    rasterTiming.ticksToNextEvent = static_cast<uint8_t>(ticks);
+    if (!rasterTiming.LoadState(inputStream)) {
+        return false;
+    }
     PublishTripleBufferSnapshot();
-    const uint32_t packed = (static_cast<uint32_t>(rasterTiming.IsInBlankingInterval() ? 1U : 0U) << 16U) |
-                            ((static_cast<uint32_t>(rasterTiming.pixelY) & 0xFFU) << 8U) |
-                            (rasterTiming.GetPixelX() & 0xFFU);
-    beamSnapshot.store(packed, std::memory_order_relaxed);
+    beamSnapshot.store(rasterTiming.PackBeamSnapshot(), std::memory_order_relaxed);
     vramDirtyLocal = true;
     return inputStream.good();
 }

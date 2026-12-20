@@ -1,5 +1,5 @@
 #include "Hardware/Comm/ESP8266/ATSocketManager.h"
-#include "Hardware/Comm/ESP8266/ESP8266.h"
+#include "Hardware/Comm/ESP8266/IESPModemSink.h"
 #include "Hardware/Comm/ESP8266/ATHttpClient.h"
 
 #include <algorithm>
@@ -9,7 +9,7 @@
 
 namespace Hardware {
 
-ATSocketManager::ATSocketManager(ESP8266& espRef) : esp(espRef) {}
+ATSocketManager::ATSocketManager(IESPModemSink& espRef) : esp(espRef) {}
 
 ATSocketManager::~ATSocketManager() {
     Reset();
@@ -136,8 +136,11 @@ void ATSocketManager::ConnectUDP(int linkId, std::string_view host, int port, in
     }
 }
 
-#ifndef TARGET_WASM
 void ATSocketManager::ConnectSSL(int linkId, std::string_view host, int port) {
+    if (!ATHttpClient::SupportsTLS()) {
+        esp.EnqueueResponse("\r\nSSL/HTTPS not supported in WASM\r\nERROR\r\n");
+        return;
+    }
     if (linkId < 0 || linkId >= kMaxConnections) {
         esp.EnqueueResponse("\r\nID ERROR\r\nERROR\r\n");
         return;
@@ -166,7 +169,6 @@ void ATSocketManager::ConnectSSL(int linkId, std::string_view host, int port) {
         esp.EnqueueResponse("CONNECT\r\n\r\nOK\r\n");
     }
 }
-#endif
 
 void ATSocketManager::DisconnectLink(int linkId) {
     if (linkId >= 0 && linkId < kMaxConnections) {
@@ -186,31 +188,31 @@ void ATSocketManager::SendDataOnLink(int linkId, std::string_view data) {
     }
     auto& conn = connections.at(linkId);
 
-#ifndef TARGET_WASM
-    bool isHttpsLink = false;
-    std::string httpsHost;
-    int httpsPort = 0;
-    {
-        std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-        if (!conn.active.load(std::memory_order_acquire)) {
+    if (ATHttpClient::SupportsTLS()) {
+        bool isHttpsLink = false;
+        std::string httpsHost;
+        int httpsPort = 0;
+        {
+            std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
+            if (!conn.active.load(std::memory_order_acquire)) {
+                return;
+            }
+            if (conn.isHttps) {
+                isHttpsLink = true;
+                httpsHost = conn.remoteHost;
+                httpsPort = conn.remotePort;
+            }
+        }
+
+        if (isHttpsLink && (data.starts_with("GET ") || data.starts_with("POST ") || data.starts_with("HEAD ") ||
+                            data.starts_with("PUT ") || data.starts_with("DELETE ") || data.starts_with("PATCH "))) {
+            if (httpClient) {
+                // Call outside conn.rxThreadMutex so joining a previous httpsThread cannot deadlock with DisconnectLink.
+                httpClient->StartHttpsRequest(linkId, httpsHost, httpsPort, data);
+            }
             return;
         }
-        if (conn.isHttps) {
-            isHttpsLink = true;
-            httpsHost = conn.remoteHost;
-            httpsPort = conn.remotePort;
-        }
     }
-
-    if (isHttpsLink && (data.starts_with("GET ") || data.starts_with("POST ") || data.starts_with("HEAD ") ||
-                        data.starts_with("PUT ") || data.starts_with("DELETE ") || data.starts_with("PATCH "))) {
-        if (httpClient) {
-            // Call outside conn.rxThreadMutex so joining a previous httpsThread cannot deadlock with DisconnectLink.
-            httpClient->StartHttpsRequest(linkId, httpsHost, httpsPort, data);
-        }
-        return;
-    }
-#endif
 
     if (!esp.IsSnifferPaused()) {
         esp.RecordTraffic(TrafficDirection::NetTX, TrafficChannel::DataPayload, linkId,
@@ -242,7 +244,7 @@ void ATSocketManager::SendDataOnLink(int linkId, std::string_view data) {
 
 void ATSocketManager::RxLoopTCP(int linkId) {
     auto& conn = connections.at(linkId);
-    std::array<Byte, 1024> buffer{};
+    std::array<char, 1024> buffer{};
 
     while (conn.active.load(std::memory_order_acquire)) {
         while (conn.active.load(std::memory_order_acquire)) {
@@ -265,7 +267,7 @@ void ATSocketManager::RxLoopTCP(int linkId) {
         }
 
         if (numBytes > 0) {
-            esp.EnqueueIPD(linkId, reinterpret_cast<const char*>(buffer.data()), numBytes);
+            esp.EnqueueIPD(linkId, buffer.data(), numBytes);
         }
 
         if (rxErrCode) {
@@ -282,7 +284,7 @@ void ATSocketManager::RxLoopTCP(int linkId) {
 
 void ATSocketManager::RxLoopUDP(int linkId) {
     auto& conn = connections.at(linkId);
-    std::array<Byte, 1024> buffer{};
+    std::array<char, 1024> buffer{};
 
     while (conn.active.load(std::memory_order_acquire)) {
         while (conn.active.load(std::memory_order_acquire)) {
@@ -319,7 +321,7 @@ void ATSocketManager::RxLoopUDP(int linkId) {
         }
 
         if (numBytes > 0) {
-            esp.EnqueueIPD(linkId, reinterpret_cast<const char*>(buffer.data()), numBytes);
+            esp.EnqueueIPD(linkId, buffer.data(), numBytes);
         }
     }
 }

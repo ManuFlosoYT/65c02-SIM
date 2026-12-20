@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "Hardware/Core/ISerializable.h"
+
 namespace Hardware {
 
 struct RasterTimingGenerator {
@@ -59,6 +61,38 @@ struct RasterTimingGenerator {
 
     constexpr void SkipDrawingCycles(uint32_t cycles) noexcept {
         ticksToNextEvent = static_cast<uint8_t>(ticksToNextEvent - cycles);
+    }
+
+    [[nodiscard]] constexpr uint32_t PackBeamSnapshot() const noexcept {
+        return (static_cast<uint32_t>(IsInBlankingInterval() ? 1U : 0U) << 16U) |
+               ((static_cast<uint32_t>(pixelY) & 0xFFU) << 8U) |
+               (GetPixelX() & 0xFFU);
+    }
+
+    bool SaveState(std::ostream& out) const {
+        const uint32_t pixelX = GetPixelX();
+        const uint32_t pixelYVal = pixelY;
+        const uint32_t ticks = ticksToNextEvent;
+        ISerializable::Serialize(out, pixelX);
+        ISerializable::Serialize(out, pixelYVal);
+        ISerializable::Serialize(out, isBlanking);
+        ISerializable::Serialize(out, isYDrawing);
+        ISerializable::Serialize(out, ticks);
+        return out.good();
+    }
+
+    bool LoadState(std::istream& inputStream) {
+        uint32_t pixelX = 0;
+        uint32_t pixelYVal = 0;
+        uint32_t ticks = 0;
+        ISerializable::Deserialize(inputStream, pixelX);
+        ISerializable::Deserialize(inputStream, pixelYVal);
+        ISerializable::Deserialize(inputStream, isBlanking);
+        ISerializable::Deserialize(inputStream, isYDrawing);
+        ISerializable::Deserialize(inputStream, ticks);
+        pixelY = static_cast<uint8_t>(pixelYVal);
+        ticksToNextEvent = static_cast<uint8_t>(ticks);
+        return inputStream.good();
     }
 };
 

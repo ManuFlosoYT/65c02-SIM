@@ -116,8 +116,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, std::string_view type, s
                 fileObj.size = ParseUIntDef(val);
             }
         });
-        const unsigned int id = fileObj.id;
-        table.files.insert_or_assign(id, std::move(fileObj));
+        table.AddFile(std::move(fileObj));
     } else if (type == "sym") {
         DbgSym symObj;
         ForEachAttribute(attrString, [&symObj](std::string_view key, std::string_view val) {
@@ -139,8 +138,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, std::string_view type, s
                 symObj.segId = ParseIntDef(val);
             }
         });
-        const unsigned int id = symObj.id;
-        table.syms.insert_or_assign(id, std::move(symObj));
+        table.AddSym(std::move(symObj));
     } else if (type == "span") {
         DbgSpan spanObj;
         ForEachAttribute(attrString, [&spanObj](std::string_view key, std::string_view val) {
@@ -154,7 +152,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, std::string_view type, s
                 spanObj.size = ParseUIntDef(val);
             }
         });
-        table.spans.insert_or_assign(spanObj.id, spanObj);
+        table.AddSpan(spanObj);
     } else if (type == "line") {
         DbgLine lineObj;
         ForEachAttribute(attrString, [&lineObj](std::string_view key, std::string_view val) {
@@ -168,8 +166,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, std::string_view type, s
                 ParseSpanIds(val, lineObj.spanIds);
             }
         });
-        const unsigned int id = lineObj.id;
-        table.lines.insert_or_assign(id, std::move(lineObj));
+        table.AddLine(std::move(lineObj));
     } else if (type == "seg") {
         DbgSeg segObj;
         ForEachAttribute(attrString, [&segObj](std::string_view key, std::string_view val) {
@@ -187,8 +184,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, std::string_view type, s
                 segObj.type.assign(val);
             }
         });
-        const unsigned int id = segObj.id;
-        table.segs.insert_or_assign(id, std::move(segObj));
+        table.AddSeg(std::move(segObj));
     }
 }
 
@@ -198,8 +194,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, const std::string& type,
         fileObj.id = ParseUIntDef(attrs["id"]);
         fileObj.name = std::move(attrs["name"]);
         fileObj.size = ParseUIntDef(attrs["size"]);
-        const unsigned int id = fileObj.id;
-        table.files.insert_or_assign(id, std::move(fileObj));
+        table.AddFile(std::move(fileObj));
     } else if (type == "sym") {
         DbgSym symObj;
         symObj.id = ParseUIntDef(attrs["id"]);
@@ -210,15 +205,14 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, const std::string& type,
         symObj.defLineId = ParseIntDef(attrs["def"]);
         symObj.val = ParseIntDef(attrs["val"]);
         symObj.segId = ParseIntDef(attrs["seg"]);
-        const unsigned int id = symObj.id;
-        table.syms.insert_or_assign(id, std::move(symObj));
+        table.AddSym(std::move(symObj));
     } else if (type == "span") {
         DbgSpan spanObj;
         spanObj.id = ParseUIntDef(attrs["id"]);
         spanObj.segId = ParseUIntDef(attrs["seg"]);
         spanObj.start = ParseUIntDef(attrs["start"]);
         spanObj.size = ParseUIntDef(attrs["size"]);
-        table.spans.insert_or_assign(spanObj.id, spanObj);
+        table.AddSpan(spanObj);
     } else if (type == "line") {
         DbgLine lineObj;
         lineObj.id = ParseUIntDef(attrs["id"]);
@@ -229,8 +223,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, const std::string& type,
         if (!spanStr.empty()) {
             ParseSpanIds(spanStr, lineObj.spanIds);
         }
-        const unsigned int id = lineObj.id;
-        table.lines.insert_or_assign(id, std::move(lineObj));
+        table.AddLine(std::move(lineObj));
     } else if (type == "seg") {
         DbgSeg segObj;
         segObj.id = ParseUIntDef(attrs["id"]);
@@ -239,8 +232,7 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, const std::string& type,
         segObj.size = ParseUIntDef(attrs["size"]);
         segObj.addrsize = std::move(attrs["addrsize"]);
         segObj.type = std::move(attrs["type"]);
-        const unsigned int id = segObj.id;
-        table.segs.insert_or_assign(id, std::move(segObj));
+        table.AddSeg(std::move(segObj));
     }
 }
 
@@ -279,31 +271,8 @@ bool DbgFormatParser::ParseFile(const std::string& path, SymbolTable& table) {
         ProcessRecord(table, type, attrsView);
     }
 
-    table.addrToSymId.reserve(table.syms.size());
-    table.nameToSymId.reserve(table.syms.size());
-    for (const auto& [symId, sym] : table.syms) {
-        if (sym.val >= 0 && !sym.name.empty() && sym.name[0] != '@') {
-            table.addrToSymId[static_cast<uint16_t>(sym.val)] = symId;
-        }
-        if (!sym.name.empty()) {
-            table.nameToSymId[sym.name] = symId;
-        }
-    }
-
-    for (const auto& [lineId, dbgLine] : table.lines) {
-        for (unsigned int spanId : dbgLine.spanIds) {
-            auto itSpan = table.spans.find(spanId);
-            if (itSpan != table.spans.end()) {
-                auto itSeg = table.segs.find(itSpan->second.segId);
-                if (itSeg != table.segs.end()) {
-                    auto absAddr = static_cast<uint16_t>(itSeg->second.start + itSpan->second.start);
-                    table.addrToLineId[absAddr] = lineId;
-                }
-            }
-        }
-    }
-
-    table.loaded = true;
+    table.RebuildIndicesFromParsed();
+    table.MarkLoaded(true);
     return true;
 }
 

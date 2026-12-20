@@ -1,25 +1,23 @@
 #include "Hardware/Comm/ESP8266/ATHttpClient.h"
-#include "Hardware/Comm/ESP8266/ESP8266.h"
+#include "Hardware/Comm/ESP8266/ATSocketManager.h"
+#include "Hardware/Comm/ESP8266/IESPModemSink.h"
 
 #include <algorithm>
 #include <chrono>
 #include <sstream>
 #include <thread>
 
-#ifndef TARGET_WASM
 #include <httplib.h>
-#endif
 
 namespace Hardware {
 
-ATHttpClient::ATHttpClient(ESP8266& espRef) : esp(espRef) {}
+ATHttpClient::ATHttpClient(IESPModemSink& espRef) : esp(espRef) {}
 
 ATHttpClient::~ATHttpClient() {
     Reset();
 }
 
 void ATHttpClient::Reset() {
-#ifndef TARGET_WASM
     cancelRequested.store(true, std::memory_order_release);
     if (httpClientThread.joinable()) {
         httpClientThread.join();
@@ -28,10 +26,12 @@ void ATHttpClient::Reset() {
         httpsThread.join();
     }
     cancelRequested.store(false, std::memory_order_release);
-#endif
 }
 
-#ifndef TARGET_WASM
+bool ATHttpClient::SupportsTLS() noexcept {
+    return true;
+}
+
 bool ATHttpClient::ParseUrlComponents(const std::string& url, std::string& scheme, std::string& host, int& port,
                                       std::string& path) {
     size_t schemeEnd = url.find("://");
@@ -174,11 +174,11 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
             for (size_t offset = 0; offset < responseData.size(); offset += kChunkSize) {
                 size_t len = std::min(kChunkSize, responseData.size() - offset);
                 while (!cancelRequested.load(std::memory_order_acquire) && esp.IsRxBufferFull() &&
-                       esp.GetNetworkLoop().IsConnectionActive(linkId)) {
+                       socketManager && socketManager->IsConnectionActive(linkId)) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
                 if (cancelRequested.load(std::memory_order_acquire) ||
-                    !esp.GetNetworkLoop().IsConnectionActive(linkId)) {
+                    !socketManager || !socketManager->IsConnectionActive(linkId)) {
                     break;
                 }
                 esp.EnqueueIPD(linkId, responseData.data() + offset, len);
@@ -199,8 +199,9 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
         std::string failResp = "HTTP/1.1 500 Internal Server Error\r\n\r\n" + errStr;
         esp.EnqueueIPD(linkId, failResp.data(), failResp.size());
     }
-    if (!cancelRequested.load(std::memory_order_acquire) && esp.GetNetworkLoop().IsConnectionActive(linkId)) {
-        esp.GetNetworkLoop().DisconnectLink(linkId);
+    if (!cancelRequested.load(std::memory_order_acquire) && socketManager &&
+        socketManager->IsConnectionActive(linkId)) {
+        socketManager->DisconnectLink(linkId);
         esp.EnqueueLinkClosedResponse(linkId);
     }
 }
@@ -310,6 +311,5 @@ void ATHttpClient::PerformHttpClientRequest(int opt, int contentType, std::strin
         esp.EnqueueResponse("\r\nERROR\r\n");
     }
 }
-#endif
 
 }  // namespace Hardware

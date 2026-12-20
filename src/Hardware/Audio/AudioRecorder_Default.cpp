@@ -1,8 +1,8 @@
-#ifndef TARGET_WASM
 #include "Hardware/Audio/AudioRecorder.h"
 #include "Hardware/Core/Logger.h"
 
 #include <algorithm>
+#include <bit>
 #include <iostream>
 #include <span>
 
@@ -65,7 +65,7 @@ bool AudioRecorder::Start(const std::string& filename, int sampleRate) {
     header.blockAlign = align;
     header.bitsPerSample = bits;
 
-    outFile.write(reinterpret_cast<const char*>(&header), sizeof(header));
+    outFile.write(std::bit_cast<const char*>(&header), sizeof(header));
     if (!outFile) {
         outFile.close();
         return false;
@@ -92,9 +92,9 @@ void AudioRecorder::Stop() {
     if (outFile.is_open()) {
         const uint32_t fileSize = totalDataBytes + 36;
         outFile.seekp(4);
-        outFile.write(reinterpret_cast<const char*>(&fileSize), sizeof(fileSize));
+        outFile.write(std::bit_cast<const char*>(&fileSize), sizeof(fileSize));
         outFile.seekp(40);
-        outFile.write(reinterpret_cast<const char*>(&totalDataBytes), sizeof(totalDataBytes));
+        outFile.write(std::bit_cast<const char*>(&totalDataBytes), sizeof(totalDataBytes));
         outFile.close();
     }
 
@@ -134,7 +134,7 @@ void AudioRecorder::WorkerThread() {
         if (audioQueue.pop(chunk)) {
             if (chunk.count > 0 && outFile.is_open()) {
                 const auto bytes = static_cast<std::streamsize>(chunk.count * sizeof(int16_t));
-                outFile.write(reinterpret_cast<const char*>(chunk.data.data()), bytes);
+                outFile.write(std::bit_cast<const char*>(chunk.data.data()), bytes);
                 totalDataBytes += static_cast<uint32_t>(bytes);
             }
             continue;
@@ -147,5 +147,3 @@ void AudioRecorder::WorkerThread() {
 }
 
 }  // namespace Hardware
-#endif
-

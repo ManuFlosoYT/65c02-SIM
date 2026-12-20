@@ -5,14 +5,14 @@
 
 namespace Hardware {
 
-bool Oscillator::SaveState(std::ostream& out) const {
+bool Oscillator::SaveState(std::ostream& out, uint64_t dormantElapsed) const {
     Hardware::ISerializable::Serialize(out, accumulator);
     Hardware::ISerializable::Serialize(out, frequency);
     Hardware::ISerializable::Serialize(out, pulseWidth);
     Hardware::ISerializable::Serialize(out, control);
     Hardware::ISerializable::Serialize(out, noiseShift);
     Hardware::ISerializable::Serialize(out, oscOutput);
-    env.SaveState(out);
+    env.SaveState(out, dormantElapsed);
     return out.good();
 }
 

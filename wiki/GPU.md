@@ -5,6 +5,7 @@
 - Implementation: [`src/Hardware/Video/GPU.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/GPU.cpp)
 - Raster Timing: [`src/Hardware/Video/RasterTimingGenerator.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/RasterTimingGenerator.h)
 - microDOS Subclass: [`src/Hardware/Video/MicroDosGPU.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/MicroDosGPU.h) / [`src/Hardware/Video/MicroDosGPU.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/MicroDosGPU.cpp)
+- Mouse Blanking Arbiter: [`src/Hardware/Video/MouseBlankingArbiter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/MouseBlankingArbiter.h)
 - PS/2 Mouse Controller: [`src/Hardware/Comm/PS2MouseController.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/PS2MouseController.h)
 - Character LCD: [`src/Hardware/Video/LCD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.h) / [`src/Hardware/Video/LCD.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.cpp) / [`src/Hardware/Video/HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h)
 - Asset Tools: [`tools/gpu/image-to-bin.py`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/gpu/image-to-bin.py), [`tools/gpu/64-color.act`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/tools/gpu/64-color.act)
@@ -152,6 +153,7 @@ The conversion script automatically scales the input image to $100 \times 75$ pi
 2. **Horizontal Blanking (H-Blank):** When `ticksToNextEvent` hits `0` at $X = 100$, `isBlanking` asserts `true` and reloads `ticksToNextEvent` with `32` (`DISPLAY_WIDTH - VRAM_WIDTH`). On the next `0`, `pixelY` increments.
 3. **Vertical Blanking (V-Blank):** When `pixelY` advances to `VRAM_HEIGHT_DRAWABLE_BY_CPU` (row 64), `isYDrawing` becomes `false` and `isBlanking` remains `true` continuously across `ticksToNextEvent = 132` (`DISPLAY_WIDTH`) for lines 64 through 77.
 4. **Frame Retrace:** When `pixelY` reaches `DISPLAY_HEIGHT` (line 78), `pixelY` resets to `0`, `isYDrawing` becomes `true`, and active drawing resumes.
+5. **Delegated Serialization:** `RasterTimingGenerator` owns its own `SaveState()` / `LoadState()` methods (serializing `pixelX`, `pixelY`, `isBlanking`, `isYDrawing`, and `ticksToNextEvent`), invoked directly by `GPU`.
 
 ### 5.2 CPU Wait States (`BlocksCPU()`)
 
@@ -189,13 +191,13 @@ The emulator includes a slow-motion beam debug mode (`rasterBeamSlowMotion`). Wh
 
 ## 6. Cache-Line Isolation, Triple Buffering & Rendering Pipeline
 
-To sustain 60+ FPS with zero bus-write atomic overhead or host/emulator tearing, `GPU` isolates emulation-thread and UI-thread state across cache lines (`alignas(64)`) and publishes frames through a **lock-free triple-buffered `VRAMBuffer`**:
+To sustain 60+ FPS with zero bus-write atomic overhead or host/emulator tearing, `GPU` isolates emulation-thread and UI-thread state across cache lines (`alignas(64)`) and publishes frames through the reusable lock-free [`Hardware::TripleBuffer<VRAMBuffer>`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/TripleBuffer.h) (`frameBuffer`):
 
 - **Emulation-Thread Write Fast Path:** `GPU::Write()` sets a non-atomic thread-local `vramDirtyLocal = true` flag—avoiding cross-core cache-line bouncing on pixel writes.
-- **Triple-Buffer Slots (`tripleBuffers[3]`):**
-  - `backSlot` (`alignas(64)`): Producer-owned buffer filled by `PublishFrameIfDirty()` via `std::memcpy` when `vramDirtyLocal` is set, then swapped into `readySlot` (`std::atomic<uint8_t>`) while incrementing `vramVersion` (`std::atomic<uint32_t>`).
-  - `readySlot`, `vramVersion`, `beamSnapshot` (`alignas(64)`): Shared atomic handoff words (`beamSnapshot` packs `pixelX`, `pixelY`, and `isBlanking` into 32 bits for lock-free reads via `GetBeamSnapshot()`).
-  - `frontSlot`, `lastAcquiredVersion`, `lastConsumedVersion` (`alignas(64)`): Consumer-owned state; `AcquireLatestFrame()` swaps `frontSlot` with `readySlot` only when `GetVRAMVersion()` has advanced.
+- **Triple-Buffer Publication (`TripleBuffer<VRAMBuffer>`):**
+  - `PublishFrameIfDirty()` calls `frameBuffer.Publish(vram)` when `vramDirtyLocal` is set, copying into the producer-owned `backSlot`, swapping it with `readySlot` (`std::atomic<uint8_t>`), and incrementing `version` (`std::atomic<uint32_t>`).
+  - `beamSnapshot` (`alignas(64) std::atomic<uint32_t>`) packs `pixelX`, `pixelY`, and `isBlanking` via `RasterTimingGenerator::PackBeamSnapshot()` for lock-free reads via `GetBeamSnapshot()`.
+  - `AcquireLatestFrame()` delegates to `frameBuffer.AcquireLatest()`, swapping consumer-owned `frontSlot` with `readySlot` only when `GetVRAMVersion()` has advanced.
 
 At the beginning of each host frame, the GUI polls `GetVRAMVersion()` / `ConsumeVRAMDirty()`. If unchanged, OpenGL texture re-upload is skipped entirely; otherwise `AcquireLatestFrame()` retrieves the latest consistent `VRAMBuffer`, converts the 64-color bytes into 24-bit RGB ($100 \times 75 \times 3$ bytes), and streams it via `glTexSubImage2D`.
 
@@ -218,19 +220,21 @@ Depending on the bus mapping:
 
 Software can poll mouse coordinates directly from memory without requiring an interrupt service routine!
 
-### 7.1 Lock-Free Mouse Synchronization & Clock Fast Path
+### 7.1 `MouseBlankingArbiter`, Lock-Free Sync & Delegated Serialization
 
+`MicroDosGPU` delegates mouse state, host handoff, and blanking-interval burst writes to [`MouseBlankingArbiter`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/MouseBlankingArbiter.h):
 - **Packed Atomic Handoff (`hostMousePacked`):** Host mouse coordinates and button state are packed into a single `alignas(64) std::atomic<uint32_t> hostMousePacked` (bits `[7:0]` = X, `[15:8]` = Y, `[18:16]` = buttons, `[31:24]` = non-zero wrap-around sequence counter) by `UpdateHostMouse()`. This guarantees tear-free cross-thread updates and eliminates per-cycle `LOCK XCHG` atomic exchanges.
-- **Inline Fast Path (`MicroDosGPU::Clock`):** Calls `GPU::Clock()` and checks a single `[[unlikely]]` guard (`!mouse.IsStreamMode() || hostMousePacked != lastAppliedMousePacked || mouse.IsDirty() || burstStep != 0 || !fpgaRw`). During idle steady-state cycles, mouse simulation and burst state are skipped completely; only active mouse events enter `[[gnu::noinline, gnu::cold]] ClockMouseSlowPath()`.
+- **Inline Fast Path (`MicroDosGPU::Clock`):** Calls `GPU::Clock()` and checks `mouseArbiter.NeedsClock()` (`[[unlikely]]` guard covering `!mouse.IsStreamMode()`, `hostMousePacked != lastAppliedMousePacked`, `mouse.IsDirty()`, `burstStep != 0`, or `!fpgaRw`). During idle steady-state cycles, mouse simulation and burst state are skipped completely; only active mouse events enter `[[gnu::noinline, gnu::cold]] ClockMouseSlowPath()`, which invokes `mouseArbiter.ClockSlow(...)`.
+- **Delegated Serialization:** `MouseBlankingArbiter::SaveState()` / `LoadState()` serialize burst/FPGA state and delegate PS/2 link/packet/coordinate persistence directly to `PS2MouseController::SaveState()` / `LoadState()`.
 
 ---
 
 ## 8. Character LCD Snapshot Synchronization (`LCD`)
 
-The 16×2 HD44780 character LCD ([`LCD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.h), clocked via `VIA` Port B through [`HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h)) publishes display updates to the GUI thread using a **lock-free seqlock**:
-- `publishedSnapshot` stores an `LCDSnapshot` (`screen`, `cursorX`, `cursorY`, `displayOn`, `cursorOn`, `initialized`), guarded by `alignas(64) std::atomic<uint32_t> snapshotSeq`.
-- Whenever `Update()` or `Reset()` mutates display state, `PublishSnapshot()` brackets the copy with odd/even `snapshotSeq` increments.
-- The UI thread calls `LCD::GetSnapshot()` to obtain a consistent, tear-free `LCDSnapshot` without mutex contention.
+The 16×2 HD44780 character LCD ([`LCD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.h), clocked via `VIA` Port B through [`HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h)) publishes display updates to the GUI thread using the shared [`Hardware::Seqlock`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Seqlock.h) (`snapshotLock`):
+- `publishedSnapshot` stores an `LCDSnapshot` (`screen`, `cursorX`, `cursorY`, `displayOn`, `cursorOn`, `initialized`), written via `snapshotLock.Write(...)`.
+- Whenever `Update()` or `Reset()` mutates display state, `PublishSnapshot()` publishes a consistent snapshot without mutex contention.
+- The UI thread calls `LCD::GetSnapshot()` (backed by `snapshotLock.Read(...)`) to obtain a tear-free `LCDSnapshot`.
 
 ---
 

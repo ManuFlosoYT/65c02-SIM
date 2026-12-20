@@ -77,36 +77,31 @@ namespace Hardware::Instructions {
 template <bool Debug>
 inline void TAX::Execute(CPU& cpu, Bus& bus) {
     cpu.X = cpu.A;
-    cpu.Z = (cpu.X == 0);
-    cpu.N = cpu.X >> 7;
+    cpu.UpdateZN(cpu.X);
 }
 
 template <bool Debug>
 inline void TAY::Execute(CPU& cpu, Bus& bus) {
     cpu.Y = cpu.A;
-    cpu.Z = (cpu.Y == 0);
-    cpu.N = cpu.Y >> 7;
+    cpu.UpdateZN(cpu.Y);
 }
 
 template <bool Debug>
 inline void TXA::Execute(CPU& cpu, Bus& bus) {
     cpu.A = cpu.X;
-    cpu.Z = (cpu.A == 0);
-    cpu.N = cpu.A >> 7;
+    cpu.UpdateZN(cpu.A);
 }
 
 template <bool Debug>
 inline void TYA::Execute(CPU& cpu, Bus& bus) {
     cpu.A = cpu.Y;
-    cpu.Z = (cpu.A == 0);
-    cpu.N = cpu.A >> 7;
+    cpu.UpdateZN(cpu.A);
 }
 
 template <bool Debug>
 inline void TSX::Execute(CPU& cpu, Bus& bus) {
     cpu.X = static_cast<Byte>(cpu.SP);
-    cpu.Z = (cpu.X == 0);
-    cpu.N = cpu.X >> 7;
+    cpu.UpdateZN(cpu.X);
 }
 
 template <bool Debug>
@@ -117,29 +112,25 @@ inline void TXS::Execute(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void INX::Execute(CPU& cpu, Bus& bus) {
     cpu.X++;
-    cpu.Z = (cpu.X == 0);
-    cpu.N = cpu.X >> 7;
+    cpu.UpdateZN(cpu.X);
 }
 
 template <bool Debug>
 inline void INY::Execute(CPU& cpu, Bus& bus) {
     cpu.Y++;
-    cpu.Z = (cpu.Y == 0);
-    cpu.N = cpu.Y >> 7;
+    cpu.UpdateZN(cpu.Y);
 }
 
 template <bool Debug>
 inline void DEX::Execute(CPU& cpu, Bus& bus) {
     cpu.X--;
-    cpu.Z = (cpu.X == 0);
-    cpu.N = cpu.X >> 7;
+    cpu.UpdateZN(cpu.X);
 }
 
 template <bool Debug>
 inline void DEY::Execute(CPU& cpu, Bus& bus) {
     cpu.Y--;
-    cpu.Z = (cpu.Y == 0);
-    cpu.N = cpu.Y >> 7;
+    cpu.UpdateZN(cpu.Y);
 }
 
 }  // namespace Hardware::Instructions
