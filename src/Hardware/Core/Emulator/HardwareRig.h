@@ -46,6 +46,23 @@ struct HardwareRig {
     Hardware::MicroDosGPU microDosGpu;
     Hardware::Bus bus;
 
+    // Emu-hot config and step counters isolated from UI-read atomics
+    alignas(64) uint64_t lastStepCpuCycles = 0;
+    uint64_t lastStepGpuCycles = 0;
+    int lastAppliedSidIps = 0;
+    bool sidEnabled = true;
+    bool gpuEnabled = false;
+    bool lcdEnabled = true;
+    bool sidEnabledOverride = false;
+    bool watchpointWriteHookInstalled = false;
+
+    // UI-read atomics on their own cache line
+    alignas(64) std::atomic<Hardware::GPU*> activeGpu{&gpu};
+    std::atomic<bool> logicAnalyzerEnabled{false};
+    std::atomic<bool> rasterBeamSlowMotion{false};
+    std::atomic<uint64_t> totalCycles{0};
+    std::atomic<uint64_t> totalInstructions{0};
+
     // Cold block
     Hardware::RAM ram;
     Hardware::ROM rom;
@@ -55,18 +72,6 @@ struct HardwareRig {
     Hardware::BreakpointManager breakpointManager;
     Hardware::LogicAnalyzer logicAnalyzer;
     Hardware::SubroutineProfiler subroutineProfiler;
-    std::atomic<Hardware::GPU*> activeGpu{&gpu};
-    std::atomic<bool> logicAnalyzerEnabled{false};
-    std::atomic<bool> rasterBeamSlowMotion{false};
-    std::atomic<uint64_t> totalCycles{0};
-    std::atomic<uint64_t> totalInstructions{0};
-    uint64_t lastStepCpuCycles = 0;
-    uint64_t lastStepGpuCycles = 0;
-    bool watchpointWriteHookInstalled = false;
-    bool gpuEnabled = false;
-    bool lcdEnabled = true;
-    bool sidEnabled = true;
-    bool sidEnabledOverride = false;
     bool espEnabled = false;
     bool sdEnabled = false;
     std::string currentBinPath;

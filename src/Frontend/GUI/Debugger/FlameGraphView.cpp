@@ -3,6 +3,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <memory>
 #include <string>
@@ -38,6 +39,24 @@ std::shared_ptr<FlameGraphNode> FindNodeByPath(
         current = next;
     }
     return current;
+}
+
+bool MatchesLoweredFilter(std::string_view name, uint16_t addr, std::string_view loweredFilter) {
+    std::string lowerName;
+    lowerName.reserve(name.size());
+    for (char c : name) {
+        lowerName.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (lowerName.find(loweredFilter) != std::string::npos) {
+        return true;
+    }
+    std::array<char, 8> hexBuf{};
+    const auto res = std::format_to_n(hexBuf.data(), hexBuf.size() - 1, "${:04x}", addr);
+    const size_t len = std::min(static_cast<size_t>(res.size), hexBuf.size() - 1);
+    hexBuf.at(len) = '\0';
+    const std::string_view hexDollar(hexBuf.data(), len);
+    return hexDollar.find(loweredFilter) != std::string::npos ||
+           hexDollar.substr(1).find(loweredFilter) != std::string::npos;
 }
 
 }  // namespace
@@ -109,42 +128,44 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
         return actions;
     }
 
-    struct RenderBox {
-        std::shared_ptr<FlameGraphNode> node;
-        int depth = 0;
-        double startFraction = 0.0;
-        double widthFraction = 1.0;
-        std::vector<std::pair<uint16_t, bool>> path;
-    };
-    std::vector<RenderBox> boxes;
-    boxes.reserve(64);
+    boxes_.clear();
+    if (boxes_.capacity() < 64) {
+        boxes_.reserve(64);
+    }
 
     auto traverse = [&](auto& self, const std::shared_ptr<FlameGraphNode>& node, int depth,
-                        double startFrac, double widthFrac,
-                        std::vector<std::pair<uint16_t, bool>>& currentPath) -> void {
+                        int parentIdx, double startFrac, double widthFrac) -> void {
         if (!node || widthFrac <= 0.0 || depth > 128) {
             return;
         }
-        boxes.push_back({node, depth, startFrac, widthFrac, currentPath});
+        const int myIdx = static_cast<int>(boxes_.size());
+        boxes_.push_back({node, depth, parentIdx, startFrac, widthFrac});
         double runningFrac = startFrac;
         for (const auto& child : node->children) {
             if (!child || child->totalCycles == 0) {
                 continue;
             }
             const double childWidthFrac = static_cast<double>(child->totalCycles) / static_cast<double>(activeTotalCycles);
-            currentPath.push_back({child->address, child->isInterrupt});
-            self(self, child, depth + 1, runningFrac, childWidthFrac, currentPath);
-            currentPath.pop_back();
+            self(self, child, depth + 1, myIdx, runningFrac, childWidthFrac);
             runningFrac += childWidthFrac;
         }
     };
 
-    std::vector<std::pair<uint16_t, bool>> currentPath = zoomPath_;
-    traverse(traverse, activeRoot, 0, 0.0, 1.0, currentPath);
+    traverse(traverse, activeRoot, 0, -1, 0.0, 1.0);
 
     int maxDepth = 0;
-    for (const auto& box : boxes) {
+    for (const auto& box : boxes_) {
         maxDepth = std::max(maxDepth, box.depth);
+    }
+
+    const bool filterActive = HasFilter();
+    std::string loweredFilter;
+    if (filterActive) {
+        const std::string_view rawFilter = FilterText();
+        loweredFilter.reserve(rawFilter.size());
+        for (char c : rawFilter) {
+            loweredFilter.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
     }
 
     constexpr float kRowHeight = 24.0F;
@@ -153,6 +174,9 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
     if (ImGui::BeginChild("FlameGraphCanvas", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar)) {
         const ImVec2 screenOrigin = ImGui::GetCursorScreenPos();
         const float contentWidth = std::max(ImGui::GetContentRegionAvail().x, 300.0F);
+        const float scrollY = ImGui::GetScrollY();
+        const float viewTopY = screenOrigin.y + scrollY;
+        const float viewBotY = viewTopY + ImGui::GetWindowHeight();
         ImDrawList* drawList = ImGui::GetWindowDrawList();
 
         ImGui::Dummy(ImVec2(contentWidth, canvasHeight));
@@ -160,8 +184,15 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
         std::vector<std::pair<uint16_t, bool>> nextZoomPath = zoomPath_;
         bool zoomChanged = false;
 
-        for (std::size_t i = 0; i < boxes.size(); i++) {
-            const auto& box = boxes[i];
+        for (std::size_t i = 0; i < boxes_.size(); i++) {
+            const auto& box = boxes_[i];
+            const float boxY0 = rootAtTop_ ? (screenOrigin.y + static_cast<float>(box.depth) * kRowHeight)
+                                           : (screenOrigin.y + static_cast<float>(maxDepth - box.depth) * kRowHeight);
+            const float boxY1 = boxY0 + kRowHeight - 1.0F;
+            if (boxY1 < viewTopY || boxY0 > viewBotY) {
+                continue;
+            }
+
             const float x0 = screenOrigin.x + static_cast<float>(box.startFraction * contentWidth);
             const float x1 = screenOrigin.x + static_cast<float>((box.startFraction + box.widthFraction) * contentWidth);
             if ((x1 - x0) < 0.5F) {
@@ -170,9 +201,6 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
 
             const float boxX0 = x0;
             const float boxX1 = std::max(x0 + 1.0F, x1 - 1.0F);
-            const float boxY0 = rootAtTop_ ? (screenOrigin.y + static_cast<float>(box.depth) * kRowHeight)
-                                           : (screenOrigin.y + static_cast<float>(maxDepth - box.depth) * kRowHeight);
-            const float boxY1 = boxY0 + kRowHeight - 1.0F;
 
             uint32_t hash = 2166136261U;
             for (char c : box.node->name) {
@@ -190,10 +218,9 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
                 boxColor = ImVec4(std::min(boxColor.x * 1.3F, 1.0F), boxColor.y * 0.6F, boxColor.z * 0.6F, 1.0F);
             }
 
-            const bool filterActive = HasFilter();
             bool matchesFilter = true;
             if (filterActive) {
-                matchesFilter = MatchesSubroutineFilter(box.node->name, box.node->address, FilterText());
+                matchesFilter = MatchesLoweredFilter(box.node->name, box.node->address, loweredFilter);
                 if (!matchesFilter) {
                     boxColor.w = 0.25F;
                 }
@@ -252,7 +279,14 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
                         zoomChanged = true;
                     }
                 } else {
-                    nextZoomPath = box.path;
+                    std::vector<std::pair<uint16_t, bool>> suffix;
+                    for (int idx = static_cast<int>(i); idx > 0; idx = boxes_[static_cast<size_t>(idx)].parentIdx) {
+                        const auto& n = boxes_[static_cast<size_t>(idx)].node;
+                        suffix.emplace_back(n->address, n->isInterrupt);
+                    }
+                    std::reverse(suffix.begin(), suffix.end());
+                    nextZoomPath = zoomPath_;
+                    nextZoomPath.insert(nextZoomPath.end(), suffix.begin(), suffix.end());
                     zoomChanged = true;
                 }
             }

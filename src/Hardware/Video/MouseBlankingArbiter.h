@@ -45,11 +45,18 @@ class MouseBlankingArbiter {
         hostMousePacked.store((nextSeq << 24U) | low24, std::memory_order_relaxed);
     }
 
-    [[nodiscard]] bool NeedsClock() const noexcept {
-        return !mouse.IsStreamMode() ||
-               hostMousePacked.load(std::memory_order_relaxed) != lastAppliedMousePacked ||
-               mouse.IsDirty() || burstStep != 0U || !fpgaRw;
+    [[nodiscard]] inline bool NeedsClock(bool isInBlanking) const noexcept {
+        const unsigned always =
+            static_cast<unsigned>(!mouse.IsStreamMode()) |
+            static_cast<unsigned>(hostMousePacked.load(std::memory_order_relaxed) != lastAppliedMousePacked) |
+            static_cast<unsigned>(!fpgaRw);
+        const unsigned blankingOnly =
+            static_cast<unsigned>(isInBlanking) &
+            (static_cast<unsigned>(mouse.IsDirty()) | static_cast<unsigned>(burstStep != 0U));
+        return (always | blankingOnly) != 0U;
     }
+
+    [[nodiscard]] bool NeedsClock() const noexcept { return NeedsClock(true); }
 
     void ClockSlow(bool isInBlanking, std::span<Byte> extraRam, Word btnsOff, Word xOff, Word yOff) noexcept {
         mouse.Clock();

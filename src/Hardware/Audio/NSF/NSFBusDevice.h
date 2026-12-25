@@ -5,6 +5,7 @@
 #include "Hardware/Core/IBusDevice.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <istream>
 #include <ostream>
@@ -17,7 +18,7 @@ static constexpr uint16_t kSentinelAddr = 0x5FF0U;
 
 class NSFBusDevice final : public IBusDevice {
 public:
-    NSFBusDevice() = default;
+    NSFBusDevice();
     ~NSFBusDevice() override = default;
     NSFBusDevice(const NSFBusDevice&) = delete;
     NSFBusDevice& operator=(const NSFBusDevice&) = delete;
@@ -33,14 +34,19 @@ public:
 
     [[nodiscard]] SimulatedNESAPU& GetAPU() noexcept { return apu_; }
     [[nodiscard]] const SimulatedNESAPU& GetAPU() const noexcept { return apu_; }
+    [[nodiscard]] std::array<uint8_t, 0x0800>& GetNesRam() noexcept { return nesRam_; }
 
 private:
+    void UpdateRomBankPtr(size_t slot) noexcept;
+
     std::array<uint8_t, 0x0800> nesRam_{};
     std::array<uint8_t, 0x2000> wram_{};
-    std::array<uint8_t, 0x10000> flatMemory_{};
-    std::vector<std::array<uint8_t, 0x1000>> banks_;
+    std::vector<uint8_t> bankData_;
+    std::array<const uint8_t*, 8> romBankPtrs_{};
     std::array<int32_t, 2> wramBanks_{-1, -1};
     std::array<int32_t, 8> romBanks_{-1, -1, -1, -1, -1, -1, -1, -1};
+    size_t numBanks_ = 0U;
+    uint16_t flatBankBase_ = 0x8000U;
     SimulatedNESAPU apu_;
 };
 

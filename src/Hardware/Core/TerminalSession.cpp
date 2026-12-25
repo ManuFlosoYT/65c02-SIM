@@ -26,12 +26,15 @@ const std::string& TerminalSession::GetScrollbackLine(size_t index) const noexce
 bool TerminalSession::IsAlternateScreen() const noexcept { return buffer.useAltScreen; }
 uint32_t TerminalSession::GetDefaultFg() const noexcept { return buffer.defaultFg; }
 uint32_t TerminalSession::GetDefaultBg() const noexcept { return buffer.defaultBg; }
+uint64_t TerminalSession::GetVersion() const noexcept { return buffer.version; }
 
 void TerminalSession::CaptureRenderSnapshot(RenderSnapshot& outSnapshot) const {
     std::lock_guard<std::mutex> lock(sessionMutex);
     if (outSnapshot.version == buffer.version && outSnapshot.version != 0) {
         return;
     }
+    const bool scrollbackDirty =
+        outSnapshot.scrollbackVersion != buffer.scrollbackVersion || outSnapshot.isAltScreen != buffer.useAltScreen;
     outSnapshot.version = buffer.version;
     outSnapshot.cursorX = buffer.cursorX;
     outSnapshot.cursorY = buffer.cursorY;
@@ -40,14 +43,17 @@ void TerminalSession::CaptureRenderSnapshot(RenderSnapshot& outSnapshot) const {
     outSnapshot.isAltScreen = buffer.useAltScreen;
     outSnapshot.cursorVisible = buffer.cursorVisible;
     buffer.CopyActiveScreenLogical(outSnapshot.screen);
-    if (!buffer.useAltScreen) {
-        const size_t count = buffer.GetScrollbackCount();
-        outSnapshot.scrollbackLines.resize(count);
-        for (size_t i = 0; i < count; ++i) {
-            outSnapshot.scrollbackLines[i] = buffer.GetScrollbackLine(i);
+    if (scrollbackDirty) {
+        outSnapshot.scrollbackVersion = buffer.scrollbackVersion;
+        if (!buffer.useAltScreen) {
+            const size_t count = buffer.GetScrollbackCount();
+            outSnapshot.scrollbackLines.resize(count);
+            for (size_t i = 0; i < count; ++i) {
+                outSnapshot.scrollbackLines[i] = buffer.GetScrollbackLine(i);
+            }
+        } else {
+            outSnapshot.scrollbackLines.clear();
         }
-    } else {
-        outSnapshot.scrollbackLines.clear();
     }
 }
 

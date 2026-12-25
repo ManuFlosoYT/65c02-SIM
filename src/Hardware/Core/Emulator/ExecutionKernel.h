@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <cstdint>
 #include <type_traits>
@@ -11,14 +12,19 @@
 namespace Core {
 
 template <typename T>
-concept GpuStepPolicy = requires(HardwareRig& rig, int& res, bool& cpuStepped, int count, int& i, uint64_t& gpuCycles) {
+concept GpuStepPolicy = requires(HardwareRig& rig, const HardwareRig& crig, int& res, bool& cpuStepped, int count,
+                                 int& i, uint64_t& gpuCycles, int ips, bool sidEnabled, uint32_t skip) {
     { T::kBlocksCpu } -> std::convertible_to<bool>;
     { T::kTracksGpuCycles } -> std::convertible_to<bool>;
     { T::template RunTick<false, false>(rig, res, cpuStepped) } -> std::same_as<void>;
     { T::template RunTick<true, false>(rig, res, cpuStepped) } -> std::same_as<void>;
     { T::template RunTick<false, true>(rig, res, cpuStepped) } -> std::same_as<void>;
     { T::template RunTick<true, true>(rig, res, cpuStepped) } -> std::same_as<void>;
-    { T::TrySkipDrawing(rig, count, i, gpuCycles) } -> std::convertible_to<bool>;
+    { T::template RunTickInitialized<false, false>(rig, res, cpuStepped) } -> std::same_as<void>;
+    { T::template RunTickInitialized<false, true>(rig, res, cpuStepped) } -> std::same_as<void>;
+    { T::TrySkipDrawing(rig, count, i, gpuCycles, ips, sidEnabled) } -> std::convertible_to<bool>;
+    { T::GetCpuSkipLimit(crig) } -> std::convertible_to<uint32_t>;
+    { T::AdvanceSkippedCycles(rig, skip) } -> std::same_as<void>;
 };
 
 struct NoGpuPolicy {
@@ -35,9 +41,25 @@ struct NoGpuPolicy {
         cpuStepped = true;
     }
 
-    [[gnu::always_inline]] static inline bool TrySkipDrawing(HardwareRig&, int, int&, uint64_t&) noexcept {
+    template <bool Debug, bool CycleAccurateMode>
+    [[gnu::always_inline]] static inline void RunTickInitialized(HardwareRig& rig, int& res, bool& cpuStepped) {
+        if constexpr (CycleAccurateMode) {
+            res = rig.cpu.StepCycleAccurateInitialized<Debug>(rig.bus);
+        } else {
+            res = rig.cpu.StepFastInitialized<Debug>(rig.bus);
+        }
+        cpuStepped = true;
+    }
+
+    [[gnu::always_inline]] static inline bool TrySkipDrawing(HardwareRig&, int, int&, uint64_t&, int, bool) noexcept {
         return false;
     }
+
+    [[gnu::always_inline]] static inline uint32_t GetCpuSkipLimit(const HardwareRig&) noexcept {
+        return UINT32_MAX;
+    }
+
+    [[gnu::always_inline]] static inline void AdvanceSkippedCycles(HardwareRig&, uint32_t) noexcept {}
 };
 
 struct StandardGpuPolicy {
@@ -57,27 +79,56 @@ struct StandardGpuPolicy {
         }
     }
 
+    template <bool Debug, bool CycleAccurateMode>
+    [[gnu::always_inline]] static inline void RunTickInitialized(HardwareRig& rig, int& res, bool& cpuStepped) {
+        rig.gpu.GPU::Clock();
+        if (rig.gpu.IsInBlankingInterval()) {
+            if constexpr (CycleAccurateMode) {
+                res = rig.cpu.StepCycleAccurateInitialized<Debug>(rig.bus);
+            } else {
+                res = rig.cpu.StepFastInitialized<Debug>(rig.bus);
+            }
+            cpuStepped = true;
+        }
+    }
+
     [[gnu::always_inline]] static inline bool TrySkipDrawing(HardwareRig& rig, int count, int& i,
-                                                             uint64_t& localGpuCycles) {
+                                                             uint64_t& localGpuCycles, int ips, bool sidEnabled) {
         if (!rig.gpu.IsInBlankingInterval()) {
             const uint32_t waitCycles = rig.gpu.GetDrawingWaitCycles();
-            if (waitCycles > 0 && (!rig.sidEnabled || rig.sid.IsDormant()) && rig.via.IsIdle() &&
-                rig.acia.IsIdle() && rig.serialBridge.GetBaudDelay() == 0 &&
-                !rig.interrupts.HasAnyPending() &&
+            if (waitCycles > 0 && !rig.interrupts.HasAnyPending() &&
                 !rig.serialBridge.HasPendingInput(rig.esp8266)) [[likely]] {
                 const auto rem = static_cast<uint32_t>(count - i);
-                const uint32_t skip = (rem < waitCycles) ? rem : waitCycles;
-                rig.gpu.SkipDrawingCycles(skip);
-                rig.via.Clock(skip);
-                if (rig.sidEnabled) {
-                    rig.sid.Clock(skip);
+                uint32_t skip = std::min(rem, waitCycles);
+                skip = std::min(skip, rig.via.GetSafeSkipCycles());
+                skip = std::min(skip, rig.acia.GetSafeSkipCycles());
+                if (skip > 0U) [[likely]] {
+                    rig.gpu.SkipDrawingCycles(skip);
+                    rig.serialBridge.DecrementBaudDelay(static_cast<int>(skip));
+                    rig.via.Clock(skip);
+                    rig.acia.Clock(skip, ips);
+                    if (sidEnabled) {
+                        rig.sid.Clock(skip);
+                    }
+                    rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+                    localGpuCycles += skip;
+                    i += static_cast<int>(skip);
+                    return true;
                 }
-                localGpuCycles += skip;
-                i += static_cast<int>(skip);
-                return true;
             }
         }
         return false;
+    }
+
+    [[gnu::always_inline]] static inline uint32_t GetCpuSkipLimit(const HardwareRig& rig) noexcept {
+        const auto& rt = rig.gpu.GetRasterTiming();
+        return (rt.IsInBlankingInterval() && rt.ticksToNextEvent > 1U)
+                   ? static_cast<uint32_t>(rt.ticksToNextEvent - 1U)
+                   : 0U;
+    }
+
+    [[gnu::always_inline]] static inline void AdvanceSkippedCycles(HardwareRig& rig, uint32_t skip) noexcept {
+        rig.gpu.SkipDrawingCycles(skip);
     }
 };
 
@@ -96,9 +147,27 @@ struct MicroDosGpuPolicy {
         rig.microDosGpu.Clock();
     }
 
-    [[gnu::always_inline]] static inline bool TrySkipDrawing(HardwareRig&, int, int&, uint64_t&) noexcept {
+    template <bool Debug, bool CycleAccurateMode>
+    [[gnu::always_inline]] static inline void RunTickInitialized(HardwareRig& rig, int& res, bool& cpuStepped) {
+        if constexpr (CycleAccurateMode) {
+            res = rig.cpu.StepCycleAccurateInitialized<Debug>(rig.bus);
+        } else {
+            res = rig.cpu.StepFastInitialized<Debug>(rig.bus);
+        }
+        cpuStepped = true;
+        rig.microDosGpu.Clock();
+    }
+
+    [[gnu::always_inline]] static inline bool TrySkipDrawing(HardwareRig&, int, int&, uint64_t&, int, bool) noexcept {
         return false;
     }
+
+    // MicroDosGPU does not expose mouseArbiter.NeedsClock(bool) publicly yet
+    [[gnu::always_inline]] static inline uint32_t GetCpuSkipLimit(const HardwareRig&) noexcept {
+        return 0U;
+    }
+
+    [[gnu::always_inline]] static inline void AdvanceSkippedCycles(HardwareRig&, uint32_t) noexcept {}
 };
 
 static_assert(GpuStepPolicy<NoGpuPolicy>);
@@ -132,11 +201,11 @@ template <typename Fn>
     std::unreachable();
 }
 
-[[gnu::always_inline]] inline void TickSingleCyclePeripherals(HardwareRig& rig, int ips) {
+[[gnu::always_inline]] inline void TickSingleCyclePeripherals(HardwareRig& rig, int ips, bool sidEnabled) {
     rig.serialBridge.DecrementBaudDelay();
     rig.via.Clock();
     rig.acia.Clock(ips);
-    if (rig.sidEnabled) {
+    if (sidEnabled) {
         rig.sid.Clock();
     }
     rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
@@ -144,31 +213,37 @@ template <typename Fn>
 
 class ExecutionKernel {
    public:
-    template <GpuStepPolicy Policy>
+    template <bool CycleAccurateMode, GpuStepPolicy Policy>
     [[gnu::always_inline]] static inline void SyncHardwareCycles(HardwareRig& rig, bool cpuStepped,
-                                                                 bool isNewInstruction, int ips) {
-        rig.lastStepCpuCycles = cpuStepped ? 1 : 0;
-        if constexpr (Policy::kTracksGpuCycles) {
-            rig.lastStepGpuCycles = cpuStepped ? 0 : 1;
-        } else {
-            rig.lastStepGpuCycles = 0;
-        }
-        TickSingleCyclePeripherals(rig, ips);
-
-        if (cpuStepped && !rig.cpu.cycleAccurate && isNewInstruction) {
-            const int extraCycles = rig.cpu.remainingCycles;
-            if (extraCycles > 0) {
-                const auto extra = static_cast<uint32_t>(extraCycles);
-                rig.lastStepCpuCycles += extra;
-                rig.serialBridge.DecrementBaudDelay(extraCycles);
-                rig.via.Clock(extra);
-                rig.acia.Clock(extra, ips);
-                if (rig.sidEnabled) {
-                    rig.sid.Clock(extra);
-                }
-                rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+                                                                 bool isNewInstruction, int ips, bool sidEnabled) {
+        if constexpr (CycleAccurateMode) {
+            rig.lastStepCpuCycles = cpuStepped ? 1 : 0;
+            if constexpr (Policy::kTracksGpuCycles) {
+                rig.lastStepGpuCycles = cpuStepped ? 0 : 1;
+            } else {
+                rig.lastStepGpuCycles = 0;
             }
+            TickSingleCyclePeripherals(rig, ips, sidEnabled);
+        } else if (cpuStepped && isNewInstruction) {
+            const uint32_t stepCycles = 1U + static_cast<uint32_t>(rig.cpu.remainingCycles);
             rig.cpu.remainingCycles = 0;
+            rig.lastStepCpuCycles = stepCycles;
+            rig.lastStepGpuCycles = 0;
+            rig.serialBridge.DecrementBaudDelay(static_cast<int>(stepCycles));
+            rig.via.Clock(stepCycles);
+            rig.acia.Clock(stepCycles, ips);
+            if (sidEnabled) {
+                rig.sid.Clock(stepCycles);
+            }
+            rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+        } else {
+            rig.lastStepCpuCycles = 0;
+            if constexpr (Policy::kTracksGpuCycles) {
+                rig.lastStepGpuCycles = cpuStepped ? 0 : 1;
+            } else {
+                rig.lastStepGpuCycles = 0;
+            }
+            TickSingleCyclePeripherals(rig, ips, sidEnabled);
         }
     }
 
@@ -177,29 +252,32 @@ class ExecutionKernel {
         int res = 0;
         bool cpuStepped = false;
         bool isNewInstruction = true;
+        [[maybe_unused]] bool laEnabled = false;
         if constexpr (Debug) {
-            rig.bus.SetLastAccess(rig.cpu.PC, rig.bus.ReadDirect(rig.cpu.PC), true);
+            laEnabled = rig.logicAnalyzerEnabled.load(std::memory_order_relaxed);
+            if (laEnabled) [[unlikely]] {
+                rig.bus.SetLastAccess(rig.cpu.PC, rig.bus.ReadDirect(rig.cpu.PC), true);
+            }
         }
 
         if constexpr (CycleAccurateMode) {
             isNewInstruction = (rig.cpu.remainingCycles == 0);
         }
         Policy::template RunTick<Debug, CycleAccurateMode>(rig, res, cpuStepped);
-        SyncHardwareCycles<Policy>(rig, cpuStepped, isNewInstruction, ips);
+        SyncHardwareCycles<CycleAccurateMode, Policy>(rig, cpuStepped, isNewInstruction, ips, rig.sidEnabled);
         if (rig.serialBridge.HasPendingInput(rig.esp8266)) [[unlikely]] {
             rig.HandleSerialInput(ips);
         }
 
-        if (cpuStepped && rig.interrupts.HasAnyPending()) [[unlikely]] {
-            rig.interrupts.ServiceIfPending<Debug>(rig.cpu, rig.bus, rig.via, rig.acia);
-        }
-
-        if (rig.cpu.waiting && rig.cpu.remainingCycles == 0) [[unlikely]] {
-            return 0;
+        if (cpuStepped && (rig.cpu.remainingCycles == 0 || rig.cpu.waiting) && rig.interrupts.HasAnyPending()) [[unlikely]] {
+            rig.interrupts.ServiceIfPendingUnchecked<Debug>(rig.cpu, rig.bus, rig.via, rig.acia);
         }
 
         if constexpr (Debug) {
-            if (rig.logicAnalyzerEnabled.load(std::memory_order_relaxed)) [[unlikely]] {
+            if (rig.cpu.waiting && rig.cpu.remainingCycles == 0) [[unlikely]] {
+                return 0;
+            }
+            if (laEnabled) [[unlikely]] {
                 LogicAnalyzerSampler::Sample(rig, rig.bus.GetLastAddress(), rig.bus.GetLastData(),
                                              rig.bus.GetLastRw(), isNewInstruction);
             }

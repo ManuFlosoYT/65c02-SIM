@@ -63,9 +63,18 @@ bool NSFTraceWriter::WriteJson(const NSFRunResult& result, const std::string& ou
         return false;
     }
 
+    constexpr size_t kChunkSize = 65536U;
     std::string buf;
-    buf.reserve(512U + (result.frames.size() * 96U));
+    buf.reserve(kChunkSize + 512U);
     auto outIt = std::back_inserter(buf);
+    auto flushIfNeeded = [&]() -> bool {
+        if (buf.size() >= kChunkSize) {
+            out.write(buf.data(), static_cast<std::streamsize>(buf.size()));
+            buf.clear();
+            return out.good();
+        }
+        return true;
+    };
 
     std::format_to(outIt,
                    "{{\n"
@@ -87,6 +96,9 @@ bool NSFTraceWriter::WriteJson(const NSFRunResult& result, const std::string& ou
     buf += ",\n  \"copyright\": ";
     AppendEscapedJsonString(buf, result.copyright);
     buf += ",\n  \"frames\": [\n";
+    if (!flushIfNeeded()) {
+        return false;
+    }
 
     for (size_t i = 0; i < result.frames.size(); ++i) {
         const auto& rec = result.frames[i];
@@ -102,6 +114,9 @@ bool NSFTraceWriter::WriteJson(const NSFRunResult& result, const std::string& ou
                        rec.channels[3].volume, rec.channels[3].period, rec.channels[3].duty,
                        rec.channels[3].retrigger ? 1 : 0,
                        (i + 1U < result.frames.size()) ? ",\n" : "\n");
+        if (!flushIfNeeded()) {
+            return false;
+        }
     }
 
     buf += "  ]\n}\n";

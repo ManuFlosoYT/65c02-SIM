@@ -15,7 +15,11 @@ ATHandler::ATHandler(IESPModemSink* espPtr)
 void ATHandler::Reset() {
     currentState = ATState::Idle;
     commandBuffer.clear();
-    cipsendBuffer.clear();
+    if (cipsendBuffer.capacity() > kCipsendShrinkThreshold) {
+        std::string().swap(cipsendBuffer);
+    } else {
+        cipsendBuffer.clear();
+    }
     cipsendLinkId = 0;
     cipsendLength = 0;
     cipsendReceived = 0;
@@ -116,19 +120,23 @@ void ATHandler::HandleWrite(Byte data) {
             }
             EnqueueResponse("\r\nSEND OK\r\n");
             currentState = ATState::Idle;
-            cipsendBuffer.clear();
+            if (cipsendBuffer.capacity() > kCipsendShrinkThreshold) {
+                std::string().swap(cipsendBuffer);
+            } else {
+                cipsendBuffer.clear();
+            }
         }
     } else {
         if (data == '\n') {
             ProcessCurrentCommandBuffer();
-        } else if (data != '\r') {
+        } else if (data != '\r' && commandBuffer.size() < kMaxCommandBufferSize) {
             commandBuffer += static_cast<char>(data);
         }
     }
 }
 
 void ATHandler::ProcessCommand(const std::string& cmd) {
-    commandBuffer = cmd;
+    commandBuffer.assign(cmd, 0, std::min(cmd.size(), kMaxCommandBufferSize));
     while (!commandBuffer.empty() && (commandBuffer.back() == '\r' || commandBuffer.back() == '\n')) {
         commandBuffer.pop_back();
     }
@@ -359,7 +367,7 @@ void ATHandler::HandleCIPSEND(std::string_view cmd) {
         cipsendLength = ParseIntParam(params, ppos);
     }
 
-    if (cipsendLength <= 0) {
+    if (cipsendLength <= 0 || cipsendLength > kMaxCipsendLength) {
         EnqueueResponse("\r\nERROR\r\n");
         return;
     }

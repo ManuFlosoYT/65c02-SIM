@@ -240,16 +240,17 @@ bool DwarfNmParser::Parse(const std::string& debugLineOutput, const std::string&
             uint64_t symAddr = 0;
             if (ParseHex64(nAddrStr, symAddr) && symAddr <= 0xFFFF) {
                 unsigned int symId = static_cast<unsigned int>(table.GetSymbolCount() + 1);
+                std::string symNameStr(symName);
                 DbgSym sym;
-                sym.name.assign(symName);
+                sym.name = symNameStr;
                 sym.id = symId;
                 sym.val = static_cast<int>(symAddr);
 
                 auto u16Addr = static_cast<uint16_t>(symAddr);
                 const bool prefer = (symType == 'T' || symType == 't');
-                table.IndexAddressSymbol(u16Addr, symId, prefer);
-                table.IndexSymbolName(sym.name, symId, prefer);
                 table.AddSym(std::move(sym));
+                table.IndexAddressSymbol(u16Addr, symId, prefer);
+                table.IndexSymbolName(symNameStr, symId, prefer);
             }
         }
     }

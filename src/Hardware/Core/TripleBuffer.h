@@ -20,12 +20,12 @@ class TripleBuffer {
 
     void Publish(const T& source) noexcept {
         if constexpr (std::is_trivially_copyable_v<T>) {
-            std::memcpy(&slots[backSlot], &source, sizeof(T));
+            std::memcpy(&slots[backSlot].value, &source, sizeof(T));
         } else {
-            slots[backSlot] = source;
+            slots[backSlot].value = source;
         }
         backSlot = readySlot.exchange(backSlot, std::memory_order_acq_rel);
-        version.fetch_add(1U, std::memory_order_release);
+        version.store(++producerVersion, std::memory_order_release);
     }
 
     [[nodiscard]] const T& AcquireLatest() const noexcept {
@@ -34,7 +34,7 @@ class TripleBuffer {
             frontSlot = readySlot.exchange(frontSlot, std::memory_order_acq_rel);
             lastAcquiredVersion = currentVersion;
         }
-        return slots[frontSlot];
+        return slots[frontSlot].value;
     }
 
     [[nodiscard]] uint32_t GetVersion() const noexcept {
@@ -42,16 +42,21 @@ class TripleBuffer {
     }
 
     [[nodiscard]] const T& GetFrontBuffer() const noexcept {
-        return slots[frontSlot];
+        return slots[frontSlot].value;
     }
 
    private:
+    struct alignas(64) AlignedSlot {
+        T value{};
+    };
+
     alignas(64) mutable std::atomic<uint8_t> readySlot{1};
     std::atomic<uint32_t> version{1};
     alignas(64) uint8_t backSlot = 2;
+    uint32_t producerVersion = 1;
     alignas(64) mutable uint8_t frontSlot = 0;
     mutable uint32_t lastAcquiredVersion = 0;
-    alignas(64) mutable std::array<T, 3> slots{};
+    alignas(64) mutable std::array<AlignedSlot, 3> slots{};
 };
 
 }  // namespace Hardware

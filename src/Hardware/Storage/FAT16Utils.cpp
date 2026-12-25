@@ -1,25 +1,40 @@
 #include "Hardware/Storage/FAT16Utils.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <unordered_map>
-#include <vector>
 
 #include "Hardware/Storage/VirtualFAT16Synchronizer.h"
 
 namespace Hardware::Storage {
 
-bool CreateFAT16Image(const std::string& path) {
-    std::vector<uint8_t> disk;
-    VirtualFAT16Synchronizer::InitializeDiskLayout(disk);
+namespace {
 
-    std::ofstream file(VirtualFAT16Synchronizer::PathFromUtf8(path), std::ios::binary | std::ios::trunc);
-    if (!file) {
+bool WriteSparseDiskToFile(const SparseDiskImage& disk, const std::filesystem::path& outputPath) {
+    std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
+    if (!out) {
         return false;
     }
-    file.write(reinterpret_cast<const char*>(disk.data()), static_cast<std::streamsize>(disk.size()));
-    return file.good();
+    constexpr std::array<uint8_t, SparseDiskImage::kPageSize> kZeroPage{};
+    for (size_t pageIdx = 0; pageIdx < SparseDiskImage::kTotalPages; ++pageIdx) {
+        const auto* page = disk.GetPage(pageIdx);
+        const char* src = reinterpret_cast<const char*>(page != nullptr ? page->data() : kZeroPage.data());
+        out.write(src, static_cast<std::streamsize>(SparseDiskImage::kPageSize));
+        if (!out.good()) {
+            return false;
+        }
+    }
+    return out.good();
+}
+
+}  // namespace
+
+bool CreateFAT16Image(const std::string& path) {
+    SparseDiskImage disk;
+    VirtualFAT16Synchronizer::InitializeDiskLayout(disk);
+    return WriteSparseDiskToFile(disk, VirtualFAT16Synchronizer::PathFromUtf8(path));
 }
 
 bool CreateFAT16FromFolder(const std::string& folderPath, const std::string& outputPath) {
@@ -31,17 +46,12 @@ bool CreateFAT16FromFolder(const std::string& folderPath, const std::string& out
         return false;
     }
 
-    std::vector<uint8_t> disk;
+    SparseDiskImage disk;
     std::unordered_map<std::string, std::filesystem::path> sfnToHostMap;
     if (!VirtualFAT16Synchronizer::Build(disk, canPath, sfnToHostMap)) {
         return false;
     }
-    std::ofstream out(VirtualFAT16Synchronizer::PathFromUtf8(outputPath), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        return false;
-    }
-    out.write(reinterpret_cast<const char*>(disk.data()), static_cast<std::streamsize>(disk.size()));
-    return out.good();
+    return WriteSparseDiskToFile(disk, VirtualFAT16Synchronizer::PathFromUtf8(outputPath));
 }
 
 }  // namespace Hardware::Storage

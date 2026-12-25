@@ -9,7 +9,7 @@ SIDResampler::SIDResampler(double inRate, double outRate) {
 }
 
 void SIDResampler::SetRates(double inRate, double outRate) {
-    if (!firTable.empty() &&
+    if (numInputTaps != 0U &&
         std::abs(inRate - (inputRate * static_cast<double>(decimFactor))) < 1e-6 &&
         std::abs(outRate - outputRate) < 1e-6) {
         return;
@@ -24,22 +24,26 @@ void SIDResampler::SetRates(double inRate, double outRate) {
     inputRate = inRate / static_cast<double>(decimFactor);
     outputRate = outRate;
     ratio = inputRate / outputRate;
-    phaseScale = static_cast<double>(PHASES) / ratio;
+    phaseScale = static_cast<double>(PHASES);
 
     const uint32_t actualTaps = std::max<uint32_t>(1U, static_cast<uint32_t>(FILTER_TAPS * ratio));
     numInputTaps = (actualTaps + 7U) & ~7U;
     ringBufferSize = numInputTaps + 2U;
     silentSampleCount = numInputTaps;
-    ringBuffer.assign(static_cast<std::size_t>(ringBufferSize) * 2U, 0.0F);
     ringIndex = 0U;
     fractionalTime = 0.0;
+    initialized = false;
 
-    outputBuffer.fill(0.0);
+    outputBuffer.fill(0.0F);
     outputReadIndex = 0U;
     outputWriteIndex = 0U;
     outputCount = 0U;
+}
 
+void SIDResampler::InitializeTables() noexcept {
+    ringBuffer.assign(static_cast<std::size_t>(ringBufferSize) * 2U, 0.0F);
     BuildPolyphaseTable();
+    initialized = true;
 }
 
 double SIDResampler::BesselI0(double x) {
@@ -100,7 +104,9 @@ void SIDResampler::BuildPolyphaseTable() {
 }
 
 void SIDResampler::Clear() noexcept {
-    std::fill(ringBuffer.begin(), ringBuffer.end(), 0.0F);
+    if (initialized) {
+        std::fill(ringBuffer.begin(), ringBuffer.end(), 0.0F);
+    }
     ringIndex = 0U;
     silentSampleCount = numInputTaps;
     fractionalTime = 0.0;
@@ -114,7 +120,7 @@ void SIDResampler::Clear() noexcept {
 void SIDResampler::ProduceOutputSample() noexcept {
     fractionalTime -= ratio;
 
-    double outSample = 0.0;
+    float outSample = 0.0F;
     if (silentSampleCount < numInputTaps) {
         const int phaseIdx = std::clamp(static_cast<int>(fractionalTime * phaseScale), 0, PHASES - 1);
 
@@ -144,7 +150,7 @@ void SIDResampler::ProduceOutputSample() noexcept {
             acc6 += samplePtr[i + 6U] * tablePtr[i + 6U];
             acc7 += samplePtr[i + 7U] * tablePtr[i + 7U];
         }
-        outSample = static_cast<double>(((acc0 + acc1) + (acc2 + acc3)) + ((acc4 + acc5) + (acc6 + acc7)));
+        outSample = ((acc0 + acc1) + (acc2 + acc3)) + ((acc4 + acc5) + (acc6 + acc7));
     }
 
     if (outputCount == outputBuffer.size()) [[unlikely]] {

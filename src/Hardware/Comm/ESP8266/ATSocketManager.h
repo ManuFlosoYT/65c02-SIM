@@ -5,6 +5,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -54,6 +55,9 @@ public:
     [[nodiscard]] std::string GetLocalIP();
 
 private:
+    asio::io_context& EnsureIoContext();
+    static void CancelAndCloseConnection(ATConnection& conn);
+
     void RxLoopTCP(int linkId);
     void RxLoopUDP(int linkId);
     void AcceptLoop();
@@ -61,7 +65,7 @@ private:
     IESPModemSink& esp;
     ATHttpClient* httpClient{nullptr};
 
-    asio::io_context ioContext;
+    std::optional<asio::io_context> ioContext;
     std::array<ATConnection, kMaxConnections> connections;
 
     std::unique_ptr<asio::ip::tcp::acceptor> serverAcceptor;

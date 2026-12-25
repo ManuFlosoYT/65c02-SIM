@@ -18,6 +18,7 @@ std::string CaptureStackTrace();
 
 void InstallCrashHandler();
 void EnsurePlatformDependencies();
+void EnsureVideoEncoderDependencies();
 bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage);
 void ShowSoftKeyboard();
 void HideSoftKeyboard();

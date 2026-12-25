@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -54,16 +53,37 @@ public:
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
                 .count());
         std::lock_guard<std::mutex> lock(trafficMutex);
-        auto& slot = trafficLog[head];
-        slot.timestampMs = nowMs;
-        slot.direction = dir;
-        slot.channel = ch;
-        slot.linkId = linkId;
-        slot.tag.assign(tag);
-        slot.payload.assign(payload);
-        head = (head + 1) & (kMaxTrafficPackets - 1);
-        if (count < kMaxTrafficPackets) {
-            ++count;
+        if (count > 0U && payload.size() == 1U) {
+            const size_t lastIdx = (head + kMaxTrafficPackets - 1U) & (kMaxTrafficPackets - 1U);
+            auto& last = trafficLog[lastIdx];
+            if (last.direction == dir && last.channel == ch && last.linkId == linkId &&
+                last.tag == tag && last.payload.size() < 256U && nowMs >= last.timestampMs &&
+                (nowMs - last.timestampMs) <= 5U) {
+                last.payload.push_back(payload[0]);
+                last.timestampMs = nowMs;
+                version.fetch_add(1, std::memory_order_release);
+                return;
+            }
+        }
+        if (trafficLog.size() < kMaxTrafficPackets) {
+            trafficLog.push_back(TrafficPacket{
+                nowMs, dir, ch, linkId, std::string(tag), std::string(payload)
+            });
+            count = trafficLog.size();
+            head = count & (kMaxTrafficPackets - 1U);
+        } else {
+            auto& slot = trafficLog[head];
+            slot.timestampMs = nowMs;
+            slot.direction = dir;
+            slot.channel = ch;
+            slot.linkId = linkId;
+            slot.tag.assign(tag);
+            if (slot.payload.capacity() > 4096U && payload.size() < slot.payload.capacity() / 4U) {
+                std::string(payload).swap(slot.payload);
+            } else {
+                slot.payload.assign(payload);
+            }
+            head = (head + 1U) & (kMaxTrafficPackets - 1U);
         }
         version.fetch_add(1, std::memory_order_release);
     }
@@ -100,6 +120,8 @@ public:
 
     inline void ClearTrafficLog() {
         std::lock_guard<std::mutex> lock(trafficMutex);
+        trafficLog.clear();
+        trafficLog.shrink_to_fit();
         head = 0;
         count = 0;
         version.fetch_add(1, std::memory_order_release);
@@ -144,7 +166,7 @@ private:
     mutable std::mutex trafficMutex;
     size_t head{0};
     size_t count{0};
-    std::array<TrafficPacket, kMaxTrafficPackets> trafficLog;
+    std::vector<TrafficPacket> trafficLog;
 };
 
 }  // namespace Hardware

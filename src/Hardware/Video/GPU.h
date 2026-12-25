@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <span>
 
 #include "Hardware/Core/IBusDevice.h"
@@ -52,7 +53,7 @@ class GPU : public IBusDevice {
 
     void PublishFrameIfDirty() noexcept;
     [[nodiscard]] const VRAMBuffer& AcquireLatestFrame() const noexcept;
-    [[nodiscard]] uint32_t GetVRAMVersion() const noexcept { return frameBuffer.GetVersion(); }
+    [[nodiscard]] uint32_t GetVRAMVersion() const noexcept { return frameBuffer ? frameBuffer->GetVersion() : 1U; }
     [[nodiscard]] BeamSnapshot GetBeamSnapshot() const noexcept;
 
     [[nodiscard]] bool ConsumeVRAMDirty() const noexcept;
@@ -81,7 +82,7 @@ class GPU : public IBusDevice {
     alignas(64) std::atomic<uint32_t> beamSnapshot{0};
 
     alignas(64) VRAMBuffer vram{};
-    TripleBuffer<VRAMBuffer> frameBuffer;
+    std::unique_ptr<TripleBuffer<VRAMBuffer>> frameBuffer;
 };
 
 }  // namespace Hardware

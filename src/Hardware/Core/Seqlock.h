@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <thread>
 #include <utility>
 
 namespace Hardware {
@@ -29,6 +30,7 @@ class Seqlock {
         while (true) {
             const uint32_t s1 = seq.load(std::memory_order_acquire);
             if ((s1 & 1U) != 0U) {
+                std::this_thread::yield();
                 continue;
             }
             fn();
@@ -44,6 +46,7 @@ class Seqlock {
         while (true) {
             const uint32_t s1 = seq.load(std::memory_order_acquire);
             if ((s1 & 1U) != 0U) {
+                std::this_thread::yield();
                 continue;
             }
             if (!fn()) {

@@ -23,7 +23,6 @@ void GLPboFrameGrabber::Initialize(int rawW, int rawH, int processedW, int proce
     processedHeight = processedH;
     shouldRecordRaw = recordRaw;
     shouldRecordProcessed = recordProcessed;
-    lastProcessedTex = 0;
 
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
@@ -43,7 +42,7 @@ void GLPboFrameGrabber::Initialize(int rawW, int rawH, int processedW, int proce
     pboIndex = 0;
 }
 
-bool GLPboFrameGrabber::Capture(uint32_t texRaw, uint32_t texProcessed, VideoFrameData& outFrame) {
+bool GLPboFrameGrabber::Capture(uint32_t texRaw, uint32_t texProcessed, int processedW, int processedH, VideoFrameData& outFrame) {
     if ((shouldRecordRaw && texRaw == 0) || (shouldRecordProcessed && texProcessed == 0)) {
         return false;
     }
@@ -63,26 +62,19 @@ bool GLPboFrameGrabber::Capture(uint32_t texRaw, uint32_t texProcessed, VideoFra
         glBindBuffer(GL_PIXEL_PACK_BUFFER, pboProcessed.at(pboIndex));
         glBindTexture(GL_TEXTURE_2D, texProcessed);
 
-        if (texProcessed != lastProcessedTex) {
-            GLint actualProcW = 0;
-            GLint actualProcH = 0;
-            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &actualProcW);
-            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &actualProcH);
-
-            if (actualProcW > 0 && actualProcH > 0 && actualProcW < 8192 && actualProcH < 8192) {
-                processedWidth = actualProcW;
-                processedHeight = actualProcH;
-                const size_t reqSize = static_cast<size_t>(processedWidth) * static_cast<size_t>(processedHeight) * 4U;
-                if (reqSize > pboProcessedCapacity) {
-                    for (int i = 0; i < 2; ++i) {
-                        glBindBuffer(GL_PIXEL_PACK_BUFFER, pboProcessed.at(i));
-                        glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(reqSize), nullptr, GL_STREAM_READ);
-                    }
-                    glBindBuffer(GL_PIXEL_PACK_BUFFER, pboProcessed.at(pboIndex));
-                    pboProcessedCapacity = reqSize;
+        if (processedW > 0 && processedH > 0 && processedW < 8192 && processedH < 8192 &&
+            (processedW != processedWidth || processedH != processedHeight)) {
+            processedWidth = processedW;
+            processedHeight = processedH;
+            const size_t reqSize = static_cast<size_t>(processedWidth) * static_cast<size_t>(processedHeight) * 4U;
+            if (reqSize > pboProcessedCapacity) {
+                for (int i = 0; i < 2; ++i) {
+                    glBindBuffer(GL_PIXEL_PACK_BUFFER, pboProcessed.at(i));
+                    glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(reqSize), nullptr, GL_STREAM_READ);
                 }
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, pboProcessed.at(pboIndex));
+                pboProcessedCapacity = reqSize;
             }
-            lastProcessedTex = texProcessed;
         }
 
         pboProcessedW.at(pboIndex) = processedWidth;
@@ -144,7 +136,6 @@ void GLPboFrameGrabber::Cleanup() {
         pboProcessedW.fill(0);
         pboProcessedH.fill(0);
     }
-    lastProcessedTex = 0;
     pboIndex = 0;
     pboWarmupFrames = 0;
 }

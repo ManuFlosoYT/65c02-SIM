@@ -15,6 +15,8 @@ namespace Core {
 
 namespace {
 
+constexpr size_t kInitialRewindBufferCapacity = 262144;
+
 struct CPUSerializable final : public Hardware::ISerializable {
     explicit CPUSerializable(Hardware::CPU& target) noexcept : cpu(target) {}
     bool SaveState(std::ostream& out) const override { return cpu.SaveState(out); }
@@ -44,9 +46,7 @@ std::array<Hardware::ISerializable*, 13> MakeComponents(HardwareRig& rig, CPUSer
 
 SavestateManager::SavestateManager(HardwareRig& rig, EmulationEngine& engine,
                                    std::function<void()> onResetHardware)
-    : rig(rig), engine(engine), onResetHardware(std::move(onResetHardware)) {
-    scratchBuffer.reserve(131072);
-}
+    : rig(rig), engine(engine), onResetHardware(std::move(onResetHardware)) {}
 
 bool SavestateManager::SaveComponentsState(std::ostream& stateStream) {
     CPUSerializable cpuAdapter{rig.cpu};
@@ -65,6 +65,7 @@ void SavestateManager::SaveInternalState(std::ostream& stateStream) {
 
 bool SavestateManager::SaveState(std::string_view filename) {
     engine.WaitUntilSafeToMutate();
+    rig.sdcard.FlushStorage();
     CPUSerializable cpuAdapter{rig.cpu};
     const auto components = MakeComponents(rig, cpuAdapter);
     return SavestateFormat::SaveFile(filename, components, rig, engine.GetTargetIPS(), engine.IsAutoReloadEnabled());
@@ -102,12 +103,10 @@ void SavestateManager::Rewind() {
     rig.totalCycles.store(cycles, std::memory_order_relaxed);
     rig.totalInstructions.store(instructions, std::memory_order_relaxed);
 
-    CPUSerializable cpuAdapter{rig.cpu};
-    const auto components = MakeComponents(rig, cpuAdapter);
     int loadedTargetIps = engine.GetTargetIPS();
     bool loadedAutoReload = engine.IsAutoReloadEnabled();
-    if (SavestateFormat::LoadFromBuffer(std::span<char>(scratchBuffer.data(), scratchBuffer.size()),
-                                        components, rig, loadedTargetIps, loadedAutoReload)) {
+    if (SavestateFormat::LoadRewindBuffer(std::span<char>(scratchBuffer.data(), scratchBuffer.size()),
+                                          rig, loadedTargetIps, loadedAutoReload)) {
         engine.SetTargetIPS(loadedTargetIps);
         engine.SetAutoReload(loadedAutoReload);
     }
@@ -138,10 +137,11 @@ bool SavestateManager::LoadInternalState(std::istream& stateStream) {
 }
 
 void SavestateManager::SaveStateToBuffer() {
-    CPUSerializable cpuAdapter{rig.cpu};
-    const auto components = MakeComponents(rig, cpuAdapter);
-    if (!SavestateFormat::SaveToBuffer(scratchBuffer, components, rig, engine.GetTargetIPS(),
-                                       engine.IsAutoReloadEnabled())) {
+    if (scratchBuffer.capacity() < kInitialRewindBufferCapacity) {
+        scratchBuffer.reserve(kInitialRewindBufferCapacity);
+    }
+    if (!SavestateFormat::SaveRewindBuffer(scratchBuffer, rig, engine.GetTargetIPS(),
+                                           engine.IsAutoReloadEnabled())) {
         return;
     }
 
@@ -152,10 +152,11 @@ void SavestateManager::SaveStateToBuffer() {
 }
 
 void SavestateManager::CapturePreStepSnapshot() {
-    CPUSerializable cpuAdapter{rig.cpu};
-    const auto components = MakeComponents(rig, cpuAdapter);
-    if (!SavestateFormat::SaveToBuffer(scratchBuffer, components, rig, engine.GetTargetIPS(),
-                                       engine.IsAutoReloadEnabled())) {
+    if (scratchBuffer.capacity() < kInitialRewindBufferCapacity) {
+        scratchBuffer.reserve(kInitialRewindBufferCapacity);
+    }
+    if (!SavestateFormat::SaveRewindBuffer(scratchBuffer, rig, engine.GetTargetIPS(),
+                                           engine.IsAutoReloadEnabled())) {
         return;
     }
 

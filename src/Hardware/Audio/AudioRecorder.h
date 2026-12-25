@@ -2,17 +2,16 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <span>
 #include <string>
 #include <thread>
 
-#include "Hardware/Core/SPSCQueue.h"
-
 namespace Hardware {
 
-struct AudioChunk {
+struct alignas(64) AudioChunk {
     static constexpr size_t CAPACITY = 512;
     std::array<int16_t, CAPACITY> data{};
     uint16_t count = 0;
@@ -43,11 +42,16 @@ class AudioRecorder {
    private:
     void WorkerThread();
 
+    static constexpr size_t QUEUE_CAPACITY = 128;
+
     std::ofstream outFile;
     uint32_t totalDataBytes{0};
 
-    SPSCQueue<AudioChunk, 128> audioQueue;
+    alignas(64) std::atomic<size_t> writeIdx{0};
+    alignas(64) std::atomic<size_t> readIdx{0};
+    std::array<AudioChunk, QUEUE_CAPACITY> audioQueue{};
     std::atomic<uint32_t> wakeUpCount{0};
+    std::atomic<bool> consumerWaiting{false};
 
     std::thread worker;
     std::atomic<bool> running{false};

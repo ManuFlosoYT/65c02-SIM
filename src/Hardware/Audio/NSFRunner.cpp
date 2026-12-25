@@ -6,16 +6,20 @@
 #include "Hardware/Audio/NSF/NSFTraceWriter.h"
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/Core/Bus.h"
+#include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Core/Logger.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <ios>
+#include <istream>
 #include <memory>
+#include <ostream>
 #include <span>
 #include <string>
 #include <utility>
@@ -24,6 +28,27 @@
 namespace Hardware {
 
 namespace {
+
+class NesRamMirrorView final : public IBusDevice {
+public:
+    explicit NesRamMirrorView(std::span<uint8_t, 0x0800> ram) noexcept : ram_(ram) {}
+    ~NesRamMirrorView() override = default;
+    NesRamMirrorView(const NesRamMirrorView&) = delete;
+    NesRamMirrorView& operator=(const NesRamMirrorView&) = delete;
+    NesRamMirrorView(NesRamMirrorView&&) = delete;
+    NesRamMirrorView& operator=(NesRamMirrorView&&) = delete;
+
+    Byte Read(Word address) override { return ram_[static_cast<size_t>(address) & 0x07FFU]; }
+    void Write(Word address, Byte data) override { ram_[static_cast<size_t>(address) & 0x07FFU] = data; }
+    [[nodiscard]] std::string GetName() const override { return "NesRamMirrorView"; }
+    bool SaveState(std::ostream& out) const override { return out.good(); }
+    bool LoadState(std::istream& inStream) override { return inStream.good(); }
+    [[nodiscard]] Byte* GetRawMemory() override { return ram_.data(); }
+    [[nodiscard]] size_t GetRawMemorySize() const override { return ram_.size(); }
+
+private:
+    std::span<uint8_t, 0x0800> ram_;
+};
 
 void CallSubroutine(CPU& cpu, Bus& bus, uint16_t targetAddr, uint32_t maxCycles) {
     cpu.SP = 0x01FFU;
@@ -34,8 +59,8 @@ void CallSubroutine(CPU& cpu, Bus& bus, uint16_t targetAddr, uint32_t maxCycles)
     cpu.UpdatePagePtr(bus);
 
     uint32_t elapsed = 0U;
+    cpu.remainingCycles = 0;
     while (cpu.PC != NSF::kSentinelAddr && elapsed < maxCycles && !cpu.waiting) {
-        cpu.remainingCycles = 0;
         const int status = cpu.StepFast<false>(bus);
         const int stepCycles = std::max(1, cpu.remainingCycles + 1);
         cpu.remainingCycles = 0;
@@ -87,10 +112,15 @@ NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NS
     songOneBased = std::clamp(songOneBased, 1, static_cast<int>(parsed.totalSongs));
     const auto songZeroBased = static_cast<uint8_t>(songOneBased - 1);
 
-    auto bus = std::make_unique<Bus>();
     auto nsfDevice = std::make_unique<NSF::NSFBusDevice>();
     nsfDevice->LoadImage(parsed);
+    NesRamMirrorView ramView(nsfDevice->GetNesRam());
+    auto bus = std::make_unique<Bus>();
     bus->RegisterDevice(0x0000U, 0xFFFFU, nsfDevice.get());
+    bus->RegisterDevice(0x0000U, 0x07FFU, &ramView, true, true);
+    bus->RegisterDevice(0x0800U, 0x0FFFU, &ramView, true, true);
+    bus->RegisterDevice(0x1000U, 0x17FFU, &ramView, true, true);
+    bus->RegisterDevice(0x1800U, 0x1FFFU, &ramView, true, true);
 
     CPU cpu;
     cpu.Reset();
@@ -114,7 +144,7 @@ NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NS
     }
 
     const auto maxFrames = std::max<uint32_t>(1U, static_cast<uint32_t>(std::ceil(capSec * result.fps)));
-    result.frames.reserve(std::min<uint32_t>(maxFrames, 18000U));
+    result.frames.reserve(std::min<uint32_t>(maxFrames, 2048U));
     NSF::NSFLoopDetector loopDetector(result.fps, maxFrames);
 
     uint32_t effectiveTotalFrames = maxFrames;

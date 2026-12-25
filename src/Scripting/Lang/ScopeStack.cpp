@@ -18,11 +18,12 @@ ScopeStack::Guard::~Guard() {
     }
 }
 
-ScopeStack::ScopeStack() : current_(&globals_) {
-    pool_.reserve(16);
-}
+ScopeStack::ScopeStack() : current_(&globals_) {}
 
 ScopeStack::Guard ScopeStack::enterScope() {
+    if (pool_.capacity() == 0) {
+        pool_.reserve(16);
+    }
     Environment* previous = current_;
     std::unique_ptr<Environment> pooled;
     if (!pool_.empty()) {

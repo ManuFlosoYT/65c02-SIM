@@ -152,8 +152,10 @@ $$\text{AT+HTTPCLIENT}=\text{opt},\text{contentType},"\text{url}"[,"\text{host}"
 - The engine executes the request on a background thread and streams the HTTP response body back through `+IPD` packets!
 
 #### Internal Decoupling: `IESPModemSink` & `ESPRxRingBuffer`
+- **`ATSocketManager`:** Lazily instantiates `std::optional<asio::io_context>`, uses `socket.wait(wait_read)` instead of 1 ms/10 ms polling loops, and handles non-blocking `would_block`/`try_again` retries in `SendDataOnLink()`.
+- **`ATHandler`:** Enforces buffer bounds (`kMaxCommandBufferSize = 4096U`, `kMaxCipsendLength = 65536`) and shrinks oversized buffers when idle.
 - **`IESPModemSink`:** Pure abstract interface implemented by `ESP8266` and injected into `ATHttpClient`, `ATSocketManager`, and `ATHandler` for `EnqueueResponse`, `EnqueueIPD`, `EnqueueLinkClosedResponse`, `RecordTraffic`, `IsMuxEnabled`, `IsRxBufferFull`, and `IsSnifferPaused` without circular dependencies on the `ESP8266` bus device.
-- **`ESPRxRingBuffer`:** Owns the 64 KB power-of-two RX ring buffer (`kRxBufferSize = 65536`, backpressure limit `kRxBackpressureLimit = 2048`) with `alignas(64)` isolation of `statusReg`, `rxHead`, and `rxTail` to prevent false sharing during hot `HasPendingInput()` polling.
+- **`ESPRxRingBuffer`:** Lazily allocates the 64 KB power-of-two RX ring buffer (`kRxBufferSize = 65536`, backpressure limit `kRxBackpressureLimit = 2048`) with bulk `std::memcpy`, an atomic `hasCallback` fast check, and `alignas(64)` isolation of `statusReg`, `rxHead`, and `rxTail` to prevent false sharing during hot `HasPendingInput()` polling.
 
 #### `AT+PING` — Network Ping Service
 [`ATPingService`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/ATPingService.h) resolves hostnames and verifies remote connectivity:
@@ -170,6 +172,7 @@ OK
 The virtual ESP8266 integrates a non-intrusive traffic logger ([`NetworkTrafficLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ESP8266/NetworkTrafficLogger.h)), which owns the canonical traffic types (`TrafficDirection`, `TrafficChannel`, `TrafficPacket`):
 - **Channels:** `ATCommand`, `ATResponse`, `DataPayload`, `TLS_HTTP`, `System`.
 - **Packet Attributes:** Timestamp (ms), direction (`TX`, `RX`, `NetTX`, `NetRX`), link ID, and payload.
+- **Lazy Bounded Storage & Coalescing:** Lazily allocates a ring vector capped at `kMaxTrafficPackets = 512`, coalesces consecutive 1-byte bridged payloads within 5 ms up to 256 bytes, shrinks oversized payload strings on slot reuse, and releases memory via `shrink_to_fit()` in `ClearTrafficLog()`.
 - Software developers can inspect raw network packets in real time via the **Network Sniffer Window** in the GUI frontend.
 
 ---

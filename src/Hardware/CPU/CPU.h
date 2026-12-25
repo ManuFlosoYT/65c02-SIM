@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "Hardware/Core/Bus.h"
 #include "Hardware/Core/SubroutineProfiler.h"
@@ -31,9 +32,9 @@ class CPU : public CPURegisters {
     Word instructionPC = 0;
     bool isInit = false;
     bool pagePtrValid = false;
-    std::atomic<bool> pendingNMI{false};
     uint64_t cycleCount = 0;
     SubroutineProfiler* profiler = nullptr;
+    std::atomic<bool> pendingNMI{false};
 
     bool SaveState(std::ostream& out) const;
     bool LoadState(std::istream& inputStream);
@@ -47,16 +48,16 @@ class CPU : public CPURegisters {
     template <bool Debug>
     int StepCycleAccurate(Bus& bus);
     template <bool Debug>
+    int StepCycleAccurateInitialized(Bus& bus);
+    template <bool Debug>
     int StepFast(Bus& bus);
+    template <bool Debug>
+    int StepFastInitialized(Bus& bus);
 
     template <bool Debug = false>
     void EnsureInit(Bus& bus) {
-        if (!isInit) {
-            PC = ReadWord<Debug>(0xFFFC, bus);
-            UpdatePagePtr(bus);
-            isInit = true;
-        } else if (!pagePtrValid) {
-            UpdatePagePtr(bus);
+        if (!(isInit && pagePtrValid)) [[unlikely]] {
+            EnsureInitSlow<Debug>(bus);
         }
     }
 
@@ -118,7 +119,8 @@ class CPU : public CPURegisters {
     template <bool Debug>
     void AddPageCrossPenalty(Word baseAddr, Word effectiveAddr);
 
-    [[gnu::cold]] inline void UpdatePagePtr(Bus& bus);
+    inline void UpdatePagePtr(Bus& bus);
+    [[gnu::always_inline]] inline void RefreshPagePtr(Bus& bus);
 
     template <bool Debug>
     Byte FetchOpcode(Bus& bus);
@@ -128,6 +130,12 @@ class CPU : public CPURegisters {
     Word FetchWord(Bus& bus);
     template <bool Debug>
     Byte ReadByte(Word addr, Bus& bus);
+    template <bool Debug>
+    Byte ReadByteZP(Byte zpAddr, Bus& bus);
+    template <bool Debug>
+    void WriteByteZP(Byte zpAddr, Byte val, Bus& bus);
+    template <bool Debug, typename Fn>
+    void ModifyByte(Word addr, Bus& bus, Fn&& op);
     template <bool Debug>
     Word ReadWord(Word addr, Bus& bus);
     template <bool Debug>
@@ -143,6 +151,11 @@ class CPU : public CPURegisters {
     Word PopWord(Bus& bus);
 
    private:
+    template <bool Debug>
+    [[gnu::noinline, gnu::cold]] void EnsureInitSlow(Bus& bus);
+    template <bool Debug>
+    [[gnu::noinline, gnu::cold]] Byte FetchPCByteSlow(Bus& bus);
+
     template <bool Debug, uint8_t CdlFlag>
     [[gnu::always_inline]] inline Byte FetchPCByte(Bus& bus);
 
@@ -201,7 +214,16 @@ inline int Hardware::CPU::Step(Bus& bus) {
 }
 
 template <bool Debug>
-inline int Hardware::CPU::StepCycleAccurate(Bus& bus) {
+[[gnu::noinline, gnu::cold]] void Hardware::CPU::EnsureInitSlow(Bus& bus) {
+    if (!isInit) {
+        PC = ReadWord<Debug>(0xFFFC, bus);
+        isInit = true;
+    }
+    UpdatePagePtr(bus);
+}
+
+template <bool Debug>
+inline int Hardware::CPU::StepCycleAccurateInitialized(Bus& bus) {
     if constexpr (Debug) {
         cycleCount++;
     }
@@ -209,8 +231,6 @@ inline int Hardware::CPU::StepCycleAccurate(Bus& bus) {
         remainingCycles--;
         return 0;
     }
-
-    EnsureInit<Debug>(bus);
 
     if (waiting) [[unlikely]] {
         return 0;
@@ -220,9 +240,13 @@ inline int Hardware::CPU::StepCycleAccurate(Bus& bus) {
 }
 
 template <bool Debug>
-inline int Hardware::CPU::StepFast(Bus& bus) {
+inline int Hardware::CPU::StepCycleAccurate(Bus& bus) {
     EnsureInit<Debug>(bus);
+    return StepCycleAccurateInitialized<Debug>(bus);
+}
 
+template <bool Debug>
+inline int Hardware::CPU::StepFastInitialized(Bus& bus) {
     if (waiting) [[unlikely]] {
         return 0;
     }
@@ -234,6 +258,12 @@ inline int Hardware::CPU::StepFast(Bus& bus) {
         return exitCode;
     }
     return Dispatch<Debug>(bus);
+}
+
+template <bool Debug>
+inline int Hardware::CPU::StepFast(Bus& bus) {
+    EnsureInit<Debug>(bus);
+    return StepFastInitialized<Debug>(bus);
 }
 
 template <bool Debug, Hardware::Word VectorAddr>
@@ -295,9 +325,18 @@ inline void Hardware::CPU::AddPageCrossPenalty(Word baseAddr, Word effectiveAddr
     }
 }
 
-[[gnu::cold]] inline void Hardware::CPU::UpdatePagePtr(Bus& bus) {
+inline void Hardware::CPU::UpdatePagePtr(Bus& bus) {
     current_page_base = bus.GetPageReadPtr(PC >> 8);
     pagePtrValid = true;
+}
+
+[[gnu::always_inline]] inline void Hardware::CPU::RefreshPagePtr(Bus& bus) {
+    current_page_base = bus.GetPageReadPtr(PC >> 8);
+}
+
+template <bool Debug>
+[[gnu::noinline, gnu::cold]] Hardware::Byte Hardware::CPU::FetchPCByteSlow(Bus& bus) {
+    return bus.Read<Debug>(PC);
 }
 
 template <bool Debug, uint8_t CdlFlag>
@@ -312,11 +351,11 @@ template <bool Debug, uint8_t CdlFlag>
     if (current_page_base != nullptr) [[likely]] {
         dato = current_page_base[static_cast<Byte>(PC)];
     } else {
-        dato = bus.Read<Debug>(PC);
+        dato = FetchPCByteSlow<Debug>(bus);
     }
     PC++;
     if ((PC & 0xFF) == 0) [[unlikely]] {
-        UpdatePagePtr(bus);
+        RefreshPagePtr(bus);
     }
     return dato;
 }
@@ -355,6 +394,48 @@ inline Hardware::Byte Hardware::CPU::ReadByte(Word addr, Bus& bus) {
         bus.LogCDL(addr, CDL_DATA);
     }
     return bus.Read<Debug>(addr);
+}
+
+template <bool Debug>
+inline Hardware::Byte Hardware::CPU::ReadByteZP(Byte zpAddr, Bus& bus) {
+    if constexpr (Debug) {
+        bus.LogCDL(zpAddr, CDL_DATA);
+        return bus.Read<true>(zpAddr);
+    }
+    if (const Byte* page0 = bus.GetPageReadPtr(0)) [[likely]] {
+        return page0[zpAddr];
+    }
+    return bus.Read<false>(zpAddr);
+}
+
+template <bool Debug>
+inline void Hardware::CPU::WriteByteZP(Byte zpAddr, Byte val, Bus& bus) {
+    if constexpr (Debug) {
+        bus.Write<true>(zpAddr, val);
+        return;
+    }
+    if (Byte* page0 = bus.GetPageWritePtr(0)) [[likely]] {
+        page0[zpAddr] = val;
+        return;
+    }
+    bus.Write<false>(zpAddr, val);
+}
+
+template <bool Debug, typename Fn>
+inline void Hardware::CPU::ModifyByte(Word addr, Bus& bus, Fn&& op) {
+    if constexpr (!Debug) {
+        if (Byte* writePage = bus.GetPageWritePtr(addr >> 8)) [[likely]] {
+            Byte& cell = writePage[addr & 0xFFU];
+            cell = std::forward<Fn>(op)(cell);
+            return;
+        }
+        const Byte oldVal = bus.Read<false>(addr);
+        bus.Write<false>(addr, std::forward<Fn>(op)(oldVal));
+    } else {
+        bus.LogCDL(addr, CDL_DATA);
+        const Byte oldVal = bus.Read<true>(addr);
+        bus.Write<true>(addr, std::forward<Fn>(op)(oldVal));
+    }
 }
 
 template <bool Debug>

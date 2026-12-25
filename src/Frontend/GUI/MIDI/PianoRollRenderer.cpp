@@ -38,11 +38,14 @@ constexpr ImU32 SID_CULLED_COLOR = IM_COL32(185, 70, 70, 165);
 }
 
 void RenderGridAndNotes(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
-                        const MIDIProject& project, std::size_t selectedTrackIndex, const MIDITrack& activeTrack,
+                        const MIDIProjectSession& session, std::size_t selectedTrackIndex, const MIDITrack& activeTrack,
                         MIDITrackRole activeRole, double playheadBeats, double startBeatVis, double endBeatVis) {
+    const MIDIProject& project = session.GetProject();
     const float rowHeight = controller.GetRowHeight();
     const double snapBeats = controller.GetSnapBeats();
     const float pixelsPerBeat = controller.GetPixelsPerBeat();
+    const double visWinStart = startBeatVis - 1.0;
+    const double visWinEnd = endBeatVis + 1.0;
 
     dl->PushClipRect(layout.gridMin, layout.gridMax, true);
     for (int pitch = PIANO_ROLL_MIN_PITCH; pitch <= PIANO_ROLL_MAX_PITCH; ++pitch) {
@@ -84,7 +87,15 @@ void RenderGridAndNotes(ImDrawList* dl, const PianoRollController& controller, c
             if (other.muted) {
                 continue;
             }
-            for (const auto& note : other.notes) {
+            const auto& sortedOther = session.GetSortedTrackNotes(tIdx);
+            const auto startIt = std::lower_bound(sortedOther.prefixMaxEndBeat.begin(),
+                                                  sortedOther.prefixMaxEndBeat.end(), visWinStart);
+            for (auto pos = static_cast<std::size_t>(startIt - sortedOther.prefixMaxEndBeat.begin());
+                 pos < sortedOther.indices.size(); ++pos) {
+                const auto& note = other.notes.at(sortedOther.indices.at(pos));
+                if (note.startBeat > visWinEnd) {
+                    break;
+                }
                 const float x0 = controller.BeatToScreenX(note.startBeat, layout);
                 const float x1 =
                     std::max(x0 + 4.0F, controller.BeatToScreenX(note.startBeat + note.durationBeats, layout));
@@ -98,7 +109,15 @@ void RenderGridAndNotes(ImDrawList* dl, const PianoRollController& controller, c
         }
     }
 
-    for (const auto& note : activeTrack.notes) {
+    const auto& sortedActive = session.GetSortedTrackNotes(selectedTrackIndex);
+    const auto activeStartIt = std::lower_bound(sortedActive.prefixMaxEndBeat.begin(),
+                                                sortedActive.prefixMaxEndBeat.end(), visWinStart);
+    for (auto pos = static_cast<std::size_t>(activeStartIt - sortedActive.prefixMaxEndBeat.begin());
+         pos < sortedActive.indices.size(); ++pos) {
+        const auto& note = activeTrack.notes.at(sortedActive.indices.at(pos));
+        if (note.startBeat > visWinEnd) {
+            break;
+        }
         const float x0 = controller.BeatToScreenX(note.startBeat, layout);
         const float x1 = std::max(x0 + 6.0F, controller.BeatToScreenX(note.startBeat + note.durationBeats, layout));
         const float y0 = controller.PitchToScreenY(note.pitch, layout) + 1.0F;
@@ -209,7 +228,8 @@ void RenderKeyboard(ImDrawList* dl, const PianoRollController& controller, const
 }
 
 void RenderVelocityLane(ImDrawList* dl, const PianoRollController& controller, const PianoRollLayout& layout,
-                        const MIDITrack& activeTrack, float playheadX) {
+                        const MIDIProjectSession& session, std::size_t selectedTrackIndex,
+                        const MIDITrack& activeTrack, float playheadX, double startBeatVis, double endBeatVis) {
     dl->AddRectFilled(layout.velLabelMin, layout.velLabelMax, ImColor(Theme::Surface));
     dl->AddText(ImVec2(layout.velLabelMin.x + 6.0F, layout.velLabelMin.y + 8.0F), ImColor(Theme::AccentPrimary),
                 "VELOCITY");
@@ -221,7 +241,17 @@ void RenderVelocityLane(ImDrawList* dl, const PianoRollController& controller, c
     dl->PushClipRect(layout.velMin, layout.velMax, true);
     dl->AddRectFilled(layout.velMin, layout.velMax, IM_COL32(12, 15, 22, 255));
     dl->AddLine(layout.velMin, ImVec2(layout.velMax.x, layout.velMin.y), ImColor(Theme::BorderSubtle), 1.5F);
-    for (const auto& note : activeTrack.notes) {
+    const double visWinStart = startBeatVis - 1.0;
+    const double visWinEnd = endBeatVis + 1.0;
+    const auto& sortedActive = session.GetSortedTrackNotes(selectedTrackIndex);
+    const auto startIt = std::lower_bound(
+        sortedActive.indices.begin(), sortedActive.indices.end(), visWinStart,
+        [&activeTrack](std::size_t noteIdx, double val) { return activeTrack.notes.at(noteIdx).startBeat < val; });
+    for (auto it = startIt; it != sortedActive.indices.end(); ++it) {
+        const auto& note = activeTrack.notes.at(*it);
+        if (note.startBeat > visWinEnd) {
+            break;
+        }
         const float x = controller.BeatToScreenX(note.startBeat, layout);
         if (x < layout.velMin.x - 10.0F || x > layout.velMax.x + 10.0F) {
             continue;
@@ -264,11 +294,11 @@ void RenderPianoRoll(ImDrawList* dl, const PianoRollController& controller, cons
     const double endBeatVis = std::ceil(controller.ScreenXToBeat(layout.gridMax.x, layout)) + 1.0;
     const float playheadX = controller.BeatToScreenX(playheadBeats, layout);
 
-    RenderGridAndNotes(dl, controller, layout, project, safeIdx, activeTrack, activeRole, playheadBeats, startBeatVis,
+    RenderGridAndNotes(dl, controller, layout, session, safeIdx, activeTrack, activeRole, playheadBeats, startBeatVis,
                        endBeatVis);
     RenderRuler(dl, controller, layout, project, playheadX, startBeatVis, endBeatVis);
     RenderKeyboard(dl, controller, layout, activeTrack);
-    RenderVelocityLane(dl, controller, layout, activeTrack, playheadX);
+    RenderVelocityLane(dl, controller, layout, session, safeIdx, activeTrack, playheadX, startBeatVis, endBeatVis);
 
     if (const auto& tip = controller.GetPendingTooltip(); tip.has_value()) {
         ImGui::BeginTooltip();

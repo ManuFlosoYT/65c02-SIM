@@ -19,17 +19,25 @@ void SIDViewerPanel::DrawContent(Backend::IEmulatorBackend* backend,
 
     std::array<float, SIDAudioAnalyzer::NUM_BANDS> spectrum{};
     std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS> voiceShares{};
-    audioAnalyzer_.ProcessFFT(backend->GetSID(), spectrum, voiceShares, shouldUpdate);
+    bool fftComputed = false;
+    auto ensureFFT = [&]() {
+        if (!fftComputed) {
+            audioAnalyzer_.ProcessFFT(backend->GetSID(), spectrum, voiceShares, shouldUpdate);
+            fftComputed = true;
+        }
+    };
 
     bool trackerTabActive = false;
     if (ImGui::BeginTabBar("SIDViewerTabs")) {
         if (ImGui::BeginTabItem("Oscillators")) {
+            ensureFFT();
             oscTab_.Draw(backend->GetSID(), audioAnalyzer_, sidTime_, shouldUpdate,
                          emulation.sidPhaseTrigger, emulation.sidADSRWarning, spectrum, voiceShares);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("FFT Spectrogram")) {
+            ensureFFT();
             spectrumTab_.Draw(backend->GetSID(), spectrum, voiceShares, shouldUpdate);
             ImGui::EndTabItem();
         }

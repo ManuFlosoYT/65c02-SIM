@@ -37,6 +37,7 @@ struct ScannerState {
 
     void Clear() {
         candidates.clear();
+        candidates.shrink_to_fit();
         scanned = false;
     }
 };

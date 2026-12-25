@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 
 namespace Hardware {
@@ -46,12 +47,20 @@ class LogicAnalyzer {
         frozen.store(false, std::memory_order_relaxed);
     }
 
+    void EnsureAllocated() noexcept;
+
     inline void RecordSample(const LogicSample& sample) noexcept {
         if (frozen.load(std::memory_order_relaxed)) {
             return;
         }
+        if (!buffer) [[unlikely]] {
+            EnsureAllocated();
+            if (!buffer) {
+                return;
+            }
+        }
         const uint64_t idx = writeIndex.load(std::memory_order_relaxed);
-        buffer[idx & (BUFFER_SIZE - 1)] = sample;
+        (*buffer)[idx & (BUFFER_SIZE - 1)] = sample;
         writeIndex.store(idx + 1, std::memory_order_release);
     }
 
@@ -65,7 +74,7 @@ class LogicAnalyzer {
     void Clear() noexcept { writeIndex.store(0, std::memory_order_release); }
 
    private:
-    std::array<LogicSample, BUFFER_SIZE> buffer{};
+    std::unique_ptr<std::array<LogicSample, BUFFER_SIZE>> buffer;
     alignas(64) std::atomic<uint64_t> writeIndex{0};
     alignas(64) std::atomic<bool> frozen{false};
 };

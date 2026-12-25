@@ -106,9 +106,20 @@ void ESP8266::EnqueueResponse(std::string_view response) {
 
 void ESP8266::EnqueueIPD(int linkId, const char* data, size_t bytesRead) {
     if (!IsSnifferPaused()) {
-        std::string tag = "+IPD (" + std::to_string(bytesRead) + " B)";
-        RecordTraffic(TrafficDirection::RX, TrafficChannel::DataPayload, linkId, tag,
-                      std::string_view(data, bytesRead));
+        std::array<char, 40> tagBuf{};
+        char* tp = tagBuf.data();
+        constexpr std::string_view kTagPrefix = "+IPD (";
+        constexpr std::string_view kTagSuffix = " B)";
+        std::memcpy(tp, kTagPrefix.data(), kTagPrefix.size());
+        tp += kTagPrefix.size();
+        auto [te, tec] = std::to_chars(tp, tagBuf.data() + tagBuf.size() - kTagSuffix.size(), bytesRead);
+        if (tec == std::errc{}) {
+            std::memcpy(te, kTagSuffix.data(), kTagSuffix.size());
+            te += kTagSuffix.size();
+            RecordTraffic(TrafficDirection::RX, TrafficChannel::DataPayload, linkId,
+                          std::string_view(tagBuf.data(), static_cast<size_t>(te - tagBuf.data())),
+                          std::string_view(data, bytesRead));
+        }
     }
 
     std::array<char, 64> headerBuf{};

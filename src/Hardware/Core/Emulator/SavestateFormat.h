@@ -53,6 +53,16 @@ class SavestateFormat {
                                int& outTargetIps,
                                bool& outAutoReload);
 
+    static bool SaveRewindBuffer(std::string& target,
+                                 const HardwareRig& rig,
+                                 int targetIps,
+                                 bool autoReload);
+
+    static bool LoadRewindBuffer(std::span<char> buffer,
+                                 HardwareRig& rig,
+                                 int& outTargetIps,
+                                 bool& outAutoReload);
+
     static void SaveInternalState(std::ostream& stateStream,
                                   const HardwareRig& rig,
                                   int targetIps,

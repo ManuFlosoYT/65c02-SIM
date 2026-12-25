@@ -11,6 +11,7 @@ namespace Frontend::Platform {
 
 void RunMainLoop(SDL_Window* window, MainLoopCallbacks callbacks) {
     int framesToRender = 2;
+    bool trimmedForIdle = false;
 
     auto runProtectedTick = [&]() {
         std::string crashError;
@@ -33,7 +34,10 @@ void RunMainLoop(SDL_Window* window, MainLoopCallbacks callbacks) {
         const bool active = callbacks.isEmulationActive && callbacks.isEmulationActive();
         if (!active) {
             if (framesToRender <= 0) {
-                TrimProcessMemory();
+                if (!trimmedForIdle) {
+                    TrimProcessMemory();
+                    trimmedForIdle = true;
+                }
                 SDL_Event event;
                 if (SDL_WaitEventTimeout(&event, 250)) {
                     if (callbacks.onEvent) {
@@ -47,6 +51,7 @@ void RunMainLoop(SDL_Window* window, MainLoopCallbacks callbacks) {
                         }
                     }
                     framesToRender = 2;
+                    trimmedForIdle = false;
                 }
             }
             if (framesToRender > 0) {
@@ -55,6 +60,7 @@ void RunMainLoop(SDL_Window* window, MainLoopCallbacks callbacks) {
             }
         } else {
             framesToRender = 2;
+            trimmedForIdle = false;
             runProtectedTick();
         }
     }

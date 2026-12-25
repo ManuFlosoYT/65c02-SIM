@@ -29,6 +29,7 @@ private:
     std::array<float, SIDAudioAnalyzer::NUM_BANDS> fullPeakHold_{};
     std::array<float, SIDAudioAnalyzer::NUM_BANDS> fullPeakTimers_{};
     std::array<std::array<WaterfallCell, kWaterfallCols>, kWaterfallRows> waterfallGrid_{};
+    int waterfallHead_ = 0;
 };
 
 }  // namespace GUI

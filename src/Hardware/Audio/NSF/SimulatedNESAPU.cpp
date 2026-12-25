@@ -164,8 +164,8 @@ std::array<NSFChannelFrameState, 4> SimulatedNESAPU::EvaluateFrameState(
                 retrig = true;
             }
             out[i] = NSFChannelFrameState{
-                .volume = vol,
                 .period = p.timer,
+                .volume = vol,
                 .duty = p.duty,
                 .retrigger = retrig,
             };
@@ -176,8 +176,8 @@ std::array<NSFChannelFrameState, 4> SimulatedNESAPU::EvaluateFrameState(
     if (triVol > 0U) {
         const bool retrig = isFirstFrame || prev[2].volume == 0U;
         out[2] = NSFChannelFrameState{
-            .volume = triVol,
             .period = triangle_.timer,
+            .volume = triVol,
             .duty = 0U,
             .retrigger = retrig,
         };
@@ -194,8 +194,8 @@ std::array<NSFChannelFrameState, 4> SimulatedNESAPU::EvaluateFrameState(
             retrig = true;
         }
         out[3] = NSFChannelFrameState{
-            .volume = noiseVol,
             .period = noise_.periodIdx,
+            .volume = noiseVol,
             .duty = noise_.mode,
             .retrigger = retrig,
         };

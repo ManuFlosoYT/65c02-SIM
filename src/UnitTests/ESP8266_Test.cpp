@@ -207,3 +207,42 @@ TEST(ATHandlerTest, DeterministicStandalone) {
     handler.ProcessCommand("AT+CWQAP\r\n");
     EXPECT_FALSE(handler.IsWifiConnected());
 }
+
+TEST(NetworkTrafficLoggerTest, LazyStartCoalescingWrapAndClear) {
+    NetworkTrafficLogger logger;
+    EXPECT_EQ(logger.GetVersion(), 0U);
+    EXPECT_TRUE(logger.GetTrafficLog().empty());
+
+    uint64_t seenVersion = 0U;
+    std::vector<TrafficPacket> snapshot;
+    EXPECT_FALSE(logger.GetTrafficLogIfChanged(seenVersion, snapshot));
+
+    // Consecutive 1-byte entries on the same channel/tag within 5 ms coalesce
+    logger.Record(TrafficDirection::TX, TrafficChannel::ATCommand, -1, "ACIA -> ESP8266", "A");
+    logger.Record(TrafficDirection::TX, TrafficChannel::ATCommand, -1, "ACIA -> ESP8266", "T");
+    logger.Record(TrafficDirection::TX, TrafficChannel::ATCommand, -1, "ACIA -> ESP8266", "\r");
+    logger.Record(TrafficDirection::TX, TrafficChannel::ATCommand, -1, "ACIA -> ESP8266", "\n");
+    EXPECT_TRUE(logger.GetTrafficLogIfChanged(seenVersion, snapshot));
+    ASSERT_EQ(snapshot.size(), 1U);
+    EXPECT_EQ(snapshot[0].payload, "AT\r\n");
+    EXPECT_FALSE(logger.GetTrafficLogIfChanged(seenVersion, snapshot));
+
+    // Multi-byte entry or different tag must start a new packet
+    logger.Record(TrafficDirection::RX, TrafficChannel::ATResponse, -1, "ESP8266", "OK");
+    EXPECT_EQ(logger.GetTrafficLog().size(), 2U);
+
+    logger.ClearTrafficLog();
+    EXPECT_TRUE(logger.GetTrafficLog().empty());
+    EXPECT_GT(logger.GetVersion(), seenVersion);
+
+    // Push an oversized payload then wrap the 512-entry ring to exercise slot replacement
+    const std::string bigPayload(8192U, 'Z');
+    logger.Record(TrafficDirection::NetRX, TrafficChannel::DataPayload, 0, "BIG", bigPayload);
+    for (int i = 0; i < 512; ++i) {
+        logger.Record(TrafficDirection::TX, TrafficChannel::ATCommand, -1, "OK", "ok");
+    }
+    const auto wrapped = logger.GetTrafficLog();
+    EXPECT_EQ(wrapped.size(), 512U);
+    EXPECT_EQ(wrapped.front().payload, "ok");
+    EXPECT_EQ(wrapped.back().payload, "ok");
+}

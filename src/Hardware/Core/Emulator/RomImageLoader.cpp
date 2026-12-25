@@ -3,7 +3,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <system_error>
 #include <vector>
 
@@ -45,11 +44,18 @@ bool RomImageLoader::LoadFromFile(HardwareRig& rig, const std::string& binPath, 
         return false;
     }
 
-    std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    if (buffer.size() != fileSize) {
-        errorMsg = "Error reading file " + binPath;
-        Core::Logger::Error("{}", errorMsg);
-        return false;
+    std::vector<char> raw(static_cast<size_t>(fileSize));
+    if (fileSize > 0) {
+        file.read(raw.data(), static_cast<std::streamsize>(fileSize));
+        if (file.gcount() != static_cast<std::streamsize>(fileSize)) {
+            errorMsg = "Error reading file " + binPath;
+            Core::Logger::Error("{}", errorMsg);
+            return false;
+        }
+    }
+    std::vector<uint8_t> buffer(raw.size());
+    if (!buffer.empty()) {
+        std::memcpy(buffer.data(), raw.data(), buffer.size());
     }
 
     return LoadFromMemory(rig, buffer, binPath, errorMsg, watcher, setupHardware);

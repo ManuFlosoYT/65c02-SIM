@@ -1,6 +1,7 @@
 #include "Hardware/Core/BusAddressMapper.h"
 #include "Hardware/Core/Logger.h"
 
+#include <algorithm>
 #include <format>
 #include <iostream>
 #include <stdexcept>
@@ -8,60 +9,95 @@
 
 namespace Hardware {
 
-void BusAddressMapper::RebuildMaps(const std::vector<DeviceRegistration>& devices,
-                                   std::array<BusSlot, BUS_SIZE>& deviceMap,
-                                   std::array<Byte*, 256>& pageReadMap,
-                                   std::array<Byte*, 256>& pageWriteMap) {
-    deviceMap.fill({nullptr, 0});
+void BusDeviceTable::BuildFromPages(const std::vector<DeviceRegistration>& devices,
+                                    std::array<Byte*, 256>& pageReadMap,
+                                    std::array<Byte*, 256>& pageWriteMap) {
+    Clear();
 
-    for (const auto& reg : devices) {
-        if (reg.isVirtual) {
-            continue;
-        }
-        if (reg.enabled && !reg.ignoreCollision) {
-            for (int i = reg.startAddress; i <= static_cast<int>(reg.endAddress); ++i) {
-                if (deviceMap[static_cast<size_t>(i)].device != nullptr) {
-                    throw std::runtime_error(
-                        "Memory collision detected during "
-                        "RebuildDeviceMap for: " +
-                        reg.device->GetName());
-                }
-                deviceMap[static_cast<size_t>(i)].device = reg.device;
-                deviceMap[static_cast<size_t>(i)].offset = static_cast<Word>(i - reg.startAddress);
+    auto findOrAddDevice = [this](IBusDevice* device) -> uint16_t {
+        for (size_t idx = 0; idx < devicePointers.size(); ++idx) {
+            if (devicePointers[idx] == device) {
+                return static_cast<uint16_t>(idx);
             }
         }
-    }
-
-    for (const auto& reg : devices) {
-        if (reg.isVirtual) {
-            continue;
+        if (devicePointers.size() >= kInvalidDevice) {
+            throw std::runtime_error("Too many bus devices for compact device table");
         }
-        if (reg.enabled && reg.ignoreCollision) {
-            for (int i = reg.startAddress; i <= static_cast<int>(reg.endAddress); ++i) {
-                deviceMap[static_cast<size_t>(i)].device = reg.device;
-                deviceMap[static_cast<size_t>(i)].offset = static_cast<Word>(i - reg.startAddress);
-            }
-        }
-    }
+        const auto newIdx = static_cast<uint16_t>(devicePointers.size());
+        devicePointers.push_back(device);
+        return newIdx;
+    };
 
     for (size_t page = 0; page < 256; ++page) {
         pageReadMap[page] = nullptr;
         pageWriteMap[page] = nullptr;
 
+        const size_t pageStart = page << 8U;
+        const size_t pageEnd = pageStart + 0xFFU;
+        std::array<BusSlot, 256> pageSlots{};
+
+        for (const auto& reg : devices) {
+            if (reg.isVirtual || !reg.enabled || reg.ignoreCollision) {
+                continue;
+            }
+            const auto regStart = static_cast<size_t>(reg.startAddress);
+            const auto regEnd = static_cast<size_t>(reg.endAddress);
+            if (regEnd < pageStart || regStart > pageEnd) {
+                continue;
+            }
+            const size_t lo = std::max(pageStart, regStart);
+            const size_t hi = std::min(pageEnd, regEnd);
+            for (size_t addr = lo; addr <= hi; ++addr) {
+                auto& slot = pageSlots[addr - pageStart];
+                if (slot.device != nullptr) {
+                    throw std::runtime_error(
+                        "Memory collision detected during "
+                        "RebuildDeviceMap for: " +
+                        reg.device->GetName());
+                }
+                slot.device = reg.device;
+                slot.offset = static_cast<Word>(addr - regStart);
+            }
+        }
+
+        for (const auto& reg : devices) {
+            if (reg.isVirtual || !reg.enabled || !reg.ignoreCollision) {
+                continue;
+            }
+            const auto regStart = static_cast<size_t>(reg.startAddress);
+            const auto regEnd = static_cast<size_t>(reg.endAddress);
+            if (regEnd < pageStart || regStart > pageEnd) {
+                continue;
+            }
+            const size_t lo = std::max(pageStart, regStart);
+            const size_t hi = std::min(pageEnd, regEnd);
+            for (size_t addr = lo; addr <= hi; ++addr) {
+                auto& slot = pageSlots[addr - pageStart];
+                slot.device = reg.device;
+                slot.offset = static_cast<Word>(addr - regStart);
+            }
+        }
+
+        bool anyMapped = false;
+        for (const auto& slot : pageSlots) {
+            if (slot.device != nullptr) {
+                anyMapped = true;
+                break;
+            }
+        }
+        if (!anyMapped) {
+            continue;
+        }
+
         bool pageIsUniform = true;
-        const size_t pageBase = page << 8U;
-        IBusDevice* firstDevice = deviceMap[pageBase].device;
-        if (firstDevice == nullptr || firstDevice->GetRawMemory() == nullptr) {
+        IBusDevice* firstDevice = pageSlots[0].device;
+        const Word expectedOffset = pageSlots[0].offset;
+        if (firstDevice == nullptr) {
             pageIsUniform = false;
         } else {
-            const Word expectedOffset = deviceMap[pageBase].offset;
-            for (size_t i = 0; i < 256; ++i) {
-                const size_t addr = pageBase | i;
-                if (deviceMap[addr].device != firstDevice) {
-                    pageIsUniform = false;
-                    break;
-                }
-                if (deviceMap[addr].offset != expectedOffset + i) {
+            for (size_t i = 1; i < 256; ++i) {
+                if (pageSlots[i].device != firstDevice ||
+                    pageSlots[i].offset != static_cast<size_t>(expectedOffset) + i) {
                     pageIsUniform = false;
                     break;
                 }
@@ -69,25 +105,46 @@ void BusAddressMapper::RebuildMaps(const std::vector<DeviceRegistration>& device
         }
 
         if (pageIsUniform) {
+            pages[page].uniformDevice = firstDevice;
+            pages[page].baseOffset = expectedOffset;
+
             Byte* rawPtr = firstDevice->GetRawMemory();
-            const size_t devSize = firstDevice->GetRawMemorySize();
-            const auto baseOffset = static_cast<size_t>(deviceMap[pageBase].offset);
+            if (rawPtr != nullptr) {
+                const size_t devSize = firstDevice->GetRawMemorySize();
+                const auto baseOffset = static_cast<size_t>(expectedOffset);
 
-            if (baseOffset >= devSize || (devSize - baseOffset) < 256) {
-                throw std::runtime_error(std::format(
-                    "Invalid memory mapping for device {}: page 0x{:02X} exceeds raw memory size (offset=0x{:04X}, size=0x{:04X})",
-                    firstDevice->GetName(), page, baseOffset, devSize));
+                if (baseOffset >= devSize || (devSize - baseOffset) < 256) {
+                    throw std::runtime_error(std::format(
+                        "Invalid memory mapping for device {}: page 0x{:02X} exceeds raw memory size (offset=0x{:04X}, size=0x{:04X})",
+                        firstDevice->GetName(), page, baseOffset, devSize));
+                }
+
+                Byte* memoryBase = rawPtr + baseOffset;
+
+                pageReadMap[page] = memoryBase;
+
+                if (!firstDevice->IsReadOnly()) {
+                    pageWriteMap[page] = memoryBase;
+                }
             }
-
-            Byte* memoryBase = rawPtr + baseOffset;
-
-            pageReadMap[page] = memoryBase;
-
-            if (!firstDevice->IsReadOnly()) {
-                pageWriteMap[page] = memoryBase;
+        } else {
+            const auto mixedIdx = static_cast<uint16_t>(mixedPages.size());
+            auto& mixed = mixedPages.emplace_back();
+            for (size_t i = 0; i < 256; ++i) {
+                if (pageSlots[i].device != nullptr) {
+                    mixed[i] = {findOrAddDevice(pageSlots[i].device), pageSlots[i].offset};
+                }
             }
+            pages[page].mixedIdx = mixedIdx;
         }
     }
+}
+
+void BusAddressMapper::RebuildMaps(const std::vector<DeviceRegistration>& devices,
+                                   BusDeviceTable& deviceTable,
+                                   std::array<Byte*, 256>& pageReadMap,
+                                   std::array<Byte*, 256>& pageWriteMap) {
+    deviceTable.BuildFromPages(devices, pageReadMap, pageWriteMap);
 }
 
 bool BusAddressMapper::SaveLayout(std::ostream& out, const std::vector<DeviceRegistration>& devices) {

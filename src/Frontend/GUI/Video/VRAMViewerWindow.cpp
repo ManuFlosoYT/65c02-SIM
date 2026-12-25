@@ -306,6 +306,8 @@ void VRAMViewerPanel::UpdateVideoFrame(Backend::IEmulatorBackend* backend,
         surface.ReleaseVRAMAndCRT();
         lastVramBackend_ = nullptr;
         lastVramVersion_ = 0;
+        hasLastCrtParams_ = false;
+        phosphorCooldownFrames_ = 0;
         return;
     }
 
@@ -313,6 +315,8 @@ void VRAMViewerPanel::UpdateVideoFrame(Backend::IEmulatorBackend* backend,
     surface.EnsureVRAMTexture(GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT);
     if (std::exchange(render.crtNeedsReset, false)) {
         surface.ResetCRT();
+        hasLastCrtParams_ = false;
+        phosphorCooldownFrames_ = 0;
     }
 
     bool vramDirty = std::exchange(render.vramNeedsRefresh, false);
@@ -336,13 +340,33 @@ void VRAMViewerPanel::UpdateVideoFrame(Backend::IEmulatorBackend* backend,
     }
 
     if (anyCrtFilters_) {
-        constexpr int internalW = 1440;
-        constexpr int internalH = 1080;
-        const bool isEmulating = backend != nullptr && !backend->IsPaused() && backend->IsRunning();
-        if (vramDirty || !surface.HasProcessedDisplay() || isEmulating) {
+        const bool recordingProcessed = emulation.isRecordingVideo &&
+                                        emulation.recordingSettings.type == RecordingType::Video &&
+                                        emulation.recordingSettings.recordProcessed;
+        const int internalW = recordingProcessed ? 1440 : std::clamp(targetCrtW_, static_cast<int>(GPU::VRAM_WIDTH), 1440);
+        const int internalH = recordingProcessed ? 1080 : std::clamp(targetCrtH_, static_cast<int>(GPU::VRAM_HEIGHT), 1080);
+        const bool paramsChanged = !hasLastCrtParams_ || (crt != lastCrtParams_) ||
+                                   (internalW != lastCrtW_) || (internalH != lastCrtH_);
+        const bool timeDependent = crt.HasTimeDependentFilters();
+        const bool continuousTimeFilter = timeDependent && (crt.interlacing || crt.humBar || crt.noise || crt.vsyncJitter);
+        if (vramDirty || paramsChanged) {
+            phosphorCooldownFrames_ = crt.phosphorDecay ? 32 : 0;
+        }
+        const bool phosphorActive = crt.phosphorDecay && phosphorCooldownFrames_ > 0;
+        if (vramDirty || !surface.HasProcessedDisplay() || paramsChanged || continuousTimeFilter || phosphorActive) {
             surface.ApplyCRT(internalW, internalH, crt, render.crtTime);
+            lastCrtParams_ = crt;
+            hasLastCrtParams_ = true;
+            lastCrtW_ = internalW;
+            lastCrtH_ = internalH;
+            if (!vramDirty && !paramsChanged && phosphorCooldownFrames_ > 0) {
+                --phosphorCooldownFrames_;
+            }
         }
     } else {
+        surface.ReleaseCRT();
+        hasLastCrtParams_ = false;
+        phosphorCooldownFrames_ = 0;
         surface.SetDisplayAsRawVRAM(GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT);
     }
 }
@@ -371,6 +395,9 @@ void VRAMViewerPanel::Draw(Backend::IEmulatorBackend* backend,
 
     const auto imgW = static_cast<float>(GPU::VRAM_WIDTH * scale);
     const auto imgH = static_cast<float>(GPU::VRAM_HEIGHT * scale);
+    const int crtScale = std::min(scale, 14);
+    targetCrtW_ = static_cast<int>(GPU::VRAM_WIDTH) * crtScale;
+    targetCrtH_ = static_cast<int>(GPU::VRAM_HEIGHT) * crtScale;
     const float offsetX = std::floor((avail.x - imgW) * 0.5F);
     const float offsetY = std::floor((avail.y - imgH) * 0.5F);
     if (offsetX > 0.0F) {

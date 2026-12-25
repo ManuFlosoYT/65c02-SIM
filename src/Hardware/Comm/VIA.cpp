@@ -25,12 +25,14 @@ void VIA::Reset() {
     irb_latched = 0;
     ira_latch_full = false;
     irb_latch_full = false;
+    pendingCycles = 0;
     slowFlags = 0;
     t2Step = 1;
     UpdateAnyActive();
 }
 
 Byte VIA::Read(Word address) {
+    FlushPendingCycles();
     switch (static_cast<Register>(address & 0x0FU)) {
         case Register::ORB: {
             ifr &= static_cast<Byte>(~VIAControlLines::OnPortBRead(pcr));
@@ -130,17 +132,17 @@ Byte VIA::ReadDirect(Word address) {
         case Register::DDRA:
             return ddra;
         case Register::T1C_L:
-            return timer1.ReadLow();
+            return static_cast<Byte>(static_cast<Word>(timer1.t1c - pendingCycles) & 0xFFU);
         case Register::T1C_H:
-            return timer1.ReadHigh();
+            return static_cast<Byte>(static_cast<Word>(timer1.t1c - pendingCycles) >> 8U);
         case Register::T1L_L:
             return timer1.ReadLatchLow();
         case Register::T1L_H:
             return timer1.ReadLatchHigh();
         case Register::T2C_L:
-            return timer2.ReadLow();
+            return static_cast<Byte>(static_cast<Word>(timer2.t2c - (pendingCycles * static_cast<uint32_t>(t2Step))) & 0xFFU);
         case Register::T2C_H:
-            return timer2.ReadHigh();
+            return static_cast<Byte>(static_cast<Word>(timer2.t2c - (pendingCycles * static_cast<uint32_t>(t2Step))) >> 8U);
         case Register::SR:
             return shiftRegister.sr;
         case Register::ACR:
@@ -157,6 +159,7 @@ Byte VIA::ReadDirect(Word address) {
 }
 
 void VIA::Write(Word address, Byte data) {
+    FlushPendingCycles();
     switch (static_cast<Register>(address & 0x0FU)) {
         case Register::ORB: {
             Byte old_pins = (irb & ~ddrb) | (GetEffectiveORB() & ddrb);
@@ -282,6 +285,38 @@ void VIA::Write(Word address, Byte data) {
     }
 }
 
+void VIA::SyncAndClockSlow() {
+    if (cyclesUntilEvent == UINT32_MAX) [[unlikely]] {
+        FlushPendingCycles();
+        return;
+    }
+    if (pendingCycles > 0U) {
+        --pendingCycles;
+    }
+    FlushPendingCycles();
+    ClockSlow();
+}
+
+void VIA::ClockMultiSlow(uint32_t cycles) {
+    while (cycles > 0U) {
+        if (cyclesUntilEvent == UINT32_MAX) {
+            FlushPendingCycles();
+            timer1.t1c = static_cast<Word>(timer1.t1c - cycles);
+            timer2.t2c = static_cast<Word>(timer2.t2c - (cycles * static_cast<uint32_t>(t2Step)));
+            return;
+        }
+        const uint32_t toEvent = (cyclesUntilEvent > pendingCycles) ? (cyclesUntilEvent - pendingCycles) : 1U;
+        if (cycles < toEvent) {
+            pendingCycles += cycles;
+            return;
+        }
+        pendingCycles += (toEvent - 1U);
+        FlushPendingCycles();
+        ClockSlow();
+        cycles -= toEvent;
+    }
+}
+
 void VIA::ClockSlow() {
     bool need_update = false;
     if ((slowFlags & SLOW_PULSE_MASK) != 0) [[unlikely]] {
@@ -300,12 +335,14 @@ void VIA::ClockSlow() {
 
     const bool t1_underflowed = HandleTimer1();
     const bool t2_underflowed = HandleTimer2();
-    if ((slowFlags & SLOW_SR_ACTIVE) != 0) [[unlikely]] {
+    if (((slowFlags & SLOW_SR_ACTIVE) != 0U) || (t2_underflowed && shiftRegister.sr_active)) [[unlikely]] {
         HandleShiftRegister(t2_underflowed);
         need_update = true;
     }
     if (need_update || t1_underflowed || t2_underflowed) [[unlikely]] {
         UpdateAnyActive();
+    } else {
+        RecalculateNextEvent();
     }
 }
 
@@ -329,6 +366,7 @@ void VIA::SetCA2(bool val) {
 }
 
 void VIA::SetInputB(Byte val) {
+    FlushPendingCycles();
     if (((acr & 0x20) != 0)) {
         bool old_pb6 = (irb & 0x40) != 0;
         bool new_pb6 = (val & 0x40) != 0;
@@ -364,6 +402,7 @@ void VIA::SetCB1(bool val) {
                 UpdateCB2Output(srRes.cb2Out);
             }
             if (srRes.interruptTriggered) {
+                FlushPendingCycles();
                 ifr |= 0x04;
                 UpdateAnyActive();
             }
@@ -391,9 +430,11 @@ bool VIA::SaveState(std::ostream& out) const {
     ISerializable::Serialize(out, pcr);
     ISerializable::Serialize(out, ifr);
     ISerializable::Serialize(out, ier);
-    ISerializable::Serialize(out, timer1.t1c);
+    const auto effectiveT1c = static_cast<Word>(timer1.t1c - pendingCycles);
+    const auto effectiveT2c = static_cast<Word>(timer2.t2c - (pendingCycles * static_cast<uint32_t>(t2Step)));
+    ISerializable::Serialize(out, effectiveT1c);
     ISerializable::Serialize(out, timer1.t1l);
-    ISerializable::Serialize(out, timer2.t2c);
+    ISerializable::Serialize(out, effectiveT2c);
     ISerializable::Serialize(out, timer2.t2l);
     ISerializable::Serialize(out, timer1.t1Active);
     ISerializable::Serialize(out, timer2.t2_interrupt_armed);
@@ -468,6 +509,7 @@ bool VIA::LoadState(std::istream& inStream) {
         (ca2_pulse_pending ? SLOW_CA2_PULSE : 0U) |
         (cb1_pulse_pending ? SLOW_CB1_PULSE : 0U) |
         (cb2_pulse_pending ? SLOW_CB2_PULSE : 0U));
+    pendingCycles = 0;
     t2Step = ((acr & 0x20) == 0) ? 1 : 0;
     UpdateAnyActive();
     UpdateIRQ();

@@ -1,14 +1,18 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
-#include <vector>
+
+#include "Hardware/Storage/VirtualFAT16Synchronizer.h"
 
 namespace Hardware {
 
@@ -51,8 +55,6 @@ class SDBlockStorage {
     [[nodiscard]] bool IsDeletionAllowed() const noexcept { return allow_host_deletion; }
     void SetDeletionAllowed(bool allow) noexcept { allow_host_deletion = allow; }
 
-    [[nodiscard]] const std::vector<uint8_t>& GetVirtualDisk() const noexcept { return virtual_disk; }
-
     [[nodiscard]] bool IsReadOnly() const noexcept { return is_read_only; }
     void SetReadOnly(bool readOnly) noexcept { is_read_only = readOnly; }
 
@@ -63,6 +65,20 @@ class SDBlockStorage {
     void SetTotalBlocks(uint32_t blocks) noexcept { total_blocks = blocks; }
 
    private:
+    struct CacheEntry {
+        uint32_t lba = 0;
+        bool valid = false;
+        bool dirty = false;
+        std::array<uint8_t, 512> data{};
+    };
+    static constexpr size_t kCacheSectors = 32U;
+    static constexpr size_t kCacheMask = kCacheSectors - 1U;
+
+    void EnsureSectorCache() const;
+    void InvalidateSectorCache() const noexcept;
+    void ReadSectorFromFile(uint32_t lba, std::span<uint8_t, 512> out) const;
+    void WriteSectorToFile(uint32_t lba, std::span<const uint8_t, 512> in) const;
+
     // Hot flags/scalars first so mounted sits on the cache line right after SDCard::data_buffer
     uint32_t total_blocks = 0;
     bool mounted = false;
@@ -71,11 +87,12 @@ class SDBlockStorage {
     bool is_modified = false;
     bool is_read_only = false;
     mutable bool lastWasWrite = false;
-    std::streamoff lastFileOffset = -1;
+    mutable std::streamoff lastFileOffset = -1;
     mutable std::fstream imageFile;
+    mutable std::unique_ptr<std::array<CacheEntry, kCacheSectors>> sectorCache;
     std::unordered_map<std::string, std::filesystem::path> sfnToHostMap;
     std::string currentPath;
-    std::vector<uint8_t> virtual_disk;
+    SparseDiskImage virtual_disk;
 };
 
 }  // namespace Hardware

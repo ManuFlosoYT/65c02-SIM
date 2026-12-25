@@ -257,7 +257,7 @@ bool ConfigManager::Load(EmulationState& emulation, CRTParams& crt) {
 }
 
 bool ConfigManager::CheckAutoReload(EmulationState& emulation, CRTParams& crt) {
-    const auto configPath = GetConfigPath();
+    static const auto configPath = GetConfigPath();
     if (ConfigWatcher::CheckFileModified(configPath)) {
         Core::Logger::Info("External change detected in {}. Reloading...", configPath.string());
         return Load(emulation, crt);

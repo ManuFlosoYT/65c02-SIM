@@ -57,7 +57,7 @@ static_assert(std::is_standard_layout_v<CPURegisters>);
 static_assert(std::is_trivially_copyable_v<CPURegisters>);
 ```
 
-- **Non-Virtual `CPU` Layout (`static_assert(!std::is_polymorphic_v<CPU>)`)**: `Hardware::CPU` inherits directly from `CPURegisters` without inheriting from `ISerializable`, enforced at compile time by `static_assert(!std::is_polymorphic_v<CPU>)`. This eliminates the vtable pointer (`vptr`) from the `alignas(64) CPU cpu` instance in `Core::HardwareRig`; savestate serialization is bridged through the local `CPUSerializable` adapter in `SavestateManager.cpp`.
+- **Non-Virtual `CPU` Layout (`static_assert(!std::is_polymorphic_v<CPU>)`)**: `Hardware::CPU` inherits directly from `CPURegisters` (14 B) without inheriting from `ISerializable`, enforced at compile time by `static_assert(!std::is_polymorphic_v<CPU>)`. This eliminates the vtable pointer (`vptr`) from the `alignas(64) CPU cpu` instance in `Core::HardwareRig`; members are ordered to eliminate the 7-byte internal padding hole while remaining 56 bytes total. Savestate serialization is bridged through the local `CPUSerializable` adapter in `SavestateManager.cpp`.
 - **Shared Flag Helper (`CPURegisters::UpdateZN`)**: `CPURegisters::UpdateZN(Byte value)` updates the unpacked `Z` and `N` flags branchlessly (`Z = value == 0`, `N = value >> 7U`) across instruction executors.
 - **Lock-Free NMI Signaling (`std::atomic<bool> pendingNMI`)**: `CPU::pendingNMI` is stored as `std::atomic<bool>` (`TriggerNMI()`, `ClearPendingNMI()`, `HasPendingNMI()` with `std::memory_order_relaxed`) for lock-free cross-thread NMI signaling, while `instructionPC` lives on `CPU` itself.
 
@@ -169,10 +169,11 @@ inline Hardware::Byte Hardware::CPU::FetchOpcode(Bus& bus) {
 }
 ```
 
+- **Single-Branch Initialization & Initialized Step Entry Points**: `EnsureInit()` uses a single-branch check, and `ExecutionKernel` calls `StepCycleAccurateInitialized` / `StepFastInitialized` once initialized to skip redundant initialization checks on the hot path.
 - **Addressing Mode Helpers (`AddressingModes.h`)**: [`src/Hardware/CPU/Instructions/AddressingModes.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/CPU/Instructions/AddressingModes.h) centralizes `ZP`, `ZPX`, `ZPY`, `ABS`, `ABSX`, `ABSY`, `INDX`, `INDY`, `IND_ZP`, and `BranchRelative` as `[[gnu::always_inline]]` templates parameterized on `<bool Debug>` (and `<bool PageCrossPenalty>` / `<bool AddTakenCycle>`).
-- **Read-Only Page Base Indexing (`FetchPCByte`)**: `FetchOpcode<Debug>` and `FetchByte<Debug>` delegate to the private `[[gnu::always_inline]]` helper `FetchPCByte<Debug, CdlFlag>`, indexing `current_page_base[static_cast<Byte>(PC)]` without mutating a cursor pointer, while `FetchWord<Debug>` reads both 16-bit operand bytes in one check whenever `static_cast<Byte>(PC) < 0xFE`.
-- **Cold Page Refresh**: When `PC` crosses a 256-byte page boundary (`(PC & 0xFF) == 0`), `[[gnu::noinline, gnu::cold]] UpdatePagePtr(bus)` resolves `bus.GetPageReadPtr(PC >> 8)` and marks `pagePtrValid = true`.
-- **Zero-Page & Word Read Fast Paths**: When `!Debug`, `ReadWord` and `ReadWordZP` also read both bytes directly from `bus.GetPageReadPtr(...)` whenever the 16-bit read does not straddle a page boundary.
+- **Read-Only Page Base Indexing (`FetchPCByte`) & Outlined Slow Paths**: `FetchOpcode<Debug>` and `FetchByte<Debug>` delegate to the private `[[gnu::always_inline]]` helper `FetchPCByte<Debug, CdlFlag>`, indexing `current_page_base[static_cast<Byte>(PC)]` without mutating a cursor pointer, while `FetchWord<Debug>` reads both 16-bit operand bytes in one check whenever `static_cast<Byte>(PC) < 0xFE`. Out-of-line slow paths (`FetchPCByteSlow`, `Bus::ReadSlow`, `Bus::WriteSlow`) keep the hot instruction-fetch and memory access paths compact.
+- **Page Refresh (`RefreshPagePtr` vs. `UpdatePagePtr`)**: When `PC` crosses a 256-byte page boundary (`(PC & 0xFF) == 0`), `RefreshPagePtr(bus)` resolves `bus.GetPageReadPtr(PC >> 8)` inlineable without `[[gnu::cold]]` penalty, while `UpdatePagePtr(bus)` handles the non-inline refresh path (with `[[gnu::cold]]` removed).
+- **Zero-Page, RMW & Word Read Fast Paths**: When `!Debug`, `ReadByteZP`/`WriteByteZP`, single-lookup `ModifyByte` read-modify-write helpers, and `ReadWord`/`ReadWordZP` access `bus.GetPageReadPtr(...)` / `bus.GetPageWritePtr(...)` directly whenever the access stays within a single page.
 
 ---
 

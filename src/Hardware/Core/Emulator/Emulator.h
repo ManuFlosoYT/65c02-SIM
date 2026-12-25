@@ -54,6 +54,7 @@ class Emulator final : public Backend::IEmulatorBackend {
     void StepBack() override;
 
     int Step() override;
+    int StepBatch(int count) override;
     template <bool Debug>
     int Step();
 
@@ -296,6 +297,9 @@ inline void Core::Emulator::SetRewindSnapshotsEnabled(bool enabled) { savestateM
 inline void Core::Emulator::SaveStateToBuffer() { savestateManager.SaveStateToBuffer(); }
 
 inline void Core::Emulator::SetLogicAnalyzerEnabled(bool enabled) {
+    if (enabled) {
+        rig.logicAnalyzer.EnsureAllocated();
+    }
     rig.logicAnalyzerEnabled.store(enabled, std::memory_order_relaxed);
 }
 inline bool Core::Emulator::IsLogicAnalyzerEnabled() const {

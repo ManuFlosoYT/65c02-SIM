@@ -43,6 +43,19 @@ public:
     [[nodiscard]] virtual bool CanRewind() const = 0;
     virtual void StepBack() = 0;
     virtual int Step() = 0;
+    virtual int StepBatch(int count) {
+        int ran = 0;
+        for (; ran < count; ++ran) {
+            if (IsHalted()) {
+                break;
+            }
+            if (Step() != 0) {
+                ++ran;
+                break;
+            }
+        }
+        return ran;
+    }
     virtual void SetRewindSnapshotsEnabled(bool enabled) = 0;
 
     virtual void Start() = 0;

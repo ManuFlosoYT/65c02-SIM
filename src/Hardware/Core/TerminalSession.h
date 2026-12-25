@@ -36,6 +36,7 @@ class TerminalSession final : public Hardware::ISerializable {
     [[nodiscard]] bool IsAlternateScreen() const noexcept;
     [[nodiscard]] uint32_t GetDefaultFg() const noexcept;
     [[nodiscard]] uint32_t GetDefaultBg() const noexcept;
+    [[nodiscard]] uint64_t GetVersion() const noexcept;
     [[nodiscard]] std::mutex& GetMutex() const noexcept;
     void CaptureRenderSnapshot(RenderSnapshot& outSnapshot) const;
 

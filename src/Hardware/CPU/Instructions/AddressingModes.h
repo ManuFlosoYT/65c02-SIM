@@ -78,7 +78,7 @@ template <bool Debug, bool AddTakenCycle = true>
     cpu.AddPageCrossPenalty<Debug>(oldPC, target);
     cpu.PC = target;
     if (((oldPC ^ target) & 0xFF00U) != 0U) [[unlikely]] {
-        cpu.UpdatePagePtr(bus);
+        cpu.RefreshPagePtr(bus);
     }
 }
 

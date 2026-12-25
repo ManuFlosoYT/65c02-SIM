@@ -129,7 +129,7 @@ void EmulationEngine::ThreadLoop() {
                 continue;
             }
 
-            int currentTarget = targetIPS.load();
+            int currentTarget = targetIPS.load(std::memory_order_relaxed);
             if (currentTarget <= 0) {
                 currentTarget = 1;
             }
@@ -152,8 +152,7 @@ void EmulationEngine::ThreadLoop() {
             instructionsThisSecond += slice.instructions;
             slicesThisSecond++;
 
-            const auto now = high_resolution_clock::now();
-            if (duration_cast<seconds>(now - lastSecondTime).count() >= 1) {
+            if (duration_cast<seconds>(sliceEnd - lastSecondTime).count() >= 1) {
                 telemetry.CommitSecond(cyclesThisSecond, cpuCyclesThisSecond, gpuCyclesThisSecond,
                                        instructionsThisSecond, slicesThisSecond, emulationThisSecond,
                                        sleepThisSecond, lateThisSecond);
@@ -165,22 +164,21 @@ void EmulationEngine::ThreadLoop() {
                 emulationThisSecond = 0;
                 sleepThisSecond = 0;
                 lateThisSecond = 0;
-                lastSecondTime = now;
+                lastSecondTime = sliceEnd;
             }
 
             nextSliceTime += milliseconds(sliceDurationMs);
 
-            const auto sleepCheckTime = high_resolution_clock::now();
-            if (sleepCheckTime < nextSliceTime) {
-                sleepThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(nextSliceTime - sleepCheckTime).count());
+            if (sliceEnd < nextSliceTime) {
+                sleepThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(nextSliceTime - sliceEnd).count());
                 std::this_thread::sleep_until(nextSliceTime);
             } else {
-                lateThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(sleepCheckTime - nextSliceTime).count());
-                nextSliceTime = sleepCheckTime;
+                lateThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(sliceEnd - nextSliceTime).count());
+                nextSliceTime = sliceEnd;
                 std::this_thread::yield();
             }
 
-            CheckAutoReload(lastWatchCheck, now);
+            CheckAutoReload(lastWatchCheck, sliceEnd);
         }
     } catch (const std::exception& e) {
         if (onError) {
@@ -216,7 +214,7 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
     rig.EnsureWatchpointWriteHook();
     const bool hasBreakpoints = rig.breakpointManager.HasAnyBreakpointsFast();
     const bool hasComplex = rig.breakpointManager.HasComplexBreakpoints();
-    const bool hooks = rig.bus.HasActiveHooks() || hasBreakpoints ||
+    const bool hooks = rig.bus.HasActiveHooks() ||
                        rig.logicAnalyzerEnabled.load(std::memory_order_relaxed);
 
     while (remaining > 0) {

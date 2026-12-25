@@ -6,7 +6,7 @@
 #include <array>
 #include <cmath>
 #include <format>
-#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,6 +17,19 @@
 
 namespace GUI {
 
+namespace {
+
+template <typename... Args>
+void DrawFormattedColoredText(const ImVec4& color, std::format_string<Args...> fmt, Args&&... args) {
+    std::array<char, 32> buf{};
+    const auto res = std::format_to_n(buf.data(), buf.size() - 1, fmt, std::forward<Args>(args)...);
+    const size_t len = std::min(static_cast<size_t>(res.size), buf.size() - 1);
+    buf.at(len) = '\0';
+    DrawSIDColoredText(color, std::string_view(buf.data(), len));
+}
+
+}  // namespace
+
 void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
     ImGui::PushID("FilterAndRegistersTab");
 
@@ -24,8 +37,25 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
     const uint8_t reg18 = sid.GetRegister(0x18);
     const SIDFilterState filter = DecodeSIDFilterState(sid);
 
-    const auto filterResp = SIDAudioAnalyzer::ComputeFilterResponse(
-        filter.fc, filter.resonance, sid.GetModel(), filter.modeLP, filter.modeBP, filter.modeHP);
+    const Hardware::SIDModel model = sid.GetModel();
+    if (!filterCacheValid_ ||
+        cachedFc_ != filter.fc ||
+        cachedRes_ != filter.resonance ||
+        cachedModel_ != model ||
+        cachedLP_ != filter.modeLP ||
+        cachedBP_ != filter.modeBP ||
+        cachedHP_ != filter.modeHP) {
+        cachedFilterResp_ = SIDAudioAnalyzer::ComputeFilterResponse(
+            filter.fc, filter.resonance, model, filter.modeLP, filter.modeBP, filter.modeHP);
+        cachedFc_ = filter.fc;
+        cachedRes_ = filter.resonance;
+        cachedModel_ = model;
+        cachedLP_ = filter.modeLP;
+        cachedBP_ = filter.modeBP;
+        cachedHP_ = filter.modeHP;
+        filterCacheValid_ = true;
+    }
+    const auto& filterResp = cachedFilterResp_;
     const double cutoffHz = filterResp.cutoffHz;
 
     const float availW = ImGui::GetContentRegionAvail().x;
@@ -111,17 +141,17 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
     ImGui::SameLine(0.0F, 14.0F);
     DrawSIDColoredText(Theme::TextSecondary, "Cutoff:");
     ImGui::SameLine(0.0F, 4.0F);
-    DrawSIDColoredText(Theme::AccentActive, std::format("${:04X} ({}) ~{:.0f} Hz", filter.fc, filter.fc, cutoffHz));
+    DrawFormattedColoredText(Theme::AccentActive, "${:04X} ({}) ~{:.0f} Hz", filter.fc, filter.fc, cutoffHz);
 
     ImGui::SameLine(0.0F, 10.0F);
     DrawSIDColoredText(Theme::TextSecondary, "Res:");
     ImGui::SameLine(0.0F, 4.0F);
-    DrawSIDColoredText(Theme::AccentActive, std::format("${:X} ({}/15)", filter.resonance, filter.resonance));
+    DrawFormattedColoredText(Theme::AccentActive, "${:X} ({}/15)", filter.resonance, filter.resonance);
 
     ImGui::SameLine(0.0F, 10.0F);
     DrawSIDColoredText(Theme::TextSecondary, "Vol:");
     ImGui::SameLine(0.0F, 4.0F);
-    DrawSIDColoredText(Theme::AccentActive, std::format("${:X}", filter.volume));
+    DrawFormattedColoredText(Theme::AccentActive, "${:X}", filter.volume);
 
     ImGui::Separator();
     ImGui::Spacing();
@@ -133,9 +163,8 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
     }
     ImGui::SameLine(0.0F, 12.0F);
 
-    std::vector<Hardware::SIDTrackerFrame> frames;
-    sid.GetTrackerLog(frames);
-    DrawSIDColoredText(Theme::TextSecondary, std::format("Frames: {}", frames.size()));
+    sid.GetTrackerLog(frames_);
+    DrawFormattedColoredText(Theme::TextSecondary, "Frames: {}", frames_.size());
 
     constexpr ImGuiTableFlags tableFlags =
         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX;
@@ -165,14 +194,14 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
         ImGui::TableHeadersRow();
 
         ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(frames.size()));
+        clipper.Begin(static_cast<int>(frames_.size()));
         while (clipper.Step()) {
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-                const auto& frame = frames.at(static_cast<size_t>(row));
+                const auto& frame = frames_.at(static_cast<size_t>(row));
                 ImGui::TableNextRow();
 
                 ImGui::TableNextColumn();
-                DrawSIDColoredText(Theme::TextSecondary, std::format("{:04X}", frame.frameNumber));
+                DrawFormattedColoredText(Theme::TextSecondary, "{:04X}", frame.frameNumber);
 
                 for (size_t v = 0; v < 3; ++v) {
                     const size_t base = v * 7U;
@@ -185,7 +214,12 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
                     ImGui::TableNextColumn();
                     if (freqChanged) {
                         if (const auto midiNote = SIDAudioAnalyzer::FrequencyToMidiNote(freq)) {
-                            DrawSIDColoredText(voiceCol, FormatMidiNoteName(*midiNote, true));
+                            static constexpr std::array<const char*, 12> kTrackerNames = {
+                                "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"
+                            };
+                            const int nInOct = ((*midiNote % 12) + 12) % 12;
+                            const int oct = (*midiNote / 12) - 1;
+                            DrawFormattedColoredText(voiceCol, "{}{}", kTrackerNames.at(static_cast<size_t>(nInOct)), oct);
                         } else {
                             DrawSIDColoredText(voiceCol, "---");
                         }
@@ -195,7 +229,7 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
 
                     ImGui::TableNextColumn();
                     if (freqChanged) {
-                        DrawSIDColoredText(voiceCol, std::format("{:04X}", freq));
+                        DrawFormattedColoredText(voiceCol, "{:04X}", freq);
                     } else {
                         DrawSIDColoredText(Theme::TextSecondary, "....");
                     }
@@ -203,15 +237,15 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
                     ImGui::TableNextColumn();
                     const uint8_t ctrl = frame.registers.at(base + 4);
                     if ((frame.writeMask & (1U << (base + 4))) != 0) {
-                        DrawSIDColoredText(voiceCol, std::format("{:02X} {}", ctrl, (ctrl & 0x01U) != 0 ? "G" : "."));
+                        DrawFormattedColoredText(voiceCol, "{:02X} {}", ctrl, (ctrl & 0x01U) != 0 ? "G" : ".");
                     } else {
                         DrawSIDColoredText(Theme::TextSecondary, ".. .");
                     }
 
                     ImGui::TableNextColumn();
                     if ((frame.writeMask & ((1U << (base + 5)) | (1U << (base + 6)))) != 0) {
-                        DrawSIDColoredText(voiceCol, std::format("{:02X}{:02X}", frame.registers.at(base + 5),
-                                                                 frame.registers.at(base + 6)));
+                        DrawFormattedColoredText(voiceCol, "{:02X}{:02X}", frame.registers.at(base + 5),
+                                                 frame.registers.at(base + 6));
                     } else {
                         DrawSIDColoredText(Theme::TextSecondary, "....");
                     }
@@ -220,7 +254,7 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
                     if ((frame.writeMask & ((1U << (base + 2)) | (1U << (base + 3)))) != 0) {
                         const uint16_t pw = static_cast<uint16_t>(
                             frame.registers.at(base + 2) | ((frame.registers.at(base + 3) & 0x0FU) << 8U));
-                        DrawSIDColoredText(voiceCol, std::format("{:03X}", pw));
+                        DrawFormattedColoredText(voiceCol, "{:03X}", pw);
                     } else {
                         DrawSIDColoredText(Theme::TextSecondary, "...");
                     }
@@ -233,57 +267,59 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
 
                 ImGui::TableNextColumn();
                 if ((frame.writeMask & ((1U << 0x15) | (1U << 0x16))) != 0) {
-                    DrawSIDColoredText(filterCol, std::format("{:03X}", rowFilter.fc));
+                    DrawFormattedColoredText(filterCol, "{:03X}", rowFilter.fc);
                 } else {
                     DrawSIDColoredText(Theme::TextSecondary, "...");
                 }
 
                 ImGui::TableNextColumn();
                 if ((frame.writeMask & (1U << 0x17)) != 0) {
-                    DrawSIDColoredText(filterCol, std::format("{:X}", rowFilter.resonance));
+                    DrawFormattedColoredText(filterCol, "{:X}", rowFilter.resonance);
                 } else {
                     DrawSIDColoredText(Theme::TextSecondary, ".");
                 }
 
                 ImGui::TableNextColumn();
                 if ((frame.writeMask & (1U << 0x17)) != 0) {
-                    std::string route;
-                    route.reserve(3);
-                    route += rowFilter.route1 ? '1' : '-';
-                    route += rowFilter.route2 ? '2' : '-';
-                    route += rowFilter.route3 ? '3' : '-';
-                    DrawSIDColoredText(filterCol, route);
+                    const std::array<char, 4> routeBuf = {
+                        rowFilter.route1 ? '1' : '-',
+                        rowFilter.route2 ? '2' : '-',
+                        rowFilter.route3 ? '3' : '-',
+                        '\0',
+                    };
+                    DrawSIDColoredText(filterCol, std::string_view(routeBuf.data(), 3));
                 } else {
                     DrawSIDColoredText(Theme::TextSecondary, "...");
                 }
 
                 ImGui::TableNextColumn();
                 if ((frame.writeMask & (1U << 0x18)) != 0) {
-                    std::string mode;
-                    mode.reserve(4);
-                    mode += rowFilter.modeLP ? 'L' : '-';
-                    mode += rowFilter.modeBP ? 'B' : '-';
-                    mode += rowFilter.modeHP ? 'H' : '-';
-                    mode += rowFilter.mode3Off ? '3' : '-';
-                    DrawSIDColoredText(filterCol, mode);
+                    const std::array<char, 5> modeBuf = {
+                        rowFilter.modeLP ? 'L' : '-',
+                        rowFilter.modeBP ? 'B' : '-',
+                        rowFilter.modeHP ? 'H' : '-',
+                        rowFilter.mode3Off ? '3' : '-',
+                        '\0',
+                    };
+                    DrawSIDColoredText(filterCol, std::string_view(modeBuf.data(), 4));
                 } else {
                     DrawSIDColoredText(Theme::TextSecondary, "....");
                 }
 
                 ImGui::TableNextColumn();
                 if ((frame.writeMask & (1U << 0x18)) != 0) {
-                    DrawSIDColoredText(filterCol, std::format("{:X}", rowFilter.volume));
+                    DrawFormattedColoredText(filterCol, "{:X}", rowFilter.volume);
                 } else {
                     DrawSIDColoredText(Theme::TextSecondary, ".");
                 }
             }
         }
 
-        if (autoScroll_ && !frames.empty() &&
-            (frames.size() > lastFrameCount_ || ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
+        if (autoScroll_ && !frames_.empty() &&
+            (frames_.size() > lastFrameCount_ || ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
             ImGui::SetScrollHereY(1.0F);
         }
-        lastFrameCount_ = frames.size();
+        lastFrameCount_ = frames_.size();
 
         ImGui::EndTable();
     }

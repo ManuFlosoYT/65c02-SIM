@@ -32,6 +32,7 @@ struct RenderSnapshot {
     std::array<Cell, TERMINAL_ROWS * TERMINAL_COLS> screen{};
     std::vector<std::string> scrollbackLines;
     uint64_t version = 0;
+    uint64_t scrollbackVersion = 0;
     int cursorX = 0;
     int cursorY = 0;
     uint32_t defaultFg = DEFAULT_FG;

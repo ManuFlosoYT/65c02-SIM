@@ -159,11 +159,25 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
         }
 
         if (res) {
-            std::string responseData = "HTTP/1.1 " + std::to_string(res->status) + " " + res->reason + "\r\n";
+            size_t estSize = 32U + res->reason.size() + res->body.size();
             for (const auto& [k, v] : res->headers) {
-                responseData += k + ": " + v + "\r\n";
+                estSize += k.size() + v.size() + 4U;
             }
-            responseData += "\r\n" + res->body;
+            std::string responseData;
+            responseData.reserve(estSize);
+            responseData.append("HTTP/1.1 ");
+            responseData.append(std::to_string(res->status));
+            responseData.push_back(' ');
+            responseData.append(res->reason);
+            responseData.append("\r\n");
+            for (const auto& [k, v] : res->headers) {
+                responseData.append(k);
+                responseData.append(": ");
+                responseData.append(v);
+                responseData.append("\r\n");
+            }
+            responseData.append("\r\n");
+            responseData.append(res->body);
 
             if (!esp.IsSnifferPaused()) {
                 esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, linkId,
@@ -182,7 +196,9 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
                     break;
                 }
                 esp.EnqueueIPD(linkId, responseData.data() + offset, len);
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                if (esp.IsRxBufferFull()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
             }
         } else {
             std::string errStr = "HTTPS error: " + httplib::to_string(res.error());

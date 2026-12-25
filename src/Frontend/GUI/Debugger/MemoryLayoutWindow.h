@@ -1,7 +1,5 @@
 #pragma once
 
-#include <array>
-#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -27,7 +25,6 @@ private:
     std::vector<Hardware::DeviceRegistration> lastBusDevices_;
     bool layoutDirty_ = true;
     DebugTexture2D layoutTexture_;
-    std::array<uint32_t, DebugTexture2D::kPixelCount> pixels_{};
     std::string collisionError_;
     bool showCollisionError_ = false;
 };

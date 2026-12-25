@@ -21,20 +21,26 @@ using namespace Hardware;
 using namespace System::Hardware::Scripting::Lang;
 
 struct ScriptEngine::Impl {
+    Core::Emulator* emulator = nullptr;
     ScriptOutputBuffer outputBuffer;
     std::unique_ptr<EmulatorInterpreter> interpreter;
     std::vector<std::unique_ptr<Stmt>> pendingStmts;
     std::mutex scriptMutex;
     std::atomic<bool> abortRequested{false};
 
-    explicit Impl(Core::Emulator& emulator)
-        : interpreter(std::make_unique<EmulatorInterpreter>()) {
-        interpreter->setContext(&emulator.GetCPU(), &emulator.GetMem());
+    explicit Impl(Core::Emulator& emu) : emulator(&emu) {}
+
+    void EnsureInitialized() {
+        if (interpreter) {
+            return;
+        }
+        interpreter = std::make_unique<EmulatorInterpreter>();
+        interpreter->setContext(&emulator->GetCPU(), &emulator->GetMem());
         interpreter->setAbortFlag(&abortRequested);
         interpreter->setPrintHandler([this](const std::string& text) {
             outputBuffer.Append(text);
         });
-        EmulatorScriptBindings::Register(interpreter->builtinRegistry(), emulator, &abortRequested);
+        EmulatorScriptBindings::Register(interpreter->builtinRegistry(), *emulator, &abortRequested);
     }
 };
 
@@ -109,6 +115,7 @@ void ScriptEngine::ExecutePendingScript() {
     }
 
     try {
+        pImpl->EnsureInitialized();
         pImpl->interpreter->interpret(stmts);
     } catch (const std::exception& e) {
         if (!pImpl->abortRequested.load(std::memory_order_relaxed)) {

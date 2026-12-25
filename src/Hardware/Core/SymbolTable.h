@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -117,7 +118,7 @@ public:
 
     bool IsLoaded() const { return loaded; }
     std::size_t GetSymbolCount() const { return syms.size(); }
-    std::size_t GetLabelCount() const { return addrToSymId.size(); }
+    std::size_t GetLabelCount() const { return labelCount; }
 
 private:
     struct StringHash {
@@ -128,22 +129,21 @@ private:
     };
 
     static constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
-    void BuildAddrSymTable() const;
-    void BuildAddrLineTable() const;
 
     static ElfLoader s_elfLoader;
     bool loaded = false;
 
     std::unordered_map<unsigned int, DbgFile> files;
-    std::unordered_map<unsigned int, DbgSym> syms;
+    std::deque<DbgSym> syms;
     std::unordered_map<unsigned int, DbgSpan> spans;
-    std::unordered_map<unsigned int, DbgLine> lines;
+    std::deque<DbgLine> lines;
     std::unordered_map<unsigned int, DbgSeg> segs;
+    std::unordered_map<unsigned int, uint32_t> symIdToIndex;
+    std::unordered_map<unsigned int, uint32_t> lineIdToIndex;
     mutable SourceCodeCache sourceCache;
 
-    std::unordered_map<uint16_t, unsigned int> addrToSymId; 
-    std::unordered_map<uint16_t, unsigned int> addrToLineId;
-    std::unordered_map<std::string, unsigned int, StringHash, std::equal_to<>> nameToSymId;
+    std::unordered_map<std::string, uint32_t, StringHash, std::equal_to<>> nameToSymIndex;
+    std::size_t labelCount = 0;
 
     mutable std::mutex cacheMutex;
     mutable std::atomic<bool> addrSymReady{false};

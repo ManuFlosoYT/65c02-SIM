@@ -8,6 +8,11 @@
 
 namespace GUI::MIDI {
 
+void MIDIAudioEngine::SetProjectRevision(std::uint64_t revision) noexcept {
+    projectRevision_ = revision;
+    transport_.SetProjectRevision(revision);
+}
+
 void MIDIAudioEngine::EnsureSIDReady(Backend::IEmulatorBackend* backend) {
     if (backend == nullptr) {
         return;
@@ -26,6 +31,9 @@ void MIDIAudioEngine::EnsureSIDReady(Backend::IEmulatorBackend* backend) {
     if (synth_.GetRegCache(0x18) == -1) {
         synth_.WriteReg(sid, 0x18, 0x0F, true);
     }
+    lastSidBackend_ = backend;
+    lastSidNtsc_ = synth_.IsNTSC();
+    lastSidReady_ = true;
 }
 
 void MIDIAudioEngine::TriggerAuditionNote(Backend::IEmulatorBackend* backend, int channel, int program, int note,
@@ -89,6 +97,7 @@ void MIDIAudioEngine::Play(Backend::IEmulatorBackend* backend, const MIDIProject
 
 void MIDIAudioEngine::Pause(Backend::IEmulatorBackend* backend) {
     transport_.Pause();
+    lastSidReady_ = false;
     if (backend == nullptr) {
         return;
     }
@@ -102,6 +111,7 @@ void MIDIAudioEngine::Stop(Backend::IEmulatorBackend* backend) {
     transport_.Stop();
     auditionActive_ = false;
     auditionReleased_ = false;
+    lastSidReady_ = false;
     synth_.ResetRegCache();
     if (backend == nullptr) {
         return;
@@ -114,12 +124,18 @@ void MIDIAudioEngine::Stop(Backend::IEmulatorBackend* backend) {
 
 void MIDIAudioEngine::Reset(Backend::IEmulatorBackend* backend) {
     synth_.ResetRegCache();
+    lastSidReady_ = false;
+    lastSidBackend_ = nullptr;
     Stop(backend);
 }
 
 void MIDIAudioEngine::Reset() {
     synth_.Reset();
     transport_.Reset();
+    lastSidReady_ = false;
+    lastSidBackend_ = nullptr;
+    lastChannelRevision_ = std::numeric_limits<std::uint64_t>::max();
+    lastChannelProject_ = nullptr;
 }
 
 void MIDIAudioEngine::AllNotesOff(Hardware::SID& sid) {
@@ -136,16 +152,28 @@ void MIDIAudioEngine::Update(Backend::IEmulatorBackend* backend, const MIDIProje
         return;
     }
 
-    EnsureSIDReady(backend);
+    if (!lastSidReady_ || lastSidBackend_ != backend || lastSidNtsc_ != synth_.IsNTSC() ||
+        synth_.GetRegCache(0x18) == -1) {
+        EnsureSIDReady(backend);
+    }
     Hardware::SID& sid = backend->GetSID();
 
     const double clampedDelta = static_cast<double>(std::clamp(deltaSeconds, 0.001F, 0.050F));
     constexpr double SLICE_SEC = 0.001;
     const std::uint32_t cyclesPerMs = synth_.IsNTSC() ? 1000U : 985U;
 
-    int mainChannel = -1;
-    int bassChannel = -1;
-    MIDIVoiceAllocator::DetectProjectChannels(project, mainChannel, bassChannel);
+    if (lastChannelRevision_ != projectRevision_ ||
+        lastChannelProject_ != &project ||
+        lastChannelTrackCount_ != project.tracks.size() ||
+        lastChannelNextNoteId_ != project.nextNoteId) {
+        MIDIVoiceAllocator::DetectProjectChannels(project, cachedMainChannel_, cachedBassChannel_);
+        lastChannelRevision_ = projectRevision_;
+        lastChannelProject_ = &project;
+        lastChannelTrackCount_ = project.tracks.size();
+        lastChannelNextNoteId_ = project.nextNoteId;
+    }
+    const int mainChannel = cachedMainChannel_;
+    const int bassChannel = cachedBassChannel_;
 
     double remainingSec = clampedDelta;
     while (remainingSec >= (SLICE_SEC * 0.5)) {

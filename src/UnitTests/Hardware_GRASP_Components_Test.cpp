@@ -58,6 +58,7 @@ static_assert(std::is_empty_v<Core::StandardGpuPolicy>);
 static_assert(std::is_empty_v<Core::MicroDosGpuPolicy>);
 static_assert(alignof(Hardware::Seqlock) >= 64);
 static_assert(sizeof(Hardware::LogicSample) == 16);
+static_assert(sizeof(Hardware::BusDeviceTable) <= 8192);
 static_assert(sizeof(Hardware::DecodedInstruction) == 8);
 
 namespace {
@@ -250,7 +251,7 @@ TEST(GRASPComponentsTest, BusAddressMapperMappingCollisionOverlayUniformityAndLa
     Hardware::RAM overlay(0x0200);
     Hardware::ROM rom(0x0200);
 
-    auto deviceMap = std::make_unique<std::array<Hardware::BusSlot, Hardware::BUS_SIZE>>();
+    Hardware::BusDeviceTable deviceTable;
     std::array<Hardware::Byte*, 256> pageReadMap{};
     std::array<Hardware::Byte*, 256> pageWriteMap{};
 
@@ -259,9 +260,10 @@ TEST(GRASPComponentsTest, BusAddressMapperMappingCollisionOverlayUniformityAndLa
         {.device = &rom, .startAddress = 0x1000, .endAddress = 0x11FF, .enabled = true, .ignoreCollision = false, .isVirtual = false},
     };
 
-    Hardware::BusAddressMapper::RebuildMaps(devices, *deviceMap, pageReadMap, pageWriteMap);
-    EXPECT_EQ((*deviceMap)[0x0010].device, &ram);
-    EXPECT_EQ((*deviceMap)[0x0010].offset, 0x0010);
+    Hardware::BusAddressMapper::RebuildMaps(devices, deviceTable, pageReadMap, pageWriteMap);
+    EXPECT_EQ(deviceTable.Resolve(0x0010).device, &ram);
+    EXPECT_EQ(deviceTable.Resolve(0x0010).offset, 0x0010);
+    EXPECT_EQ(deviceTable.GetMixedPageCount(), 0U);
     EXPECT_NE(pageReadMap[0x00], nullptr);
     EXPECT_NE(pageWriteMap[0x00], nullptr);
     EXPECT_NE(pageReadMap[0x10], nullptr);
@@ -271,23 +273,29 @@ TEST(GRASPComponentsTest, BusAddressMapperMappingCollisionOverlayUniformityAndLa
         {.device = &ram, .startAddress = 0x0000, .endAddress = 0x0FFF, .enabled = true, .ignoreCollision = false, .isVirtual = false},
         {.device = &overlay, .startAddress = 0x0100, .endAddress = 0x02FF, .enabled = true, .ignoreCollision = false, .isVirtual = false},
     };
-    EXPECT_THROW(Hardware::BusAddressMapper::RebuildMaps(colliding, *deviceMap, pageReadMap, pageWriteMap),
+    EXPECT_THROW(Hardware::BusAddressMapper::RebuildMaps(colliding, deviceTable, pageReadMap, pageWriteMap),
                  std::runtime_error);
 
     colliding[1].ignoreCollision = true;
-    Hardware::BusAddressMapper::RebuildMaps(colliding, *deviceMap, pageReadMap, pageWriteMap);
-    EXPECT_EQ((*deviceMap)[0x0100].device, &overlay);
-    EXPECT_EQ((*deviceMap)[0x0100].offset, 0x0000);
-    EXPECT_EQ((*deviceMap)[0x0300].device, &ram);
+    Hardware::BusAddressMapper::RebuildMaps(colliding, deviceTable, pageReadMap, pageWriteMap);
+    EXPECT_EQ(deviceTable.Resolve(0x0100).device, &overlay);
+    EXPECT_EQ(deviceTable.Resolve(0x0100).offset, 0x0000);
+    EXPECT_EQ(deviceTable.Resolve(0x0300).device, &ram);
 
     // Partial page overlay breaks uniformity for page 0x01
     std::vector<Hardware::DeviceRegistration> partialPage{
         {.device = &ram, .startAddress = 0x0000, .endAddress = 0x0FFF, .enabled = true, .ignoreCollision = false, .isVirtual = false},
         {.device = &overlay, .startAddress = 0x0100, .endAddress = 0x017F, .enabled = true, .ignoreCollision = true, .isVirtual = false},
     };
-    Hardware::BusAddressMapper::RebuildMaps(partialPage, *deviceMap, pageReadMap, pageWriteMap);
+    Hardware::BusAddressMapper::RebuildMaps(partialPage, deviceTable, pageReadMap, pageWriteMap);
     EXPECT_EQ(pageReadMap[0x01], nullptr);
     EXPECT_EQ(pageWriteMap[0x01], nullptr);
+    EXPECT_EQ(deviceTable.GetMixedPageCount(), 1U);
+    EXPECT_EQ(deviceTable.Resolve(0x0100).device, &overlay);
+    EXPECT_EQ(deviceTable.Resolve(0x017F).offset, 0x007F);
+    EXPECT_EQ(deviceTable.Resolve(0x0180).device, &ram);
+    EXPECT_EQ(deviceTable.Resolve(0x0180).offset, 0x0180);
+    EXPECT_EQ(deviceTable.Resolve(0x2000).device, nullptr);
 
     std::stringstream ss(std::ios::in | std::ios::out | std::ios::binary);
     ASSERT_TRUE(Hardware::BusAddressMapper::SaveLayout(ss, partialPage));

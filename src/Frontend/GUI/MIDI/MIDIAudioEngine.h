@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include "Frontend/GUI/MIDI/MIDIFile.h"
 #include "Frontend/GUI/MIDI/MIDISequencerTransport.h"
 #include "Frontend/GUI/MIDI/SIDLiveSynthesizer.h"
@@ -45,6 +47,7 @@ class MIDIAudioEngine {
 
     [[nodiscard]] bool IsNTSC() const { return synth_.IsNTSC(); }
     void SetNTSC(bool ntsc) { synth_.SetNTSC(ntsc); }
+    void SetProjectRevision(std::uint64_t revision) noexcept;
 
     [[nodiscard]] const std::array<ActiveSIDVoice, 3>& GetVoices() const { return synth_.GetVoices(); }
 
@@ -66,6 +69,18 @@ class MIDIAudioEngine {
     int auditionChannel_ = 0;
     double auditionElapsedSec_ = 0.0;
     bool auditionReleased_ = false;
+
+    Backend::IEmulatorBackend* lastSidBackend_ = nullptr;
+    bool lastSidReady_ = false;
+    bool lastSidNtsc_ = true;
+
+    const MIDIProject* lastChannelProject_ = nullptr;
+    std::size_t lastChannelTrackCount_ = 0;
+    std::uint32_t lastChannelNextNoteId_ = 0;
+    std::uint64_t projectRevision_ = 0;
+    std::uint64_t lastChannelRevision_ = std::numeric_limits<std::uint64_t>::max();
+    int cachedMainChannel_ = -1;
+    int cachedBassChannel_ = -1;
 
     void EnsureSIDReady(Backend::IEmulatorBackend* backend);
 };

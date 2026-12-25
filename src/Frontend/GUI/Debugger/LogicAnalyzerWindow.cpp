@@ -186,25 +186,33 @@ void DrawDigitalBitTrack(ImDrawList* drawList,
                       IM_COL32(35, 42, 56, 120));
 
     const int numVisible = static_cast<int>(visibleSamples.size());
-    for (int i = 0; i < numVisible; ++i) {
-        const uint32_t val = ch.getValue(visibleSamples[static_cast<size_t>(i)]) & 1U;
-        const float x1 = originX + static_cast<float>(i) * pixelsPerCycle;
-        const float x2 = originX + static_cast<float>(i + 1) * pixelsPerCycle;
+    const ImU32 fillCol = (ch.color & 0x00FFFFFFU) | 0x22000000U;
+    int runStart = 0;
+    uint32_t prevVal = 0;
+    while (runStart < numVisible) {
+        const uint32_t val = ch.getValue(visibleSamples[static_cast<size_t>(runStart)]) & 1U;
+        int runEnd = runStart + 1;
+        while (runEnd < numVisible &&
+               (ch.getValue(visibleSamples[static_cast<size_t>(runEnd)]) & 1U) == val) {
+            ++runEnd;
+        }
+
+        const float x1 = originX + static_cast<float>(runStart) * pixelsPerCycle;
+        const float x2 = originX + static_cast<float>(runEnd) * pixelsPerCycle;
         const float y = (val != 0) ? yHigh : yLow;
 
         if (val != 0) {
-            drawList->AddRectFilled(ImVec2(x1, yHigh), ImVec2(x2, yLow),
-                                    (ch.color & 0x00FFFFFFU) | 0x22000000U);
+            drawList->AddRectFilled(ImVec2(x1, yHigh), ImVec2(x2, yLow), fillCol);
         }
         drawList->AddLine(ImVec2(x1, y), ImVec2(x2, y), ch.color, 1.5F);
 
-        if (i > 0) {
-            const uint32_t prevVal = ch.getValue(visibleSamples[static_cast<size_t>(i - 1)]) & 1U;
-            if (prevVal != val) {
-                const float prevY = (prevVal != 0) ? yHigh : yLow;
-                drawList->AddLine(ImVec2(x1, prevY), ImVec2(x1, y), ch.color, 1.5F);
-            }
+        if (runStart > 0 && prevVal != val) {
+            const float prevY = (prevVal != 0) ? yHigh : yLow;
+            drawList->AddLine(ImVec2(x1, prevY), ImVec2(x1, y), ch.color, 1.5F);
         }
+
+        prevVal = val;
+        runStart = runEnd;
     }
 }
 
@@ -219,6 +227,8 @@ void DrawBusValueTrack(ImDrawList* drawList,
     const float yBot = currentY + trackHeight - 3.5F;
     const float yMid = (yTop + yBot) * 0.5F;
     const int numVisible = static_cast<int>(visibleSamples.size());
+    const bool isHex16 = (ch.format == ChannelFormat::Hex16);
+    const float minTextWidth = ImGui::CalcTextSize(isHex16 ? "$FFFF" : "$FF").x + 6.0F;
 
     int spanStart = 0;
     while (spanStart < numVisible) {
@@ -246,14 +256,16 @@ void DrawBusValueTrack(ImDrawList* drawList,
                                       (ch.color & 0x00FFFFFFU) | 0x24000000U);
         drawList->AddPolyline(poly.data(), static_cast<int>(poly.size()), ch.color, ImDrawFlags_Closed, 1.2F);
 
-        const std::string hexText = (ch.format == ChannelFormat::Hex16)
-                                        ? std::format("${:04X}", spanVal)
-                                        : std::format("${:02X}", spanVal);
-        const ImVec2 htSz = ImGui::CalcTextSize(hexText.c_str());
-        if ((x2 - x1) >= htSz.x + 6.0F) {
+        if ((x2 - x1) >= minTextWidth) {
+            std::array<char, 8> hexBuf{};
+            const auto res = isHex16
+                ? std::format_to_n(hexBuf.data(), hexBuf.size() - 1, "${:04X}", spanVal)
+                : std::format_to_n(hexBuf.data(), hexBuf.size() - 1, "${:02X}", spanVal);
+            hexBuf.at(std::min(static_cast<size_t>(res.size), hexBuf.size() - 1)) = '\0';
+            const ImVec2 htSz = ImGui::CalcTextSize(hexBuf.data());
             const float textX = (x1 + x2 - htSz.x) * 0.5F;
             const float textY = (yTop + yBot - htSz.y) * 0.5F;
-            drawList->AddText(ImVec2(textX, textY), IM_COL32(240, 245, 255, 255), hexText.c_str());
+            drawList->AddText(ImVec2(textX, textY), IM_COL32(240, 245, 255, 255), hexBuf.data());
         }
 
         spanStart = spanEnd + 1;
@@ -291,6 +303,10 @@ void LogicAnalyzerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/
     scrollOffset_ = 0;
     draggingCursor_ = DraggedCursor::None;
     hoveredCycleOffset_ = -1;
+    lastWriteIdx_ = UINT64_MAX;
+    lastCopied_ = 0;
+    lastScrollOffset_ = -1;
+    lastVisibleCycles_ = -1;
     sampleScratch_.clear();
 }
 
@@ -337,6 +353,8 @@ void LogicAnalyzerPanel::DrawTopBar(DebuggerContext& ctx,
     if (ImGui::Button("Clear##Analyzer")) {
         analyzer.Clear();
         scrollOffset_ = 0;
+        lastWriteIdx_ = UINT64_MAX;
+        lastCopied_ = 0;
     }
 
     ImGui::SameLine();
@@ -570,18 +588,26 @@ void LogicAnalyzerPanel::Draw(DebuggerContext& ctx) {
     }
     auto& analyzer = ctx.backend->GetLogicAnalyzer();
 
-    const size_t desiredSamples = std::min(
-        Hardware::LogicAnalyzer::BUFFER_SIZE,
-        static_cast<size_t>(scrollOffset_) + static_cast<size_t>(visibleCycles_));
-    sampleScratch_.resize(desiredSamples);
-    uint64_t writeIdx = 0;
-    const size_t copied = analyzer.CopyRecentSamples(sampleScratch_, writeIdx);
-    auto visibleSamples = ComputeVisibleSamples(copied);
+    const uint64_t currentWriteIdx = analyzer.GetTotalSamples();
+    if (currentWriteIdx != lastWriteIdx_ ||
+        scrollOffset_ != lastScrollOffset_ ||
+        visibleCycles_ != lastVisibleCycles_) {
+        const size_t desiredSamples = std::min(
+            Hardware::LogicAnalyzer::BUFFER_SIZE,
+            static_cast<size_t>(scrollOffset_) + static_cast<size_t>(visibleCycles_));
+        sampleScratch_.resize(desiredSamples);
+        uint64_t writeIdx = 0;
+        lastCopied_ = analyzer.CopyRecentSamples(sampleScratch_, writeIdx);
+        lastWriteIdx_ = writeIdx;
+        lastScrollOffset_ = scrollOffset_;
+        lastVisibleCycles_ = visibleCycles_;
+    }
+    auto visibleSamples = ComputeVisibleSamples(lastCopied_);
 
     DrawTopBar(ctx, analyzer, visibleSamples);
 
     // Re-slice in case DrawTopBar adjusted scrollOffset_ or visibleCycles_.
-    visibleSamples = ComputeVisibleSamples(copied);
+    visibleSamples = ComputeVisibleSamples(lastCopied_);
 
     Hardware::LogicSample inspectSample{};
     if (!visibleSamples.empty()) {

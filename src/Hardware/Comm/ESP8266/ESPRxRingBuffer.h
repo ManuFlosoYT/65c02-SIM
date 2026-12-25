@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -16,7 +18,7 @@ namespace Hardware {
 
 class ESPRxRingBuffer {
 public:
-    ESPRxRingBuffer() : rxBuffer(std::make_unique<Byte[]>(kRxBufferSize)) {}
+    ESPRxRingBuffer() = default;
     ~ESPRxRingBuffer() = default;
 
     ESPRxRingBuffer(const ESPRxRingBuffer&) = delete;
@@ -56,6 +58,7 @@ public:
     inline void SetRxByteCallback(std::function<void(Byte)> cb) {
         std::lock_guard<std::mutex> lock(rxCallbackMutex);
         rxByteCallback = std::move(cb);
+        hasCallback.store(static_cast<bool>(rxByteCallback), std::memory_order_release);
     }
 
     inline bool Push(std::string_view chunk) {
@@ -114,12 +117,20 @@ private:
             const uint32_t head = rxHead.load(std::memory_order_relaxed);
             const uint32_t tail = rxTail.load(std::memory_order_acquire);
             if (static_cast<size_t>(head - tail) + totalSize <= kRxBufferSize) {
-                size_t offset = 0;
+                if (!rxBuffer) {
+                    rxBuffer = std::make_unique<Byte[]>(kRxBufferSize);
+                }
+                uint32_t writePos = head & kRxBufferMask;
                 for (std::string_view chunk : chunks) {
-                    for (char chr : chunk) {
-                        rxBuffer[(head + offset) & kRxBufferMask] = static_cast<Byte>(chr);
-                        ++offset;
+                    if (chunk.empty()) {
+                        continue;
                     }
+                    const size_t firstPart = std::min(chunk.size(), kRxBufferSize - writePos);
+                    std::memcpy(rxBuffer.get() + writePos, chunk.data(), firstPart);
+                    if (firstPart < chunk.size()) {
+                        std::memcpy(rxBuffer.get(), chunk.data() + firstPart, chunk.size() - firstPart);
+                    }
+                    writePos = (writePos + static_cast<uint32_t>(chunk.size())) & kRxBufferMask;
                 }
                 rxHead.store(head + static_cast<uint32_t>(totalSize), std::memory_order_seq_cst);
                 statusReg.fetch_or(0x80, std::memory_order_seq_cst);
@@ -127,7 +138,7 @@ private:
             }
         }
 
-        if (enqueued) {
+        if (enqueued && hasCallback.load(std::memory_order_acquire)) {
             std::function<void(Byte)> callbackCopy;
             {
                 std::lock_guard<std::mutex> cbLock(rxCallbackMutex);
@@ -149,6 +160,7 @@ private:
     alignas(64) std::atomic<uint32_t> rxHead{0};
     alignas(64) std::atomic<uint32_t> rxTail{0};
     std::unique_ptr<Byte[]> rxBuffer;
+    std::atomic<bool> hasCallback{false};
     mutable std::mutex rxProducerMutex;
     mutable std::mutex rxCallbackMutex;
     std::function<void(Byte)> rxByteCallback;

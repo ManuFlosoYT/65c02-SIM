@@ -65,16 +65,15 @@ class InterruptController {
     }
 
     template <bool Debug>
-    inline void ServiceIfPending(Hardware::CPU& cpu, Hardware::Bus& bus,
-                                 const Hardware::VIA& via, const Hardware::ACIA& acia) {
-        if (!pendingInterruptAny.load(std::memory_order_relaxed)) {
-            return;
-        }
-
-        if (!cpu.HasPendingNMI()) {
+    inline void ServiceIfPendingUnchecked(Hardware::CPU& cpu, Hardware::Bus& bus,
+                                          const Hardware::VIA& via, const Hardware::ACIA& acia) {
+        if (pendingNMI.load(std::memory_order_relaxed) && !cpu.HasPendingNMI()) {
             pendingNMI.store(false, std::memory_order_relaxed);
         }
         const bool nmiPending = pendingNMI.load(std::memory_order_relaxed);
+        if (!nmiPending && cpu.I != 0 && !cpu.waiting && !pendingIRQ.load(std::memory_order_relaxed)) {
+            return;
+        }
         const bool irqPending = pendingIRQ.load(std::memory_order_relaxed) || acia.HasIRQ() || via.isIRQAsserted();
 
         if (!nmiPending && !irqPending) {
@@ -107,6 +106,15 @@ class InterruptController {
                                   pendingIRQ.load(std::memory_order_relaxed) ||
                                   acia.HasIRQ() || via.isIRQAsserted();
         pendingInterruptAny.store(stillPending, std::memory_order_relaxed);
+    }
+
+    template <bool Debug>
+    inline void ServiceIfPending(Hardware::CPU& cpu, Hardware::Bus& bus,
+                                 const Hardware::VIA& via, const Hardware::ACIA& acia) {
+        if (!pendingInterruptAny.load(std::memory_order_relaxed)) {
+            return;
+        }
+        ServiceIfPendingUnchecked<Debug>(cpu, bus, via, acia);
     }
 
    private:

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -55,6 +56,11 @@ private:
     bool InitializeExporter(AppState& state, const VideoFrameSource& video);
 
     std::unique_ptr<MediaExporter> exporter_;
+    std::chrono::steady_clock::time_point captureStartTime_{};
+    std::chrono::steady_clock::duration totalPausedDuration_{0};
+    std::chrono::steady_clock::time_point lastPauseStart_{};
+    bool wasPaused_ = false;
+    int64_t lastCapturePts_ = -1;
 };
 
 }  // namespace Control

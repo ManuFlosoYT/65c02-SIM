@@ -1,9 +1,11 @@
 #include "Frontend/Control/RecordingController.h"
 
+#include <cmath>
 #include <span>
 
 #include "Frontend/Control/AppState.h"
 #include "Frontend/MediaExporter.h"
+#include "Frontend/Platform/PlatformUtils.h"
 
 namespace Control {
 
@@ -51,6 +53,8 @@ bool RecordingController::InitializeExporter(AppState& state, const VideoFrameSo
     }
     auto& sid = state.backend->GetSID();
 
+    Frontend::Platform::EnsureVideoEncoderDependencies();
+
     exporter_ = std::make_unique<MediaExporter>();
 
     int videoW = kSidCaptureWidth;
@@ -86,6 +90,11 @@ bool RecordingController::InitializeExporter(AppState& state, const VideoFrameSo
         exporter_.reset();
         return false;
     }
+
+    captureStartTime_ = std::chrono::steady_clock::now();
+    totalPausedDuration_ = std::chrono::steady_clock::duration::zero();
+    wasPaused_ = false;
+    lastCapturePts_ = -1;
 
     sid.SetAudioCallback([mPtr = exporter_.get()](const int16_t* samples, int count) {
         if (count > 0) {
@@ -133,18 +142,38 @@ void RecordingController::Update(AppState& state,
     }
 
     if (exporter_ && state.emulation.recordingSettings.type != RecordingType::Audio) {
+        const bool paused = !state.backend || state.backend->IsPaused();
         uint32_t processedTex = video.processedTextureId != 0 ? video.processedTextureId : video.rawTextureId;
         uint32_t rawTex = video.rawTextureId;
 
         if (state.emulation.recordingSettings.type == RecordingType::SIDWindow) {
+            const auto now = std::chrono::steady_clock::now();
+            if (paused) {
+                if (!wasPaused_) {
+                    lastPauseStart_ = now;
+                    wasPaused_ = true;
+                }
+                return;
+            }
+            if (wasPaused_) {
+                totalPausedDuration_ += (now - lastPauseStart_);
+                wasPaused_ = false;
+            }
+            const auto elapsed = now - captureStartTime_ - totalPausedDuration_;
+            const int64_t targetPts = static_cast<int64_t>(
+                std::round(std::chrono::duration<double>(elapsed).count() * 60.0));
+            if (targetPts <= lastCapturePts_) {
+                return;
+            }
             if (captureSidWindow) {
                 captureSidWindow();
             }
+            lastCapturePts_ = targetPts;
             rawTex = video.sidTextureId;
             processedTex = video.sidTextureId;
         }
 
-        exporter_->PushFrames(rawTex, processedTex, state.backend ? state.backend->IsPaused() : true);
+        exporter_->PushFrames(rawTex, processedTex, paused);
     }
 }
 

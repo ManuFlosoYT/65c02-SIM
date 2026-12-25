@@ -34,6 +34,7 @@ void DataInspectorPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/
     selectedDeviceIdx_ = -1;
     cachedBackend_ = nullptr;
     cachedCycles_ = UINT64_MAX;
+    lastStringsUpdateTime_ = -1.0;
     cachedStrings_.clear();
     cachedArrayBackend_ = nullptr;
     cachedArrayCycles_ = UINT64_MAX;
@@ -172,19 +173,32 @@ void DataInspectorPanel::DrawAsciiStringsView(const Backend::IEmulatorBackend& b
     if (ImGui::CollapsingHeader("Detected Strings in Range", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::BeginChild("DetectedStringsChild", ImVec2(0, 110.0F), ImGuiChildFlags_Borders)) {
             const uint64_t currentCycles = backend.GetTotalCycles();
-            if (cachedBackend_ != &backend || cachedStartAddr_ != startAddr_ || cachedEndAddr_ != endAddr_ ||
-                cachedCycles_ != currentCycles) {
+            const bool rangeOrBackendChanged =
+                (cachedBackend_ != &backend || cachedStartAddr_ != startAddr_ || cachedEndAddr_ != endAddr_);
+            const bool isRunning = !backend.IsPaused() && !backend.IsHalted();
+            const double now = ImGui::GetTime();
+            constexpr double kStringsRefreshIntervalSec = 0.1;
+            const bool dueForRefresh = rangeOrBackendChanged || !isRunning || lastStringsUpdateTime_ < 0.0 ||
+                                       (now - lastStringsUpdateTime_) >= kStringsRefreshIntervalSec;
+            if (rangeOrBackendChanged || (cachedCycles_ != currentCycles && dueForRefresh)) {
                 cachedStrings_ = MemoryDataFormatter::DetectAsciiStrings(bus, startAddr_, endAddr_);
                 cachedBackend_ = &backend;
                 cachedStartAddr_ = startAddr_;
                 cachedEndAddr_ = endAddr_;
                 cachedCycles_ = currentCycles;
-            }
-            for (const auto& item : cachedStrings_) {
-                RenderText(std::format("0x{:04X} (+{}): \"{}\"", item.address, item.length, item.text));
+                lastStringsUpdateTime_ = now;
             }
             if (cachedStrings_.empty()) {
                 RenderTextDisabled("No strings (>= 3 chars) found in selected range.");
+            } else {
+                ImGuiListClipper stringsClipper;
+                stringsClipper.Begin(static_cast<int>(cachedStrings_.size()));
+                while (stringsClipper.Step()) {
+                    for (int i = stringsClipper.DisplayStart; i < stringsClipper.DisplayEnd; ++i) {
+                        const auto& item = cachedStrings_[static_cast<size_t>(i)];
+                        RenderText(std::format("0x{:04X} (+{}): \"{}\"", item.address, item.length, item.text));
+                    }
+                }
             }
         }
         ImGui::EndChild();

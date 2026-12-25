@@ -38,11 +38,7 @@ struct ADSREnvelope {
     uint8_t targetSustainLevel = 0;
     uint8_t targetReleaseRate = 0;
 
-    inline void Update(bool newGate) noexcept {
-        if (gate != newGate) [[unlikely]] {
-            HandleGateChange(newGate);
-        }
-
+    inline void ClockRateCounter() noexcept {
         if ((++rateCounter & 0x8000) != 0) [[unlikely]] {
             ++rateCounter &= 0x7FFF;
         }
@@ -52,6 +48,13 @@ struct ADSREnvelope {
         }
 
         StepEnvelope();
+    }
+
+    inline void Update(bool newGate) noexcept {
+        if (gate != newGate) [[unlikely]] {
+            HandleGateChange(newGate);
+        }
+        ClockRateCounter();
     }
 
     constexpr void Reset() noexcept {

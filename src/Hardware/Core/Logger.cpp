@@ -64,8 +64,12 @@ void Logger::SetMode(LogMode mode) {
     m_sinks.clear();
     if (mode == LogMode::Discard) {
         m_sinks.push_back(std::make_shared<NullSink>());
+        m_hasSinks.store(false, std::memory_order_relaxed);
     } else if (mode == LogMode::Console) {
         m_sinks.push_back(std::make_shared<ConsoleSink>());
+        m_hasSinks.store(true, std::memory_order_relaxed);
+    } else {
+        m_hasSinks.store(false, std::memory_order_relaxed);
     }
 }
 
@@ -80,12 +84,14 @@ void Logger::AddSink(std::shared_ptr<ILogSink> sink) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sinks.push_back(std::move(sink));
     m_mode.store(LogMode::Custom, std::memory_order_relaxed);
+    m_hasSinks.store(true, std::memory_order_relaxed);
 }
 
 void Logger::ClearSinks() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sinks.clear();
     m_mode.store(LogMode::Custom, std::memory_order_relaxed);
+    m_hasSinks.store(false, std::memory_order_relaxed);
 }
 
 void Logger::SetFileSink(const std::string& path) {

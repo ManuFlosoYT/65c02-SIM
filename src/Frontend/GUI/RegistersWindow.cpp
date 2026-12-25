@@ -1,8 +1,6 @@
 #include "Frontend/GUI/RegistersWindow.h"
 
 #include <imgui.h>
-#include <format>
-#include <string>
 
 #include "Frontend/GUI/Style/Style.h"
 #include "Hardware/CPU/CPU.h"
@@ -49,9 +47,8 @@ void DrawRegistersSection(const Hardware::CPU* cpu, float uiScale) {
         ImGui::TextUnformatted(prefix);
         ImGui::PopStyleColor();
         ImGui::SameLine(0.0F, 0.0F);
-        std::string valStr = std::format("{:04X}", val);
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentPrimary);
-        ImGui::TextUnformatted(valStr.c_str());
+        ImGui::Text("%04X", static_cast<unsigned int>(val));
         ImGui::PopStyleColor();
     };
     auto printHex8 = [](const char* prefix, uint8_t val) {
@@ -59,9 +56,8 @@ void DrawRegistersSection(const Hardware::CPU* cpu, float uiScale) {
         ImGui::TextUnformatted(prefix);
         ImGui::PopStyleColor();
         ImGui::SameLine(0.0F, 0.0F);
-        std::string valStr = std::format("{:02X}", static_cast<int>(val));
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentPrimary);
-        ImGui::TextUnformatted(valStr.c_str());
+        ImGui::Text("%02X", static_cast<unsigned int>(val));
         ImGui::PopStyleColor();
     };
 
@@ -96,8 +92,7 @@ void DrawRegistersSection(const Hardware::CPU* cpu, float uiScale) {
     DrawFlagBadge("C", regs.C != 0);
     ImGui::EndGroup();
     if (ImGui::BeginItemTooltip()) {
-        std::string valStr = std::format("0x{:02X}", static_cast<int>(regs.GetStatus()));
-        ImGui::TextUnformatted(valStr.c_str());
+        ImGui::Text("0x%02X", static_cast<unsigned int>(regs.GetStatus()));
         ImGui::EndTooltip();
     }
     if (disabled) {

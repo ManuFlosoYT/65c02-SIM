@@ -7,10 +7,45 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace Hardware::NSF {
+
+namespace {
+
+constexpr size_t kInitialHashSlots = 512U;
+constexpr uint32_t kMaxBucketEntries = 24U;
+
+template <typename FrameState>
+bool FramesMatchImpl(const FrameState& a, const FrameState& b) {
+    for (size_t i = 0; i < 4U; ++i) {
+        const bool aActive = a[i].volume > 0U;
+        const bool bActive = b[i].volume > 0U;
+        if (aActive != bActive) {
+            return false;
+        }
+        if (!aActive) {
+            continue;
+        }
+        if (a[i].duty != b[i].duty) {
+            return false;
+        }
+        const int periodDiff = std::abs(static_cast<int>(a[i].period) - static_cast<int>(b[i].period));
+        if ((i < 3U && periodDiff > 1) || (i == 3U && periodDiff > 0)) {
+            return false;
+        }
+        if (std::abs(static_cast<int>(a[i].volume) - static_cast<int>(b[i].volume)) > 3) {
+            return false;
+        }
+    }
+    return true;
+}
+
+size_t SlotIndex(uint64_t hash, size_t mask) noexcept {
+    return static_cast<size_t>(hash ^ (hash >> 32U)) & mask;
+}
+
+}  // namespace
 
 NSFLoopDetector::NSFLoopDetector(double fps, uint32_t maxFrames)
     : silenceLimitFrames_(static_cast<uint32_t>(std::ceil(2.5 * fps))),
@@ -19,10 +54,28 @@ NSFLoopDetector::NSFLoopDetector(double fps, uint32_t maxFrames)
       twoSecFrames_(static_cast<uint32_t>(std::ceil(2.0 * fps))),
       fifteenSecFrames_(static_cast<uint32_t>(std::ceil(15.0 * fps))),
       twentySecFrames_(static_cast<uint32_t>(std::ceil(20.0 * fps))),
-      twentyFiveSecFrames_(static_cast<uint32_t>(std::ceil(25.0 * fps))) {
-    const uint32_t reserveFrames = std::min<uint32_t>(maxFrames, 18000U);
+      twentyFiveSecFrames_(static_cast<uint32_t>(std::ceil(25.0 * fps))),
+      hashTable_(kInitialHashSlots) {
+    const uint32_t reserveFrames = std::min<uint32_t>(maxFrames, 2048U);
     denseStates_.reserve(reserveFrames);
     pitchKeys_.reserve(reserveFrames);
+    nextFrame_.reserve(reserveFrames);
+}
+
+void NSFLoopDetector::GrowHashTable() {
+    std::vector<HashSlot> newTable(hashTable_.size() * 2U);
+    const size_t mask = newTable.size() - 1U;
+    for (const auto& entry : hashTable_) {
+        if (entry.headFrame == kEmptySlot) {
+            continue;
+        }
+        size_t idx = SlotIndex(entry.hash, mask);
+        while (newTable[idx].headFrame != kEmptySlot) {
+            idx = (idx + 1U) & mask;
+        }
+        newTable[idx] = entry;
+    }
+    hashTable_.swap(newTable);
 }
 
 bool NSFLoopDetector::IsFrameActive(const std::array<NSFChannelFrameState, 4>& ch) {
@@ -58,35 +111,24 @@ uint64_t NSFLoopDetector::ComputePitchDutyKey(const std::array<NSFChannelFrameSt
 
 bool NSFLoopDetector::FramesMatchForLoop(const std::array<NSFChannelFrameState, 4>& a,
                                          const std::array<NSFChannelFrameState, 4>& b) {
-    for (size_t i = 0; i < 4U; ++i) {
-        const bool aActive = a[i].volume > 0U;
-        const bool bActive = b[i].volume > 0U;
-        if (aActive != bActive) {
-            return false;
-        }
-        if (!aActive) {
-            continue;
-        }
-        if (a[i].duty != b[i].duty) {
-            return false;
-        }
-        const int periodDiff = std::abs(static_cast<int>(a[i].period) - static_cast<int>(b[i].period));
-        if ((i < 3U && periodDiff > 1) || (i == 3U && periodDiff > 0)) {
-            return false;
-        }
-        if (std::abs(static_cast<int>(a[i].volume) - static_cast<int>(b[i].volume)) > 3) {
-            return false;
-        }
-    }
-    return true;
+    return FramesMatchImpl(a, b);
 }
 
 LoopStopDecision NSFLoopDetector::RecordFrame(uint32_t frame,
                                               const std::array<NSFChannelFrameState, 4>& currentChannels,
                                               bool wroteAnyRegisterThisFrame) {
     LoopStopDecision decision;
-    denseStates_.push_back(currentChannels);
+    CompactFrameState compact{};
+    for (size_t i = 0; i < 4U; ++i) {
+        compact[i] = CompactChannelState{
+            .period = currentChannels[i].period,
+            .volume = currentChannels[i].volume,
+            .duty = currentChannels[i].duty,
+        };
+    }
+    denseStates_.push_back(compact);
     pitchKeys_.push_back(ComputePitchDutyKey(currentChannels));
+    nextFrame_.push_back(kEmptySlot);
 
     const bool active = IsFrameActive(currentChannels);
     if (active) {
@@ -128,63 +170,84 @@ LoopStopDecision NSFLoopDetector::RecordFrame(uint32_t frame,
         }
 
         if (nonSilentCount >= (kHashWindow / 2U)) {
-            auto& bucket = windowIndexMap_[hash];
-            for (uint32_t prevFrame : bucket) {
-                const uint32_t period = frame - prevFrame;
-                if (period < minLoopFrames_) {
-                    continue;
-                }
-                // Short periods (< 20s) require period + 2s lookahead so 2x tandem repeats (A, A, B) never false-trigger
-                const uint32_t lookahead =
-                    (period < twentySecFrames_)
-                        ? (period + twoSecFrames_)
-                        : std::clamp<uint32_t>(period / 2U, fifteenSecFrames_, twentyFiveSecFrames_);
-
-                if (frame < static_cast<uint32_t>(firstActiveFrame_) + period + lookahead) {
-                    continue;
-                }
-
-                const uint32_t checkStart = frame - lookahead + 1U;
-                uint32_t matchedFrames = 0U;
-                for (uint32_t idx = checkStart; idx <= frame; ++idx) {
-                    if (FramesMatchForLoop(denseStates_[idx], denseStates_[idx - period])) {
-                        ++matchedFrames;
-                    }
-                }
-                if (matchedFrames * 100U < lookahead * 92U) {
-                    continue;
-                }
-
-                uint32_t loopEnd = checkStart;
-                const uint32_t minLoopEnd = static_cast<uint32_t>(firstActiveFrame_) + period;
-                while (loopEnd > minLoopEnd) {
-                    if (FramesMatchForLoop(denseStates_[loopEnd - 1U], denseStates_[loopEnd - 1U - period])) {
-                        --loopEnd;
-                    } else {
-                        break;
-                    }
-                }
-                const uint32_t loopStart = loopEnd - period;
-
-                uint32_t activeInLoop = 0U;
-                for (uint32_t idx = loopStart; idx < loopEnd; ++idx) {
-                    if (pitchKeys_[idx] != 0ULL) {
-                        ++activeInLoop;
-                    }
-                }
-                if (activeInLoop * 4U < period) {
-                    continue;
-                }
-
-                decision.shouldStop = true;
-                decision.stopReason = "loop";
-                decision.loopStartFrame = static_cast<int32_t>(loopStart);
-                decision.loopEndFrame = static_cast<int32_t>(loopEnd);
-                decision.effectiveTotalFrames = loopEnd;
-                return decision;
+            if ((usedSlots_ + 1U) * 10U > hashTable_.size() * 7U) {
+                GrowHashTable();
             }
-            if (bucket.size() < 24U) {
-                bucket.push_back(frame);
+            const size_t mask = hashTable_.size() - 1U;
+            size_t slotIdx = SlotIndex(hash, mask);
+            while (hashTable_[slotIdx].headFrame != kEmptySlot && hashTable_[slotIdx].hash != hash) {
+                slotIdx = (slotIdx + 1U) & mask;
+            }
+            auto& slot = hashTable_[slotIdx];
+            if (slot.headFrame != kEmptySlot) {
+                for (uint32_t prevFrame = slot.headFrame; prevFrame != kEmptySlot; prevFrame = nextFrame_[prevFrame]) {
+                    const uint32_t period = frame - prevFrame;
+                    if (period < minLoopFrames_) {
+                        continue;
+                    }
+                    // Short periods (< 20s) require period + 2s lookahead so 2x tandem repeats (A, A, B) never false-trigger
+                    const uint32_t lookahead =
+                        (period < twentySecFrames_)
+                            ? (period + twoSecFrames_)
+                            : std::clamp<uint32_t>(period / 2U, fifteenSecFrames_, twentyFiveSecFrames_);
+
+                    if (frame < static_cast<uint32_t>(firstActiveFrame_) + period + lookahead) {
+                        continue;
+                    }
+
+                    const uint32_t checkStart = frame - lookahead + 1U;
+                    const uint32_t maxMismatches = lookahead - ((lookahead * 92U + 99U) / 100U);
+                    uint32_t mismatches = 0U;
+                    for (uint32_t idx = checkStart; idx <= frame; ++idx) {
+                        if (!FramesMatchImpl(denseStates_[idx], denseStates_[idx - period])) {
+                            if (++mismatches > maxMismatches) {
+                                break;
+                            }
+                        }
+                    }
+                    if (mismatches > maxMismatches) {
+                        continue;
+                    }
+
+                    uint32_t loopEnd = checkStart;
+                    const uint32_t minLoopEnd = static_cast<uint32_t>(firstActiveFrame_) + period;
+                    while (loopEnd > minLoopEnd) {
+                        if (FramesMatchImpl(denseStates_[loopEnd - 1U], denseStates_[loopEnd - 1U - period])) {
+                            --loopEnd;
+                        } else {
+                            break;
+                        }
+                    }
+                    const uint32_t loopStart = loopEnd - period;
+
+                    uint32_t activeInLoop = 0U;
+                    for (uint32_t idx = loopStart; idx < loopEnd; ++idx) {
+                        if (pitchKeys_[idx] != 0ULL) {
+                            ++activeInLoop;
+                        }
+                    }
+                    if (activeInLoop * 4U < period) {
+                        continue;
+                    }
+
+                    decision.shouldStop = true;
+                    decision.stopReason = "loop";
+                    decision.loopStartFrame = static_cast<int32_t>(loopStart);
+                    decision.loopEndFrame = static_cast<int32_t>(loopEnd);
+                    decision.effectiveTotalFrames = loopEnd;
+                    return decision;
+                }
+                if (slot.count < kMaxBucketEntries) {
+                    nextFrame_[slot.tailFrame] = frame;
+                    slot.tailFrame = frame;
+                    ++slot.count;
+                }
+            } else {
+                slot.hash = hash;
+                slot.headFrame = frame;
+                slot.tailFrame = frame;
+                slot.count = 1U;
+                ++usedSlots_;
             }
         }
     }

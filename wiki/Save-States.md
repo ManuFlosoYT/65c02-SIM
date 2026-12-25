@@ -110,9 +110,11 @@ When serializing machine state, [`SavestateManager`](https://github.com/ManuFlos
 
 ### Zero-Copy Span Deserialization & Reusable Snapshot Buffer
 
-[`SavestateFormat`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateFormat.cpp) owns the `SIM65C02SST` wire-format framing (`SaveFile`, `LoadFile`, `SaveToBuffer`, `LoadFromBuffer`, `SaveInternalState`, `LoadInternalState`), preserving 100% byte-for-byte binary compatibility with existing savestate files while avoiding intermediate `std::stringstream` heap allocations on both load and 100 Hz rewind capture paths:
-- **Zero-Copy Deserialization (`std::ispanstream` / `SpanStreamBuf`)**: Both `LoadFile()` and `LoadFromBuffer()` (used by `SavestateManager::Rewind()`) read directly from the in-memory `std::span<char>` buffer using C++23 `std::ispanstream` when `__cpp_lib_spanstream >= 202106L` is available, or a lightweight `SpanStreamBuf` (`std::streambuf::setg`) fallback otherwise.
-- **Reusable `scratchBuffer` (`StringBufferStreamBuf`)**: Pre-reserved to `131072` bytes in `SavestateManager`'s constructor, `scratchBuffer` is written directly via a custom `StringBufferStreamBuf` (`overflow` / `xsputn`) during `SavestateFormat::SaveToBuffer()` calls from `SaveStateToBuffer()` and `CapturePreStepSnapshot()` at 100 Hz.
+[`SavestateFormat`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/SavestateFormat.cpp) owns the `SIM65C02SST` wire-format framing (`SaveFile`, `LoadFile`, `SaveToBuffer`, `LoadFromBuffer`, `SaveInternalState`, `LoadInternalState`) and the dedicated in-memory rewind format (`SaveRewindBuffer`, `LoadRewindBuffer`):
+- **100% Unchanged On-Disk `.sst` Format:** `SaveFile` / `LoadFile` remain **bit-for-bit compatible** with existing savestate files, now written in a single pass through a pre-reserved `StringBufferStreamBuf` and flushing SD backing storage via `SDCard::FlushStorage()` only on disk saves.
+- **Dedicated In-Memory Rewind Format (`SaveRewindBuffer` / `LoadRewindBuffer`):** Used by the TTD ring buffer, omitting immutable ROM and inactive GPU state and placing fixed-size blocks before the variable-size tail so XOR diffs stay small and fast.
+- **Zero-Copy Deserialization (`std::ispanstream` / `SpanStreamBuf`)**: Both `LoadFile()` and `LoadFromBuffer()`/`LoadRewindBuffer()` read directly from the in-memory `std::span<char>` buffer using C++23 `std::ispanstream` when `__cpp_lib_spanstream >= 202106L` is available, or a lightweight `SpanStreamBuf` (`std::streambuf::setg`) fallback otherwise.
+- **Reusable `scratchBuffer` (`StringBufferStreamBuf`)**: Pre-reserved to `131072` bytes in `SavestateManager`'s constructor, `scratchBuffer` is written directly via a custom `StringBufferStreamBuf` (`overflow` / `xsputn`) during `SaveToBuffer()` / `SaveRewindBuffer()` calls from `CapturePreStepSnapshot()` and periodic slices.
 
 ### Internal Emulator State Serialization
 
@@ -213,12 +215,13 @@ In development or reverse-engineering scenarios, users may intentionally modify 
 
 ### Circular History Buffer (`RewindHistoryBuffer`)
 
-The rewind buffer maintains a fixed-size **600-slot circular array** ([`MAX_REWIND_STATES = 600`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.h)) with zero ring-node allocations and lock-free UI availability checks:
+The rewind buffer maintains a lazily allocated **600-slot circular vector** ([`MAX_REWIND_STATES = 600`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Emulator/RewindHistoryBuffer.h)) with steady-state slot reuse (`scratchDelta`) and lock-free UI availability checks:
 
 ```cpp
 class RewindHistoryBuffer {
     static constexpr size_t MAX_REWIND_STATES = 600;
-    std::array<SnapshotDelta, MAX_REWIND_STATES> rewindBuffer{};
+    std::vector<SnapshotDelta> rewindBuffer;
+    SnapshotDelta scratchDelta;
     size_t head = 0;
     size_t count = 0;
     uint64_t stateEpoch = 0;
@@ -235,7 +238,7 @@ class RewindHistoryBuffer {
 };
 ```
 
-- **Lock-Free `CanRewind()` & Off-Lock Diffing**: `CanRewind()` reads `canRewind.load(std::memory_order_acquire)` without acquiring `rewindMutex`. `PushState()` and `PushPreStepState()` run `CreateXORDiff()` *outside* `rewindMutex` (checking `stateEpoch` before committing via `PushDeltaLocked`) so concurrent `Clear()` or `CanRewind()` calls never stall behind a full-state XOR scan, and `PushDeltaLocked` swaps `currentStateStr` with `prevState` to preserve `scratchBuffer` capacity.
+- **Lock-Free `CanRewind()`, Lazy Vector & Steady-State Slot Reuse**: `CanRewind()` reads `canRewind.load(std::memory_order_acquire)` without acquiring `rewindMutex`. `rewindBuffer` is allocated only when snapshots are captured, and evicted slots are swapped into `scratchDelta` to reuse `xorBlob`/`runs`/`oldTail` heap capacity across pushes. `PushState()` and `PushPreStepState()` run `CreateXORDiff()` *outside* `rewindMutex` (checking `stateEpoch` before committing via `PushDeltaLocked`) so concurrent `Clear()` or `CanRewind()` calls never stall behind a full-state XOR scan, and `PushDeltaLocked` swaps `currentStateStr` with `prevState` to preserve `scratchBuffer` capacity.
 - At a default capture interval of 1 slice (10 ms), the 600-slot ring provides **6 full seconds of continuous real-time rewind**, or hundreds of discrete single-step operations.
 
 ### Flattened 64-Bit XOR Delta Compression
@@ -253,13 +256,16 @@ struct SnapshotDelta {
     std::vector<uint8_t> xorBlob;
     std::vector<Run> runs;
     std::string fullState;
+    std::string oldTail;
+    uint32_t oldSize = 0;
     uint64_t totalCycles = 0;
     uint64_t totalInstructions = 0;
+    bool hasSizeChange = false;
 };
 ```
 
-1. **64-Bit Word-Scanning Delta Generation (`CreateXORDiff`)**:
-   Unchanged regions are skipped 8 bytes at a time via `uint64_t` `std::memcpy` comparisons before locating contiguous modified byte runs. Instead of allocating a `std::vector<uint8_t>` per chunk, all XOR bytes are appended sequentially into a single flat `xorBlob`, indexed by compact `{offset, length}` descriptors in `runs`.
+1. **64-Bit Word-Scanning Delta Generation (`CreateXORDiff`) & Variable-Tail Diff**:
+   Unchanged regions are skipped 8 bytes at a time via `uint64_t` `std::memcpy` comparisons before locating contiguous modified byte runs. Instead of allocating a `std::vector<uint8_t>` per chunk, all XOR bytes are appended sequentially into a single flat `xorBlob`, indexed by compact `{offset, length}` descriptors in `runs`. When the serialized tail changes length (e.g. as console scrollback grows), `CreateXORDiff` records `oldSize` and `oldTail` (`hasSizeChange = true`) instead of falling back to a full `fullState` keyframe.
 2. **Keyframe Fallback (40% Rule)**:
    If an operation (such as loading a new cartridge, zeroing RAM, or filling VRAM) modifies more than 40% of the entire state size:
    ```cpp

@@ -50,7 +50,8 @@ class SubroutineProfiler {
     SubroutineProfiler& operator=(SubroutineProfiler&&) = delete;
 
     void SetEnabled(bool enabled);
-    [[nodiscard]] bool IsEnabled() const noexcept { return enabled.load(std::memory_order_acquire); }
+    [[nodiscard]] bool IsEnabled() const noexcept { return enabled.load(std::memory_order_relaxed); }
+    [[nodiscard]] uint64_t GetVersion() const noexcept { return dataVersion.load(std::memory_order_acquire); }
 
     void Clear();
     void Reset();
@@ -87,6 +88,7 @@ class SubroutineProfiler {
     [[nodiscard]] std::string ResolveName(uint16_t addr) const;
 
     alignas(64) std::atomic<bool> enabled{false};
+    std::atomic<uint64_t> dataVersion{0};
     alignas(64) mutable std::mutex profilerMutex;
     const Control::SymbolTable* symbolTable = nullptr;
     size_t lastSymCount = 0;

@@ -51,6 +51,7 @@ std::string CaptureStackTrace() {
 
 void InstallCrashHandler() {}
 void EnsurePlatformDependencies() {}
+void EnsureVideoEncoderDependencies() {}
 
 bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage) {
     try {
@@ -74,7 +75,9 @@ void HideSoftKeyboard() {
 }
 
 bool IsTouchDevice() {
-    return EM_ASM_INT({ return (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
+    static const bool isTouch =
+        EM_ASM_INT({ return (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
+    return isTouch;
 }
 
 }  // namespace Frontend::Platform

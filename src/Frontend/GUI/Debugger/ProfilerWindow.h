@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -30,6 +29,8 @@ public:
 
 private:
     void DrawSymbolLoader(DebuggerContext& ctx);
+    const Hardware::SubroutineProfiler::Snapshot& GetCachedSnapshot(Backend::IEmulatorBackend& backend);
+    void InvalidateSnapshotCache() noexcept;
     void DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snapshot& snapshot, float uiScale);
     void DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
                                 const Hardware::SubroutineProfiler::Snapshot& snapshot);
@@ -37,9 +38,15 @@ private:
 
     FlameGraphView flameGraph_;
     DebugTexture2D heatmapTexture_;
-    std::array<uint32_t, DebugTexture2D::kPixelCount> heatmapPixels_{};
+    std::vector<uint32_t> heatmapPixels_;
     bool heatmapDirty_ = true;
     uint64_t lastProfilerCycles_ = 0;
+    double lastHeatmapUpdateTime_ = -1.0;
+
+    Hardware::SubroutineProfiler::Snapshot cachedSnapshot_;
+    const Backend::IEmulatorBackend* cachedSnapshotBackend_ = nullptr;
+    uint64_t cachedSnapshotVersion_ = UINT64_MAX;
+    double lastSnapshotUpdateTime_ = -1.0;
 
     Backend::IEmulatorBackend* lastSyncedBackend_ = nullptr;
     std::size_t lastSyncedSymbolCount_ = 0;

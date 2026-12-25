@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 
 #include "Hardware/Core/IBusDevice.h"
@@ -48,6 +49,7 @@ class ACIA final : public IBusDevice {
 
     inline void Clock(int ips = 1000000) noexcept;
     inline void Clock(uint32_t cycles, int ips) noexcept;
+    [[nodiscard]] inline uint32_t GetSafeSkipCycles() const noexcept;
     [[nodiscard]] inline bool IsIdle() const noexcept;
 
    private:
@@ -142,6 +144,16 @@ inline Hardware::Byte ACIA::ReadDirect(Word address) {
         default:
             return 0;
     }
+}
+
+inline uint32_t ACIA::GetSafeSkipCycles() const noexcept {
+    if (!active) {
+        return UINT32_MAX;
+    }
+    if (isShifting && shiftRegisterTicks > 1) {
+        return static_cast<uint32_t>(shiftRegisterTicks - 1);
+    }
+    return 0U;
 }
 
 inline bool ACIA::IsIdle() const noexcept {

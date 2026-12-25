@@ -9,8 +9,8 @@
 namespace Hardware {
 
 struct NSFChannelFrameState {
-    uint8_t volume = 0;
     uint16_t period = 0;
+    uint8_t volume = 0;
     uint8_t duty = 0;
     bool retrigger = false;
 

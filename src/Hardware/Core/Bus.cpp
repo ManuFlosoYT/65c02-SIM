@@ -5,11 +5,17 @@ namespace Hardware {
 Bus::Bus() { Init(); }
 
 void Bus::Init() {
-    deviceMap.fill({nullptr, 0});
     pageReadMap.fill(nullptr);
     pageWriteMap.fill(nullptr);
-    hasWriteHooks = false;
     watchpointTarget = nullptr;
+    uint8_t mask = 0;
+    if (telemetry.IsProfilingEnabled()) {
+        mask |= kHookProfiling;
+    }
+    if (telemetry.IsHeatmapEnabled()) {
+        mask |= kHookHeatmap;
+    }
+    activeHooksMask.store(mask, std::memory_order_release);
     ClearCDL();
     ClearHeatmap();
     RebuildDeviceMap();
@@ -34,9 +40,12 @@ bool Bus::LoadState(std::istream& inStream) {
     return inStream.good();
 }
 
-void Bus::RegisterDevice(Word startAddress, Word endAddress, IBusDevice* device, bool enabled, bool ignoreCollision) {
+void Bus::RegisterDevice(Word startAddress, Word endAddress, IBusDevice* device, bool enabled, bool ignoreCollision,
+                         bool rebuild) {
     registeredDevices.push_back({device, startAddress, endAddress, enabled, ignoreCollision, false});
-    RebuildDeviceMap();
+    if (rebuild) {
+        RebuildDeviceMap();
+    }
 }
 
 void Bus::RegisterVirtualDevice(IBusDevice* device, bool enabled) {
@@ -46,8 +55,23 @@ void Bus::RegisterVirtualDevice(IBusDevice* device, bool enabled) {
 const std::vector<DeviceRegistration>& Bus::GetRegisteredDevices() const { return registeredDevices; }
 std::vector<DeviceRegistration>& Bus::GetRegisteredDevices() { return registeredDevices; }
 
+Byte Bus::ReadSlow(Word address) {
+    const BusSlot slot = deviceTable.Resolve(address);
+    if (slot.device != nullptr) {
+        return slot.device->Read(slot.offset);
+    }
+    return 0;
+}
+
+void Bus::WriteSlow(Word address, Byte data) {
+    const BusSlot slot = deviceTable.Resolve(address);
+    if (slot.device != nullptr) {
+        slot.device->Write(slot.offset, data);
+    }
+}
+
 void Bus::RebuildDeviceMap() {
-    BusAddressMapper::RebuildMaps(registeredDevices, deviceMap, pageReadMap, pageWriteMap);
+    BusAddressMapper::RebuildMaps(registeredDevices, deviceTable, pageReadMap, pageWriteMap);
 }
 
 }  // namespace Hardware

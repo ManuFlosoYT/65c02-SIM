@@ -584,10 +584,8 @@ void SDCard::WriteBlockToImage() {
 }
 
 bool SDCard::SaveState(std::ostream& out) const {
-    storage.FlushIfDirty();
-
-    std::string verStr = "SD_VER:" + std::string(PROJECT_VERSION);
-    ISerializable::Serialize(out, verStr);
+    constexpr std::string_view kSdVer = "SD_VER:" PROJECT_VERSION;
+    BinarySerializer::Serialize(out, kSdVer);
 
     ISerializable::Serialize(out, storage.GetMountedPath());
 

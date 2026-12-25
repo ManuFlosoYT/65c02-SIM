@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <string>
 
@@ -23,7 +24,7 @@ class MicroDosGPU final : public GPU {
     static constexpr Byte MOUSE_BTN_RIGHT = 0x02U;
     static constexpr Byte MOUSE_BTN_MIDDLE = 0x04U;
 
-    MicroDosGPU() = default;
+    MicroDosGPU();
 
     [[nodiscard]] bool BlocksCPU() const override { return false; }
     [[nodiscard]] std::string GetName() const override { return "microDOS-GPU"; }
@@ -49,20 +50,20 @@ class MicroDosGPU final : public GPU {
     [[nodiscard]] Byte GetFpgaData() const noexcept { return mouseArbiter.GetFpgaData(); }
     [[nodiscard]] bool GetFpgaRw() const noexcept { return mouseArbiter.GetFpgaRw(); }
 
-    [[nodiscard]] const std::array<Byte, MEMORY_SIZE>& GetExtraRAM() const { return extraRam; }
-    [[nodiscard]] std::array<Byte, MEMORY_SIZE>& GetExtraRAM() { return extraRam; }
+    [[nodiscard]] const std::array<Byte, MEMORY_SIZE>& GetExtraRAM() const { return *extraRam; }
+    [[nodiscard]] std::array<Byte, MEMORY_SIZE>& GetExtraRAM() { return *extraRam; }
 
    private:
     [[gnu::noinline, gnu::cold]] void ClockMouseSlowPath() noexcept;
 
     MouseBlankingArbiter mouseArbiter;
 
-    alignas(64) std::array<Byte, MEMORY_SIZE> extraRam{};
+    std::unique_ptr<std::array<Byte, MEMORY_SIZE>> extraRam;
 };
 
 inline void MicroDosGPU::Clock() noexcept {
     GPU::Clock();
-    if (mouseArbiter.NeedsClock()) [[unlikely]] {
+    if (mouseArbiter.NeedsClock(IsInBlankingInterval())) [[unlikely]] {
         ClockMouseSlowPath();
     }
 }
@@ -74,7 +75,7 @@ inline void MicroDosGPU::Write(Word addr, Byte val) {
         GetVRAM()[pixelYAddr][pixelXAddr] = val;
         SetVRAMDirty();
     } else if (addr < MEMORY_SIZE) {
-        extraRam[addr] = val;
+        (*extraRam)[addr] = val;
     }
 }
 
@@ -88,7 +89,7 @@ inline Hardware::Byte MicroDosGPU::Read(Word addr) {
     if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) {
         return GetVRAM()[pixelYAddr][pixelXAddr];
     }
-    return (addr < MEMORY_SIZE) ? extraRam[addr] : 0;
+    return (addr < MEMORY_SIZE) ? (*extraRam)[addr] : 0;
 }
 
 inline Hardware::Byte MicroDosGPU::ReadDirect(Word addr) {

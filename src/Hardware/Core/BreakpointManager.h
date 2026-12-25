@@ -40,8 +40,17 @@ class BreakpointManager {
 
     [[nodiscard]] bool HasAnyBreakpointsFast() const noexcept { return hasAnyBreakpoints.load(std::memory_order_relaxed); }
     [[nodiscard]] bool HasComplexBreakpoints() const noexcept { return hasComplexBreakpoints.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool HasAlwaysComplexFast() const noexcept { return hasAlwaysComplex.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool HasWatchpointTriggeredFast() const noexcept {
+        return watchpointTriggered.load(std::memory_order_relaxed);
+    }
     [[nodiscard]] bool IsPCBreakpoint(uint16_t address) const noexcept {
         return (pcBreakpointMask[address >> 6].load(std::memory_order_relaxed) & (1ULL << (address & 63U))) != 0;
+    }
+    [[nodiscard]] bool NeedsEvaluate(uint16_t pc) const noexcept {
+        return hasAnyBreakpoints.load(std::memory_order_relaxed) &&
+               (IsPCBreakpoint(pc) || hasAlwaysComplex.load(std::memory_order_relaxed) ||
+                watchpointTriggered.load(std::memory_order_relaxed));
     }
     [[nodiscard]] uint64_t GetVersion() const noexcept { return version.load(std::memory_order_acquire); }
 
@@ -57,7 +66,10 @@ class BreakpointManager {
     // Hot read-mostly state isolated from bpMutex and mutated vectors
     alignas(64) std::atomic<bool> hasAnyBreakpoints{false};
     std::atomic<bool> hasComplexBreakpoints{false};
+    std::atomic<bool> hasAlwaysComplex{false};
     std::atomic<bool> hasWatchpoints{false};
+    std::atomic<bool> watchpointTriggered{false};
+    std::atomic<uint16_t> watchpointAddress{0};
     std::atomic<uint64_t> version{0};
     std::array<std::atomic<uint64_t>, 1024> pcBreakpointMask{};
     std::array<std::atomic<uint64_t>, 1024> watchpointWriteMask{};
@@ -65,10 +77,10 @@ class BreakpointManager {
     alignas(64) mutable std::mutex bpMutex;
     std::vector<Breakpoint> breakpoints;
     std::vector<std::size_t> simplePCBreakpointIndices;
-    std::vector<std::size_t> complexBreakpointIndices;
+    std::vector<std::size_t> pcGatedComplexIndices;
+    std::vector<std::size_t> watchpointGatedComplexIndices;
+    std::vector<std::size_t> alwaysComplexIndices;
     uint32_t nextId = 1;
-    uint16_t watchpointAddress = 0;
-    bool watchpointTriggered = false;
 
     mutable BreakpointConditionEvaluator conditionEvaluator;
 };

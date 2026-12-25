@@ -3,7 +3,6 @@
 #include <array>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Storage/SDBlockStorage.h"
@@ -31,7 +30,7 @@ class SDCard final : public IBusDevice {
     void SetDeletionAllowed(bool allow) { storage.SetDeletionAllowed(allow); }
     bool SyncFromHost();
     bool SyncToHost();
-    [[nodiscard]] const std::vector<uint8_t>& GetVirtualDisk() const { return storage.GetVirtualDisk(); }
+    void FlushStorage() const { storage.FlushIfDirty(); }
 
     [[nodiscard]] inline Byte Read(Word address) override {
         switch (address & 0x03U) {

@@ -104,6 +104,10 @@ private:
     void PerformConnection(int linkId, std::string_view type, std::string_view host, int port,
                            std::string_view params, size_t pos);
 
+    static constexpr size_t kMaxCommandBufferSize = 4096U;
+    static constexpr int kMaxCipsendLength = 65536;
+    static constexpr size_t kCipsendShrinkThreshold = 4096U;
+
     IESPModemSink* esp{nullptr};
     NetworkLoop* networkLoop{nullptr};
 

@@ -23,14 +23,15 @@ bool SDKInstaller::IsInstalled() {
 }
 
 void SDKInstaller::ExtractBundledSDK() {
-    if (sdk_zip_data.empty()) {
+    const auto sdkData = GetSdkZipData();
+    if (sdkData.empty()) {
         return;
     }
 
     mz_zip_archive zip_archive;
     std::memset(&zip_archive, 0, sizeof(zip_archive));
 
-    if (mz_zip_reader_init_mem(&zip_archive, sdk_zip_data.data(), sdk_zip_data.size(), 0) == 0) {
+    if (mz_zip_reader_init_mem(&zip_archive, sdkData.data(), sdkData.size(), 0) == 0) {
         Core::Logger::Error("SDKManager: Failed to initialize ZIP reader from bundled data");
         return;
     }

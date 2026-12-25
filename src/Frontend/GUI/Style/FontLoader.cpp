@@ -15,8 +15,10 @@ void FontLoader::SetupFont() {
         0,
     };
 
-    ImFont* mainFont = imguiio.Fonts->AddFontFromMemoryCompressedBase85TTF(
-        GetCascadiaMonoCompressedBase85(),
+    const auto fontData = GetCascadiaMonoCompressedTTF();
+    ImFont* mainFont = imguiio.Fonts->AddFontFromMemoryCompressedTTF(
+        fontData.data(),
+        static_cast<int>(fontData.size()),
         14.0F,
         nullptr,
         glyph_ranges

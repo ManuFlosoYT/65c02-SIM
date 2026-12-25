@@ -15,11 +15,11 @@ public:
 
     void SetRates(double inRate, double outRate);
 
-    void PushSample(double sample) noexcept {
+    bool PushSample(double sample) noexcept {
         if (decimFactor > 1U) {
             decimAccum += sample;
             if (++decimCount < decimFactor) [[likely]] {
-                return;
+                return false;
             }
             sample = decimAccum * decimInv;
             decimAccum = 0.0;
@@ -39,6 +39,9 @@ public:
                 }
             }
         } else {
+            if (!initialized) [[unlikely]] {
+                InitializeTables();
+            }
             silentSampleCount = 0U;
             float* const ringData = ringBuffer.data();
             ringData[ringIndex] = fSample;
@@ -52,7 +55,9 @@ public:
         fractionalTime += 1.0;
         if (fractionalTime >= ratio) [[unlikely]] {
             ProduceOutputSample();
+            return true;
         }
+        return false;
     }
 
     [[nodiscard]] bool HasOutput() const noexcept {
@@ -63,15 +68,20 @@ public:
         if (outputCount == 0U) {
             return 0.0;
         }
-        const double val = outputBuffer[outputReadIndex];
+        const float val = outputBuffer[outputReadIndex];
         outputReadIndex = static_cast<uint8_t>((outputReadIndex + 1U) & (outputBuffer.size() - 1U));
         --outputCount;
-        return val;
+        return static_cast<double>(val);
     }
 
     void Clear() noexcept;
 
 private:
+    static constexpr int PHASES = 32;
+    static constexpr int FILTER_HALF_TAPS = 11;
+    static constexpr int FILTER_TAPS = FILTER_HALF_TAPS * 2;
+
+    void InitializeTables() noexcept;
     void BuildPolyphaseTable();
     void ProduceOutputSample() noexcept;
     double BesselI0(double x);
@@ -80,26 +90,23 @@ private:
     double decimInv = 1.0;
     double fractionalTime = 0.0;
     double ratio = 1000000.0 / 48000.0;
-    double phaseScale = 0.0;
+    double phaseScale = static_cast<double>(PHASES);
     uint32_t decimFactor = 1;
     uint32_t decimCount = 0;
     uint32_t ringBufferSize = 0;
     uint32_t ringIndex = 0;
     uint32_t numInputTaps = 0;
     uint32_t silentSampleCount = 0;
-
-    std::vector<float> ringBuffer;
-    std::vector<float> firTable;
-    std::array<double, 64> outputBuffer{};
     uint8_t outputReadIndex = 0;
     uint8_t outputWriteIndex = 0;
     uint8_t outputCount = 0;
+    bool initialized = false;
+
+    std::vector<float> ringBuffer;
+    std::vector<float> firTable;
+    std::array<float, 64> outputBuffer{};
     double inputRate = 1000000.0;
     double outputRate = 48000.0;
-
-    static constexpr int PHASES = 128;
-    static constexpr int FILTER_HALF_TAPS = 11;
-    static constexpr int FILTER_TAPS = FILTER_HALF_TAPS * 2;
 };
 
 } // namespace Hardware

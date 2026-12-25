@@ -58,10 +58,12 @@ struct MediaExporter::Impl {
     std::unique_ptr<FFmpegEncoder> encoder;
     std::thread workerThread;
 
-    Hardware::SPSCQueue<VideoFrameData, 64> videoQueue;
-    Hardware::SPSCQueue<VideoFrameData, 64> videoFreeQueue;
+    Hardware::SPSCQueue<VideoFrameData, 16> videoQueue;
+    Hardware::SPSCQueue<VideoFrameData, 16> videoFreeQueue;
     Hardware::SPSCQueue<AudioChunk, 256> audioQueue;
     VideoFrameData stagingVideoFrame;
+    int processedW = 0;
+    int processedH = 0;
 
     std::atomic<int> wakeUpCount{0};
     std::atomic<bool> isRunning{false};
@@ -90,6 +92,8 @@ bool MediaExporter::Initialize(const Control::MediaExportConfig& config) {
         return false;
     }
 
+    impl_->processedW = config.processedWidth;
+    impl_->processedH = config.processedHeight;
     if (config.type == Control::RecordingType::Audio) {
         impl_->grabber.Initialize(config.rawWidth, config.rawHeight, config.processedWidth, config.processedHeight,
                                   false, false);
@@ -140,7 +144,7 @@ void MediaExporter::PushFrames(uint32_t texRaw, uint32_t texProcessed, bool emul
     if (impl_->stagingVideoFrame.rawPixels.empty() && impl_->stagingVideoFrame.processedPixels.empty()) {
         (void)impl_->videoFreeQueue.pop(impl_->stagingVideoFrame);
     }
-    if (impl_->grabber.Capture(texRaw, texProcessed, impl_->stagingVideoFrame)) {
+    if (impl_->grabber.Capture(texRaw, texProcessed, impl_->processedW, impl_->processedH, impl_->stagingVideoFrame)) {
         impl_->stagingVideoFrame.pts = targetPts;
         if (impl_->videoQueue.push(std::move(impl_->stagingVideoFrame))) {
             impl_->lastRecordedPts = targetPts;

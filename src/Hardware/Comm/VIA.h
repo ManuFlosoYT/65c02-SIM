@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
 #include <functional>
 
 #include "Hardware/Core/IBusDevice.h"
@@ -31,10 +33,6 @@ class VIA final : public IBusDevice {
     [[nodiscard]] inline Byte GetDDRB() const noexcept;
     [[nodiscard]] inline Byte GetT1L_L() const noexcept;
 
-    [[nodiscard]] const VIATimer1& GetTimer1() const noexcept { return timer1; }
-    [[nodiscard]] VIATimer1& GetTimer1() noexcept { return timer1; }
-    [[nodiscard]] const VIATimer2& GetTimer2() const noexcept { return timer2; }
-    [[nodiscard]] VIATimer2& GetTimer2() noexcept { return timer2; }
     [[nodiscard]] const VIAShiftRegister& GetShiftRegister() const noexcept { return shiftRegister; }
     [[nodiscard]] VIAShiftRegister& GetShiftRegister() noexcept { return shiftRegister; }
 
@@ -52,6 +50,11 @@ class VIA final : public IBusDevice {
 
     inline void Clock();
     inline void Clock(uint32_t cycles);
+    [[nodiscard]] uint32_t GetSafeSkipCycles() const noexcept {
+        return cyclesUntilEvent == UINT32_MAX
+                   ? UINT32_MAX
+                   : (cyclesUntilEvent > pendingCycles + 1U ? cyclesUntilEvent - pendingCycles - 1U : 0U);
+    }
     [[nodiscard]] inline bool isIRQAsserted() const noexcept;
     [[nodiscard]] bool IsIdle() const noexcept { return !anyActive; }
 
@@ -86,6 +89,8 @@ class VIA final : public IBusDevice {
     VIATimer2 timer2;
     VIAShiftRegister shiftRegister;
 
+    uint32_t pendingCycles = 0;
+    uint32_t cyclesUntilEvent = UINT32_MAX;
     bool anyActive = false;
     uint8_t slowFlags = 0;
     Byte t2Step = 1;
@@ -107,18 +112,48 @@ class VIA final : public IBusDevice {
 
     std::function<void(Byte)> port_b_callback;
 
+    void RecalculateNextEvent() noexcept {
+        if (slowFlags != 0) {
+            cyclesUntilEvent = 1U;
+            return;
+        }
+        if (!anyActive) {
+            cyclesUntilEvent = UINT32_MAX;
+            return;
+        }
+        const Byte sr_mode = (acr >> 2) & 0x07;
+        const bool t2_sr_reload = ((0x32U >> sr_mode) & 1U) != 0;
+        const bool t1NeedsWake = timer1.t1Active || ((acr & 0xC0) != 0);
+        const bool t2NeedsWake = (t2Step != 0) && (timer2.t2_interrupt_armed || t2_sr_reload);
+        const uint32_t t1Next = t1NeedsWake ? (static_cast<uint32_t>(timer1.t1c) + 1U) : UINT32_MAX;
+        const uint32_t t2Next = t2NeedsWake ? (static_cast<uint32_t>(timer2.t2c) + 1U) : UINT32_MAX;
+        cyclesUntilEvent = std::min(t1Next, t2Next);
+    }
+
+    inline void FlushPendingCycles() noexcept {
+        if (pendingCycles != 0U) {
+            timer1.t1c = static_cast<Word>(timer1.t1c - pendingCycles);
+            timer2.t2c = static_cast<Word>(timer2.t2c - (pendingCycles * static_cast<uint32_t>(t2Step)));
+            pendingCycles = 0U;
+            RecalculateNextEvent();
+        }
+    }
+
     void UpdateAnyActive() noexcept {
-        Byte sr_mode = (acr >> 2) & 0x07;
-        bool t2_sr_reload = ((0x32U >> sr_mode) & 1U) != 0;
-        if (shiftRegister.sr_active) {
+        const Byte sr_mode = (acr >> 2) & 0x07;
+        const bool t2_sr_reload = ((0x32U >> sr_mode) & 1U) != 0;
+        if (shiftRegister.sr_active && (sr_mode == 2 || sr_mode == 6)) {
             slowFlags |= SLOW_SR_ACTIVE;
         } else {
             slowFlags &= static_cast<uint8_t>(~SLOW_SR_ACTIVE);
         }
         anyActive = timer1.t1Active || ((acr & 0xC0) != 0) || timer2.t2_interrupt_armed || t2_sr_reload ||
                     slowFlags != 0;
+        RecalculateNextEvent();
     }
 
+    void SyncAndClockSlow();
+    void ClockMultiSlow(uint32_t cycles);
     void ClockSlow();
     inline void UpdateIRQ() noexcept;
     inline bool HandleTimer1();
@@ -212,39 +247,30 @@ inline void VIA::HandleShiftRegister(bool timer2_underflowed) noexcept {
 }
 
 inline void VIA::Clock() {
-    if (!anyActive || (slowFlags == 0 && timer1.t1c > 0 && (t2Step == 0 || timer2.t2c > 0))) [[likely]] {
-        timer1.t1c--;
-        timer2.t2c -= t2Step;
+    if (++pendingCycles < cyclesUntilEvent) [[likely]] {
         return;
     }
-    ClockSlow();
+    SyncAndClockSlow();
 }
 
 inline void VIA::Clock(uint32_t cycles) {
-    while (cycles > 0) {
-        if (!anyActive) [[likely]] {
-            timer1.t1c = static_cast<Word>(timer1.t1c - cycles);
-            timer2.t2c = static_cast<Word>(timer2.t2c - (cycles * static_cast<uint32_t>(t2Step)));
+    if (cycles == 0U) [[unlikely]] {
+        return;
+    }
+    if (cyclesUntilEvent == UINT32_MAX) [[likely]] {
+        if (cycles < (UINT32_MAX - pendingCycles)) [[likely]] {
+            pendingCycles += cycles;
             return;
         }
-        if (slowFlags == 0 && timer1.t1c > 0 && (t2Step == 0 || timer2.t2c > 0)) [[likely]] {
-            uint32_t step = cycles;
-            if (timer1.t1c < step) {
-                step = timer1.t1c;
-            }
-            if (t2Step != 0 && timer2.t2c < step) {
-                step = timer2.t2c;
-            }
-            timer1.t1c = static_cast<Word>(timer1.t1c - step);
-            timer2.t2c = static_cast<Word>(timer2.t2c - (step * static_cast<uint32_t>(t2Step)));
-            cycles -= step;
-            if (cycles == 0) {
-                return;
-            }
-        }
-        ClockSlow();
-        --cycles;
+        ClockMultiSlow(cycles);
+        return;
     }
+    const uint32_t toEvent = (cyclesUntilEvent > pendingCycles) ? (cyclesUntilEvent - pendingCycles) : 1U;
+    if (cycles < toEvent) [[likely]] {
+        pendingCycles += cycles;
+        return;
+    }
+    ClockMultiSlow(cycles);
 }
 
 }  // namespace Hardware

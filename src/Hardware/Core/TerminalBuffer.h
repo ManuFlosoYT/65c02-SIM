@@ -16,6 +16,7 @@ struct TerminalBuffer {
     std::array<std::string, CONSOLE_MAX_LINES> scrollbackLines{};
 
     uint64_t version = 1;
+    uint64_t scrollbackVersion = 1;
     size_t scrollbackHead = 0;
     size_t scrollbackCount = 0;
 

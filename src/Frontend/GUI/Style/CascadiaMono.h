@@ -1,3 +1,6 @@
 #pragma once
 
-const char* GetCascadiaMonoCompressedBase85() noexcept;
+#include <cstdint>
+#include <span>
+
+std::span<const uint8_t> GetCascadiaMonoCompressedTTF() noexcept;

@@ -1,30 +1,38 @@
 set(EMBED_RESOURCE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_resource.py")
 
 function(target_embed_resource TARGET_NAME)
-    cmake_parse_arguments(ARG "" "OUTPUT;COMMENT" "ARGS;DEPENDS" ${ARGN})
+    cmake_parse_arguments(ARG "" "OUTPUT;OUTPUT_CPP;COMMENT" "ARGS;DEPENDS" ${ARGN})
     get_filename_component(OUT_DIR "${ARG_OUTPUT}" DIRECTORY)
+    set(ALL_OUTPUTS "${ARG_OUTPUT}")
+    set(EXTRA_ARGS "")
+    if(ARG_OUTPUT_CPP)
+        list(APPEND ALL_OUTPUTS "${ARG_OUTPUT_CPP}")
+        list(APPEND EXTRA_ARGS --output-cpp "${ARG_OUTPUT_CPP}")
+    endif()
 
     add_custom_command(
-        OUTPUT "${ARG_OUTPUT}"
+        OUTPUT ${ALL_OUTPUTS}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${OUT_DIR}"
-        COMMAND python3 "${EMBED_RESOURCE_SCRIPT}" ${ARG_ARGS} --output "${ARG_OUTPUT}"
+        COMMAND python3 "${EMBED_RESOURCE_SCRIPT}" ${ARG_ARGS} --output "${ARG_OUTPUT}" ${EXTRA_ARGS}
         DEPENDS "${EMBED_RESOURCE_SCRIPT}" ${ARG_DEPENDS}
         COMMENT "${ARG_COMMENT}"
         VERBATIM
     )
 
     if(NOT "${TARGET_NAME}" STREQUAL "")
-        add_custom_target(${TARGET_NAME} DEPENDS "${ARG_OUTPUT}")
+        add_custom_target(${TARGET_NAME} DEPENDS ${ALL_OUTPUTS})
     endif()
 endfunction()
 
 # LLVM-MOS Toolchain & Resources Embedding
 if(NOT EMSCRIPTEN)
     set(EMBEDDED_LLVM_MOS_H "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_llvm_mos.h")
+    set(EMBEDDED_LLVM_MOS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_llvm_mos.cpp")
     file(GLOB_RECURSE EMBEDDED_LIBS_DEPS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/src/Libs/*" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/microdos/Libs/*")
 
     target_embed_resource(embedded_compilers
         OUTPUT "${EMBEDDED_LLVM_MOS_H}"
+        OUTPUT_CPP "${EMBEDDED_LLVM_MOS_CPP}"
         ARGS --mode vfs
              --llvm-mos-root "${LLVM_MOS_ROOT}"
              --linker-dir "${CMAKE_CURRENT_SOURCE_DIR}/sdk/linker"
@@ -33,7 +41,7 @@ if(NOT EMSCRIPTEN)
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/linker/link.ld"
                 "${CMAKE_CURRENT_SOURCE_DIR}/sdk/linker/bios.s"
                 ${EMBEDDED_LIBS_DEPS}
-        COMMENT "Generating embedded LLVM-MOS VFS header (embedded_llvm_mos.h)"
+        COMMENT "Generating embedded LLVM-MOS VFS sources (embedded_llvm_mos.h/.cpp)"
     )
 endif()
 
@@ -130,7 +138,8 @@ endif()
 if(NOT EMSCRIPTEN)
     set(SDK_ZIP "${CMAKE_CURRENT_SOURCE_DIR}/SDK.zip")
     set(SDK_ZIP_H "${CMAKE_CURRENT_BINARY_DIR}/generated/sdk_zip.h")
-    set(SDK_EMBED_ARGS --mode binary --input "${SDK_ZIP}" --var "sdk_zip_data")
+    set(SDK_ZIP_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/sdk_zip.cpp")
+    set(SDK_EMBED_ARGS --mode binary --input "${SDK_ZIP}" --var "GetSdkZipData")
 
     if(BUILD_SDK_BUNDLE)
         if(NOT SYSTEM_MOS_CLANG OR NOT MOS_BIN_DIR)
@@ -180,6 +189,7 @@ if(NOT EMSCRIPTEN)
 
         target_embed_resource(sdk_resource
             OUTPUT "${SDK_ZIP_H}"
+            OUTPUT_CPP "${SDK_ZIP_CPP}"
             ARGS ${SDK_EMBED_ARGS}
             DEPENDS "${SDK_ZIP}"
             COMMENT "Embedding SDK.zip"
@@ -187,6 +197,7 @@ if(NOT EMSCRIPTEN)
     else()
         target_embed_resource(sdk_resource
             OUTPUT "${SDK_ZIP_H}"
+            OUTPUT_CPP "${SDK_ZIP_CPP}"
             ARGS ${SDK_EMBED_ARGS}
             COMMENT "Embedding SDK.zip (if found)"
         )

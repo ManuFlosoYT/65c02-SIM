@@ -40,7 +40,7 @@ The emulator supports both major hardware revisions (`SIDModel::MOS6581` and `SI
 | Characteristic | MOS 6581 | MOS 8580 |
 |:---|:---|:---|
 | **Filter Cutoff Response** | Non-linear cubic curve: $f_c = 30 + 12000 \times \left(\frac{fc}{2047}\right)^3\text{ Hz}$ | Linear response: $f_c = 30 + 12000 \times \left(\frac{fc}{2047}\right)\text{ Hz}$ |
-| **Filter Saturation** | Analog saturation modeled with `FastTanh()` soft clipping (`consteval` `TANH_LUT`) | Clean linear response without clipping distortion |
+| **Filter Saturation** | Analog saturation modeled with `FastTanh()` soft clipping (branchless Padé [9/8] inline rational approximant) | Clean linear response without clipping distortion |
 | **Combined Waveforms** | Non-linear analog resistor ladder interactions using real hardware sampling tables (`SIDWaveTables.h`) | Digital bitwise-AND between active waveform bits |
 | **Analog DC Offset / Popping** | Significant DC offset bias on volume writes ($(\text{vol} - 0.5) \times 0.45$) used for digitized sample playback (4-bit PCM) | High-pass DC filter removes volume pop; PCM requires virtual bias trick |
 | **Signal Leakage** | 5% unfiltered audio signal bleeds directly into the filter stage | Clean voice isolation |
@@ -162,7 +162,7 @@ const std::array<uint16_t, 16> RATE_COUNTER_PERIODS = {
 
 ### 5.3 Hardware ADSR Delay Bug (`ADSRBugMonitor`) & Fast Path
 
-`ADSREnvelope::Update()` runs an inline fast path in [`ADSREnvelope.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/ADSREnvelope.h) that handles the 15-bit `rateCounter` increment/wrap and returns immediately when `rateCounter != ratePeriod`, invoking `StepEnvelope()` only on rate-period matches.
+`ADSREnvelope::Update()` runs an inline fast path in [`ADSREnvelope.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/ADSREnvelope.h) that handles the 15-bit `rateCounter` increment/wrap (`ClockRateCounter()`) and returns immediately when `rateCounter != ratePeriod`, invoking `StepEnvelope()` only on rate-period matches. `SID` tracks voice gate/control changes via `gateDirtyMask` to avoid redundant envelope work.
 
 In the physical MOS 6581, when an envelope transitions to Release and is subsequently re-gated (`GATE = 1`) before the rate counter finishes its full countdown, or when the Attack rate is modified on the fly, the internal rate comparator can fail to match. The rate counter then wraps through its entire 15-bit range (`32,768` cycles), causing a noticeable attack delay or stuck note.
 
@@ -203,8 +203,8 @@ Combinations enable Notch (LP + HP) and other hybrid responses!
 ### 6.3 Filter DSP Implementation (`SIDFilter`)
 
 [`SIDFilter.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDFilter.h) evaluates the state-variable integrator and saturation stage using single-precision `float` arithmetic (`filterLow`, `filterBand`, `filterG`, `filterRPlusG`, `filterDenomInv`), paired with a `double`-precision DC blocker (`dcBlockerState`, `dcBlockerPrevIn`) to preserve sub-Hz numerical stability:
-- **`consteval` `TANH_LUT`:** `FastTanh()` performs linear interpolation (via `std::fma`) over a 1024-entry compile-time Padé approximant table (`TANH_LUT`) spanning `[0, 4.5]`, avoiding runtime `std::tanh()` calls.
-- **Denormal Flush:** Subnormal integrator values (`std::abs(filterLow) < 1e-20F`, `std::abs(filterBand) < 1e-20F`) and silent DC-blocker tails (`< 1e-15` when voices are silent) are flushed to zero.
+- **Branchless Padé [9/8] `FastTanh()`:** Replaces the 4 KB `TANH_LUT` and `fmaf@PLT` calls with an inline branchless Padé [9/8] rational approximant (max float32 error `3.13e-7` on `[-4.5, 4.5]`), eliminating LUT cache pressure and runtime `std::tanh()` calls.
+- **Denormal Flush & MOS6581 Silent DC-Blocker Fix:** Subnormal integrator values (`std::abs(filterLow) < 1e-20F`, `std::abs(filterBand) < 1e-20F`) and silent DC-blocker tails (`< 1e-15` when voices are silent) are flushed to zero; `dcBlockerPrevIn` is kept updated on silent MOS6581 frames to prevent clicks when audio resumes.
 - **Decoupled `$D418` (`MODE_VOL`) Updates:** Writing register `$18` calls `SIDFilter::UpdateVolumeAndMode()`, updating `lpMask`/`bpMask`/`hpMask`, `volScaled`, and `dcOffset6581` without marking `filterCoefficientsDirty` or recomputing `std::tan()` cutoff coefficients.
 
 ---
@@ -215,9 +215,9 @@ Directly downsampling the 1.0 MHz SID output to 48 kHz produces severe aliasing 
 
 65c02-SIM employs a specialized **two-stage `float` resampler** (`SIDResampler`):
 - **Stage 1 (Integer Boxcar Decimation):** When `rawRatio >= 8.0`, averages `decimFactor` consecutive 1.0 MHz samples (`decimFactor = 4` at 48 kHz, reducing the intermediate rate to 250 kHz).
-- **Stage 2 (Polyphase Kaiser FIR):** **128-phase** (`PHASES = 128`) Kaiser-windowed polyphase FIR filter with `FILTER_HALF_TAPS = 11` (`FILTER_TAPS = 22`, Kaiser $\beta = 7.0$, padded to 8-tap alignment: `numInputTaps = 120` at 250 kHz $\to$ 48 kHz).
-- **Compact Coefficient Table & 8-Way Unrolled FIR:** `firTable` stores `float` coefficients (~60 KB at 1 MHz $\to$ 48 kHz). `ProduceOutputSample()` executes an **8-way unrolled** dot product over a doubled `ringBuffer`.
-- **Silence Fast Path:** When consecutive zero samples reach `numInputTaps` (`silentSampleCount`), `PushSample()` and `ProduceOutputSample()` bypass ring-buffer writes and FIR convolution entirely.
+- **Stage 2 (Polyphase Kaiser FIR):** **32-phase** (`PHASES = 32`, `phaseScale = PHASES`) Kaiser-windowed polyphase FIR filter with `FILTER_HALF_TAPS = 11` (`FILTER_TAPS = 22`, Kaiser $\beta = 7.0$, padded to 8-tap alignment: `numInputTaps = 120` at 250 kHz $\to$ 48 kHz), lazily initialized on first use.
+- **L1D-Resident Coefficient Table & 8-Way Unrolled FIR:** `firTable` stores `float` coefficients (~15 KB at 32 phases, fitting in L1D). `ProduceOutputSample()` executes an **8-way unrolled** dot product over a doubled `ringBuffer` and writes to a `float` output buffer.
+- **Silence Fast Path:** When consecutive zero samples reach `numInputTaps` (`silentSampleCount`), `bool PushSample()` and `ProduceOutputSample()` bypass ring-buffer writes and FIR convolution entirely.
 
 ### 7.1 Dormant State Optimization
 
@@ -225,13 +225,13 @@ When all 3 voices have zero envelope output, zero frequency, and the filter is q
 
 ### 7.2 Cache-Line Layout & Lock-Free Emulation-Thread Pipeline
 
-- **Hot/Cold `SID` Layout & `const_cast`-Free `SaveState`:** Hot 1 MHz synthesis scalars (`clockCounter`, `sidCycleAccumulator`, atomic rate/state flags, `voices`, `filter`, `resampler`) occupy the leading cache lines, while `alignas(64)` isolates cold data (`registers`, extracted `adsrBugMonitors`, `uiWriteQueue`, `audioSink`, `trackerLogger`, `sidMutex`, `profilingStats`). `SID::SaveState()` is genuinely `const` with zero `const_cast`, computing `dormantElapsed` locally and delegating to `Oscillator::SaveState(out, dormantElapsed)` / `ADSREnvelope::SaveState(out, dormantElapsed)` and `SIDFilter::SaveState(out)`.
+- **Hot/Cold `SID` Layout & `const_cast`-Free `SaveState`:** Hot 1 MHz synthesis scalars (53 B in Cache Line 0 incl. `vptr`: `clockCounter`, `sidCycleAccumulator`, consolidated `std::atomic<uint8_t> pendingControlFlags`, `gateDirtyMask`, atomic rate/state flags) sit ahead of `voices`, `filter`, and `resampler`, while `alignas(64)` isolates cold data (`registers`, extracted `adsrBugMonitors`, `uiWriteQueue`, `audioSink`, `trackerLogger`, `sidMutex`, `profilingStats`). `SID::ClockBatch()` clocks multiple cycles in bulk with division-free stepping at 1 MHz. `SID::SaveState()` is genuinely `const` with zero `const_cast`, computing `dormantElapsed` locally and delegating to `Oscillator::SaveState(out, dormantElapsed)` / `ADSREnvelope::SaveState(out, dormantElapsed)` and `SIDFilter::SaveState(out)`.
 - **Information Expert Helpers:** `Oscillator` owns `ApplyVoiceRegisters()`, `IsSilent()`, and `GetADSRDelayBugClock()`; `ADSREnvelope` owns `SetTargetRates()`, `AdvanceDormant()`, `IsSilent()`, `IsHardRestartTarget()`, and `ComputeEffectiveRateCounter()`; `SIDFilter` owns `IsSilent()`, `ClearDcBlocker()`, `MarkDirty()`, and `SaveState()`/`LoadState()`.
 - **Zero-Overhead Stage Profiling (`ScopedStageTimer<Profiled>`):** In [`SID.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SID.cpp), `ScopedStageTimer<false>` compiles away completely while `ScopedStageTimer<true>` accumulates per-stage nanoseconds into `profilingStats` (`oscillator`, `envelope`, `filter`, `resampler`, `output`).
-- **Emulation-Thread Ownership & ~94 Hz Sync:** `SIDResampler` and `SIDAudioSink::sampleBuffer` (`SAMPLE_BUFFER_CAPACITY = 512`) are owned exclusively by the emulation thread, eliminating `sidMutex` from the 1 MHz loop. `SetCpuClockRate()` caches integer rate thresholds (`cpuClockRateInt`, `trackerFramePeriod`, `twoFramesClocks`) as relaxed atomics. `SIDAudioSink::FlushAvailableOutput()` only acquires `sinkControlMutex` once per 512-sample chunk (~94 Hz at 48 kHz) when recording or a user audio callback is active, and publishes oscilloscope samples through a shared `Hardware::Seqlock` (`visualizerLock`).
+- **Emulation-Thread Ownership & ~94 Hz Sync:** `SIDResampler` and `SIDAudioSink::sampleBuffer` (`SAMPLE_BUFFER_CAPACITY = 512`) are owned exclusively by the emulation thread, eliminating `sidMutex` from the 1 MHz loop. `SetCpuClockRate()` caches integer rate thresholds (`cpuClockRateInt`, `trackerFramePeriod`, `twoFramesClocks`) as relaxed atomics. `SIDAudioSink::FlushAvailableOutput()` only acquires `sinkControlMutex` once per 512-sample chunk (~94 Hz at 48 kHz) when recording or a user audio callback is active, staging oscilloscope output in a 64-sample `visualizerStaging` buffer flushed in one `Seqlock::Write` (`visualizerLock`).
 - **UI Command Queue (`EnqueueUIWrite`):** UI register edits are pushed lock-free into `SPSCQueue<UIWriteCommand, 64> uiWriteQueue` and drained on the emulation thread via `ProcessPendingUIWrites()`.
 - **WAV Recording (`AudioRecorder`):** [`AudioRecorder.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/AudioRecorder.h) uses link-time platform TU selection (`AudioRecorder_Default.cpp` / `AudioRecorder_Wasm.cpp`, zero `#ifdef TARGET_WASM`) and streams fixed 512-sample `AudioChunk` structs through `SPSCQueue<AudioChunk, 128>` to a dedicated writer thread. A `seq_cst` `wakeUpCount` (`fetch_add` + `notify_one()` on push, loaded before `audioQueue.pop()` and passed to `wait()`) prevents lost wakeups.
-- **Tracker Logging (`SIDTrackerLogger`):** [`SIDTrackerLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDTrackerLogger.h) records register snapshots into a fixed 512-entry (`TRACKER_LOG_CAPACITY = 512`) ring buffer protected by the shared [`Hardware::Seqlock`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Seqlock.h) (`lock`, read via `ReadValidated()`) and generation-counter clear handshake (`clearRequestedGen`/`clearHandledGen`), allowing lock-free UI reads via `GetTrackerLog()`.
+- **Tracker Logging (`SIDTrackerLogger`):** [`SIDTrackerLogger.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Audio/SIDTrackerLogger.h) lazily heap-allocates a 512-entry (`TRACKER_LOG_CAPACITY = 512`, ~20.5 KB) ring buffer published via acquire/release `trackerLogPtr` and protected by the shared [`Hardware::Seqlock`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Seqlock.h) (`lock`, read via `ReadValidated()`), copying frames directly into caller-provided `outLog` with a generation-counter clear handshake (`clearRequestedGen`/`clearHandledGen`).
 
 ---
 
@@ -241,9 +241,9 @@ When all 3 voices have zero envelope output, zero frequency, and the filter is q
 
 - **`NSFImageParser`:** Parses NSF headers, bankswitch init tables, metadata, and payload spans (`ParsedNSFImage`).
 - **`SimulatedNESAPU`:** Tracks Pulse 1, Pulse 2, Triangle, and Noise channel register state and per-frame snapshots.
-- **`NSFBusDevice`:** `IBusDevice` hosting NSF RAM/ROM bankswitching, sentinel return (`kSentinelAddr = 0x5FF0`), and APU register intercepts.
-- **`NSFLoopDetector`:** Detects silent tails and repeating channel-state loops (`LoopStopDecision`).
-- **`NSFTraceWriter`:** `NSFTraceWriter::WriteJson()` exports `NSFRunResult` traces to JSON for external visualizers and audio benchmark tools.
+- **`NSFBusDevice`:** `IBusDevice` hosting NSF RAM/ROM bankswitching over a flat `bankData_` buffer with precomputed `romBankPtrs_[8]`, `NesRamMirrorView` mapped directly in `Bus` page tables, sentinel return (`kSentinelAddr = 0x5FF0`), and APU register intercepts.
+- **`NSFLoopDetector`:** Detects silent tails and repeating channel-state loops (`LoopStopDecision`) using exact early exit, a flat open-addressing hash table with intrusive `nextFrame_`, and compact 16 B/frame dense `CompactFrameState` entries (`static_assert(sizeof(CompactFrameState) == 16U)`).
+- **`NSFTraceWriter`:** `NSFTraceWriter::WriteJson()` streams `NSFRunResult` traces to JSON in 64 KB chunks (`kChunkSize = 65536U`) for external visualizers and audio benchmark tools.
 
 ---
 

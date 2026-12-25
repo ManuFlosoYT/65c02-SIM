@@ -6,7 +6,10 @@
 namespace Hardware {
 
 void GPU::PublishTripleBufferSnapshot() noexcept {
-    frameBuffer.Publish(vram);
+    if (!frameBuffer) [[unlikely]] {
+        frameBuffer = std::make_unique<TripleBuffer<VRAMBuffer>>();
+    }
+    frameBuffer->Publish(vram);
 }
 
 void GPU::PublishFrameIfDirty() noexcept {
@@ -18,7 +21,7 @@ void GPU::PublishFrameIfDirty() noexcept {
 }
 
 const GPU::VRAMBuffer& GPU::AcquireLatestFrame() const noexcept {
-    return frameBuffer.AcquireLatest();
+    return frameBuffer ? frameBuffer->AcquireLatest() : vram;
 }
 
 GPU::BeamSnapshot GPU::GetBeamSnapshot() const noexcept {
@@ -31,7 +34,7 @@ GPU::BeamSnapshot GPU::GetBeamSnapshot() const noexcept {
 }
 
 bool GPU::ConsumeVRAMDirty() const noexcept {
-    const uint32_t currentVersion = frameBuffer.GetVersion();
+    const uint32_t currentVersion = GetVRAMVersion();
     const bool dirty = vramDirtyLocal || (currentVersion != lastConsumedVersion);
     vramDirtyLocal = false;
     lastConsumedVersion = currentVersion;
@@ -45,7 +48,7 @@ void GPU::Reset() {
     }
     PublishTripleBufferSnapshot();
     beamSnapshot.store(0U, std::memory_order_relaxed);
-    vramDirtyLocal = true;
+    vramDirtyLocal = false;
 }
 
 void GPU::LoadVRAM(std::span<const uint8_t> data) noexcept {
@@ -58,7 +61,7 @@ void GPU::LoadVRAM(std::span<const uint8_t> data) noexcept {
         std::memcpy(vram[yIndex].data(), data.data() + rowOffset, copyCount);
     }
     PublishTripleBufferSnapshot();
-    vramDirtyLocal = true;
+    vramDirtyLocal = false;
 }
 
 bool GPU::SaveState(std::ostream& out) const {
@@ -73,7 +76,7 @@ bool GPU::LoadState(std::istream& inputStream) {
     }
     PublishTripleBufferSnapshot();
     beamSnapshot.store(rasterTiming.PackBeamSnapshot(), std::memory_order_relaxed);
-    vramDirtyLocal = true;
+    vramDirtyLocal = false;
     return inputStream.good();
 }
 

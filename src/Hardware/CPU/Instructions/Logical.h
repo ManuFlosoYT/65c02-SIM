@@ -193,7 +193,7 @@ template <bool Debug>
 inline void AND::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus) & cpu.A;
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus) & cpu.A;
     SetFlags(cpu);
 }
 
@@ -201,7 +201,7 @@ template <bool Debug>
 inline void AND::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus) & cpu.A;
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus) & cpu.A;
     SetFlags(cpu);
 }
 
@@ -269,7 +269,7 @@ template <bool Debug>
 inline void ORA::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus) | cpu.A;
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus) | cpu.A;
     SetFlags(cpu);
 }
 
@@ -277,7 +277,7 @@ template <bool Debug>
 inline void ORA::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus) | cpu.A;
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus) | cpu.A;
     SetFlags(cpu);
 }
 
@@ -345,7 +345,7 @@ template <bool Debug>
 inline void EOR::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus) ^ cpu.A;
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus) ^ cpu.A;
     SetFlags(cpu);
 }
 
@@ -353,7 +353,7 @@ template <bool Debug>
 inline void EOR::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus) ^ cpu.A;
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus) ^ cpu.A;
     SetFlags(cpu);
 }
 
@@ -420,7 +420,7 @@ inline void BIT::ExecuteImmediate(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void BIT::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     Byte val = dato & cpu.A;
     cpu.Z = (val == 0);
     SetFlags(cpu, dato);
@@ -429,7 +429,7 @@ inline void BIT::ExecuteZP(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void BIT::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     Byte val = dato & cpu.A;
     cpu.Z = (val == 0);
     SetFlags(cpu, dato);
@@ -469,37 +469,41 @@ inline void ASL::ExecuteAccumulator(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void ASL::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte dato = static_cast<Byte>(oldA << 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA << 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ASL::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte dato = static_cast<Byte>(oldA << 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA << 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ASL::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
-    Byte dato = static_cast<Byte>(oldA << 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(Dir, dato);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA << 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ASL::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word effectiveAddr = Addressing::ABSX<Debug, true>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte dato = static_cast<Byte>(oldA << 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.ModifyByte<Debug>(effectiveAddr, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA << 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 inline void LSR::SetFlags(CPU& cpu, Byte val, Byte oldA) {
@@ -519,37 +523,41 @@ inline void LSR::ExecuteAccumulator(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void LSR::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte dato = static_cast<Byte>(oldA >> 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA >> 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void LSR::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte dato = static_cast<Byte>(oldA >> 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA >> 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void LSR::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
-    Byte dato = static_cast<Byte>(oldA >> 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(Dir, dato);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA >> 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void LSR::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word effectiveAddr = Addressing::ABSX<Debug, true>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte dato = static_cast<Byte>(oldA >> 1);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.ModifyByte<Debug>(effectiveAddr, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>(oldA >> 1);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 inline void ROL::SetFlags(CPU& cpu, Byte val, Byte oldA) {
@@ -568,37 +576,41 @@ inline void ROL::ExecuteAccumulator(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void ROL::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ROL::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ROL::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
-    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(Dir, dato);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ROL::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word effectiveAddr = Addressing::ABSX<Debug, true>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
-    SetFlags(cpu, dato, oldA);
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.ModifyByte<Debug>(effectiveAddr, bus, [&cpu](Byte oldA) {
+        const Byte dato = static_cast<Byte>((oldA << 1) | cpu.C);
+        SetFlags(cpu, dato, oldA);
+        return dato;
+    });
 }
 
 inline void ROR::SetFlags(CPU& cpu, Byte val, Byte oldA, Byte oldC) {
@@ -619,41 +631,45 @@ inline void ROR::ExecuteAccumulator(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void ROR::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldC = cpu.C;
-    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
-    SetFlags(cpu, dato, oldA, oldC);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte oldC = cpu.C;
+        const Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+        SetFlags(cpu, dato, oldA, oldC);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ROR::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte oldC = cpu.C;
-    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
-    SetFlags(cpu, dato, oldA, oldC);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte oldA) {
+        const Byte oldC = cpu.C;
+        const Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+        SetFlags(cpu, dato, oldA, oldC);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ROR::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(Dir, bus);
-    Byte oldC = cpu.C;
-    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
-    SetFlags(cpu, dato, oldA, oldC);
-    bus.Write<Debug>(Dir, dato);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte oldA) {
+        const Byte oldC = cpu.C;
+        const Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+        SetFlags(cpu, dato, oldA, oldC);
+        return dato;
+    });
 }
 
 template <bool Debug>
 inline void ROR::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word effectiveAddr = Addressing::ABSX<Debug, true>(cpu, bus);
-    Byte oldA = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    Byte oldC = cpu.C;
-    Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
-    SetFlags(cpu, dato, oldA, oldC);
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.ModifyByte<Debug>(effectiveAddr, bus, [&cpu](Byte oldA) {
+        const Byte oldC = cpu.C;
+        const Byte dato = static_cast<Byte>((oldA >> 1) | (oldC << 7));
+        SetFlags(cpu, dato, oldA, oldC);
+        return dato;
+    });
 }
 
 }  // namespace Hardware::Instructions

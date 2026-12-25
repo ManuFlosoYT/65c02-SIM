@@ -156,6 +156,9 @@ bool ACIA::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, dsrState);
     ISerializable::Deserialize(inStream, dcdInterrupt);
     ISerializable::Deserialize(inStream, dsrInterrupt);
+    if (!isShifting) {
+        shiftRegisterTicks = 0;
+    }
     cachedFrameTicks = 0;
     cachedIps = 0;
     UpdateActive();

@@ -1,5 +1,6 @@
 #include "Frontend/FFmpegRuntime.h"
 
+#include <array>
 #include <bit>
 #include <cstdlib>
 #include <dlfcn.h>
@@ -39,15 +40,6 @@ bool EnsureExtracted(const std::filesystem::path& destPath, const EmbeddedFFmpeg
         return true;
     }
 
-    std::vector<uint8_t> decompressed(entry.rawSize);
-    auto dstLen = static_cast<mz_ulong>(entry.rawSize);
-    const int rc = mz_uncompress(decompressed.data(), &dstLen, entry.compressedData,
-                                 static_cast<mz_ulong>(entry.compressedSize));
-    if (rc != MZ_OK || dstLen != entry.rawSize) {
-        Core::Logger::Error("FFmpegRuntime: Failed to decompress {}", entry.soname);
-        return false;
-    }
-
     std::filesystem::path tmpPath = destPath;
     tmpPath += ".tmp";
     {
@@ -56,9 +48,56 @@ bool EnsureExtracted(const std::filesystem::path& destPath, const EmbeddedFFmpeg
             Core::Logger::Error("FFmpegRuntime: Failed to open {} for writing", tmpPath.string());
             return false;
         }
-        out.write(reinterpret_cast<const char*>(decompressed.data()), static_cast<std::streamsize>(decompressed.size()));
-        if (!out.good()) {
+
+        mz_stream stream{};
+        stream.next_in = entry.compressedData;
+        stream.avail_in = static_cast<unsigned int>(entry.compressedSize);
+        if (mz_inflateInit(&stream) != MZ_OK) {
+            Core::Logger::Error("FFmpegRuntime: Failed to init zlib stream for {}", entry.soname);
+            out.close();
+            std::filesystem::remove(tmpPath, ec);
+            return false;
+        }
+
+        std::array<uint8_t, 65536> buf{};
+        int rc = MZ_OK;
+        std::size_t totalWritten = 0;
+        bool writeFailed = false;
+        while (rc == MZ_OK) {
+            stream.next_out = buf.data();
+            stream.avail_out = static_cast<unsigned int>(buf.size());
+            rc = mz_inflate(&stream, MZ_NO_FLUSH);
+            if (rc != MZ_OK && rc != MZ_STREAM_END) {
+                break;
+            }
+            const std::size_t chunkBytes = buf.size() - static_cast<std::size_t>(stream.avail_out);
+            if (chunkBytes > 0) {
+                out.write(std::bit_cast<const char*>(buf.data()), static_cast<std::streamsize>(chunkBytes));
+                if (!out.good()) {
+                    writeFailed = true;
+                    break;
+                }
+                totalWritten += chunkBytes;
+            }
+            if (rc == MZ_STREAM_END) {
+                break;
+            }
+            if (stream.avail_in == 0 && chunkBytes == 0) {
+                rc = MZ_DATA_ERROR;
+                break;
+            }
+        }
+        mz_inflateEnd(&stream);
+
+        if (writeFailed) {
             Core::Logger::Error("FFmpegRuntime: Failed to write {}", tmpPath.string());
+            out.close();
+            std::filesystem::remove(tmpPath, ec);
+            return false;
+        }
+        if (rc != MZ_STREAM_END || totalWritten != entry.rawSize) {
+            Core::Logger::Error("FFmpegRuntime: Failed to decompress {}", entry.soname);
+            out.close();
             std::filesystem::remove(tmpPath, ec);
             return false;
         }

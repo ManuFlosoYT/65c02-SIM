@@ -43,6 +43,7 @@ void SIDAudioSink::Init(int sampleRate) {
 
 void SIDAudioSink::Reset() {
     sampleCount = 0;
+    visualizerStagingCount = 0;
     visualizerLock.Write([this]() noexcept {
         for (auto& s : visualizerBuffer) {
             s.store(0.0F, std::memory_order_relaxed);
@@ -100,18 +101,34 @@ void SIDAudioSink::OnResumePlayback(bool soundEnabled) {
     }
 }
 
+void SIDAudioSink::FlushVisualizerStaging() noexcept {
+    if (visualizerStagingCount == 0U) {
+        return;
+    }
+    const size_t count = visualizerStagingCount;
+    visualizerLock.Write([this, count]() noexcept {
+        size_t wIdx = visualizerWriteIndex.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < count; ++i) {
+            visualizerBuffer[wIdx & (AUDIO_SNAPSHOT_SIZE - 1U)].store(visualizerStaging[i], std::memory_order_relaxed);
+            ++wIdx;
+        }
+        visualizerWriteIndex.store(wIdx, std::memory_order_relaxed);
+    });
+    visualizerStagingCount = 0U;
+}
+
 void SIDAudioSink::FlushAvailableOutput(SIDResampler& resampler, bool emulationPaused, bool soundEnabled) {
     while (resampler.HasOutput()) {
         const double finalMix = resampler.GetOutput();
         sampleBuffer[sampleCount++] = static_cast<int16_t>(std::clamp(finalMix * 18000.0, -32768.0, 32767.0));
 
-        visualizerLock.Write([this, finalMix]() noexcept {
-            const size_t wIdx = visualizerWriteIndex.load(std::memory_order_relaxed);
-            visualizerBuffer[wIdx & (AUDIO_SNAPSHOT_SIZE - 1U)].store(static_cast<float>(finalMix), std::memory_order_relaxed);
-            visualizerWriteIndex.store(wIdx + 1U, std::memory_order_relaxed);
-        });
+        visualizerStaging[visualizerStagingCount++] = static_cast<float>(finalMix);
+        if (visualizerStagingCount >= VISUALIZER_STAGING_CAPACITY) {
+            FlushVisualizerStaging();
+        }
 
         if (sampleCount >= SAMPLE_BUFFER_CAPACITY) {
+            FlushVisualizerStaging();
             if (audioStream != nullptr && !emulationPaused) {
                 SDL_PutAudioStreamData(audioStream, sampleBuffer.data(),
                                        static_cast<int>(sampleCount * sizeof(int16_t)));

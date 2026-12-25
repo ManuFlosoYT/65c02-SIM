@@ -40,6 +40,7 @@ private:
     uint16_t cachedStartAddr_ = 0;
     uint16_t cachedEndAddr_ = 0;
     uint64_t cachedCycles_ = UINT64_MAX;
+    double lastStringsUpdateTime_ = -1.0;
     std::vector<DetectedAsciiString> cachedStrings_;
 
     const Backend::IEmulatorBackend* cachedArrayBackend_ = nullptr;

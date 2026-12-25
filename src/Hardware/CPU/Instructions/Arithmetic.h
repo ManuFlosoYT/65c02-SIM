@@ -212,14 +212,14 @@ inline void ADC::ExecuteImmediate(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void ADC::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     DoADC(cpu, dato);
 }
 
 template <bool Debug>
 inline void ADC::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     DoADC(cpu, dato);
 }
 
@@ -321,14 +321,14 @@ inline void SBC::ExecuteImmediate(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void SBC::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     DoSBC(cpu, dato);
 }
 
 template <bool Debug>
 inline void SBC::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     DoSBC(cpu, dato);
 }
 
@@ -391,7 +391,7 @@ template <bool Debug>
 inline void CMP::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu, dato);
 }
 
@@ -399,7 +399,7 @@ template <bool Debug>
 inline void CMP::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
 
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu, dato);
 }
 
@@ -468,7 +468,7 @@ template <bool Debug>
 inline void CPX::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu, dato);
 }
 
@@ -497,7 +497,7 @@ template <bool Debug>
 inline void CPY::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    Byte dato = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu, dato);
 }
 
@@ -523,37 +523,41 @@ inline void INC::ExecuteAccumulator(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void INC::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    dato++;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val + 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 template <bool Debug>
 inline void INC::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    dato++;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val + 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 template <bool Debug>
 inline void INC::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    dato++;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(Dir, dato);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val + 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 template <bool Debug>
 inline void INC::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word effectiveAddr = Addressing::ABSX<Debug, true>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    dato++;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.ModifyByte<Debug>(effectiveAddr, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val + 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 inline void DEC::SetFlags(CPU& cpu, Byte val) {
@@ -570,37 +574,41 @@ inline void DEC::ExecuteAccumulator(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void DEC::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    dato--;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val - 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 template <bool Debug>
 inline void DEC::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    dato--;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(ZP_Dir, dato);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val - 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 template <bool Debug>
 inline void DEC::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    dato--;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(Dir, dato);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val - 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 template <bool Debug>
 inline void DEC::ExecuteABSX(CPU& cpu, Bus& bus) {
     Word effectiveAddr = Addressing::ABSX<Debug, true>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(effectiveAddr, bus);
-    dato--;
-    SetFlags(cpu, dato);
-    bus.Write<Debug>(effectiveAddr, dato);
+    cpu.ModifyByte<Debug>(effectiveAddr, bus, [&cpu](Byte val) {
+        const Byte res = static_cast<Byte>(val - 1);
+        SetFlags(cpu, res);
+        return res;
+    });
 }
 
 }  // namespace Hardware::Instructions

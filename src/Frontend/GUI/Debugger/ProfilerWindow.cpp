@@ -46,9 +46,38 @@ void DrawProfilerTooltip(std::span<const uint32_t> counts,
 
 }  // namespace
 
+void ProfilerPanel::InvalidateSnapshotCache() noexcept {
+    cachedSnapshotVersion_ = UINT64_MAX;
+    lastSnapshotUpdateTime_ = -1.0;
+}
+
+const Hardware::SubroutineProfiler::Snapshot& ProfilerPanel::GetCachedSnapshot(Backend::IEmulatorBackend& backend) {
+    const auto& profiler = backend.GetSubroutineProfiler();
+    const uint64_t currentVersion = profiler.GetVersion();
+    const bool backendChanged = (cachedSnapshotBackend_ != &backend);
+    const bool versionChanged = (currentVersion != cachedSnapshotVersion_);
+    const bool isRunning = !backend.IsPaused() && !backend.IsHalted();
+    const double now = ImGui::GetTime();
+    constexpr double kRefreshIntervalSec = 1.0 / 15.0;
+    const bool dueForRefresh = backendChanged || !isRunning || lastSnapshotUpdateTime_ < 0.0 ||
+                               (now - lastSnapshotUpdateTime_) >= kRefreshIntervalSec;
+    if (backendChanged || (versionChanged && dueForRefresh)) {
+        cachedSnapshot_ = profiler.GetSnapshot();
+        cachedSnapshotBackend_ = &backend;
+        cachedSnapshotVersion_ = currentVersion;
+        lastSnapshotUpdateTime_ = now;
+    }
+    return cachedSnapshot_;
+}
+
 void ProfilerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
+    std::vector<uint32_t>().swap(heatmapPixels_);
     heatmapDirty_ = true;
     lastProfilerCycles_ = 0;
+    lastHeatmapUpdateTime_ = -1.0;
+    cachedSnapshot_ = {};
+    cachedSnapshotBackend_ = nullptr;
+    InvalidateSnapshotCache();
     lastSyncedBackend_ = nullptr;
     flameGraph_.ResetZoom();
     cachedSubRoot_.reset();
@@ -140,37 +169,42 @@ void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snaps
             }
         }
 
-        for (const auto& row : cachedSubRows_) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            if (row.isInterrupt) {
-                ImGui::TextColored(ImVec4(1.0F, 0.4F, 0.4F, 1.0F), "[INT] %s", row.name.c_str());
-            } else {
-                ImGui::TextUnformatted(row.name.c_str());
-            }
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(cachedSubRows_.size()));
+        while (clipper.Step()) {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const auto& row = cachedSubRows_[static_cast<size_t>(i)];
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                if (row.isInterrupt) {
+                    ImGui::TextColored(ImVec4(1.0F, 0.4F, 0.4F, 1.0F), "[INT] %s", row.name.c_str());
+                } else {
+                    ImGui::TextUnformatted(row.name.c_str());
+                }
 
-            ImGui::TableSetColumnIndex(1);
-            ImGui::TextUnformatted(FormatHex16(row.address).c_str());
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(FormatHex16(row.address).c_str());
 
-            ImGui::TableSetColumnIndex(2);
-            ImGui::Text("%u", row.callCount);
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text("%u", row.callCount);
 
-            ImGui::TableSetColumnIndex(3);
-            const double totPct =
-                snapshot.totalCycles > 0 ? (100.0 * static_cast<double>(row.totalCycles) / static_cast<double>(snapshot.totalCycles)) : 0.0;
-            ImGui::Text("%llu (%.1f%%)", static_cast<unsigned long long>(row.totalCycles), totPct);
+                ImGui::TableSetColumnIndex(3);
+                const double totPct =
+                    snapshot.totalCycles > 0 ? (100.0 * static_cast<double>(row.totalCycles) / static_cast<double>(snapshot.totalCycles)) : 0.0;
+                ImGui::Text("%llu (%.1f%%)", static_cast<unsigned long long>(row.totalCycles), totPct);
 
-            ImGui::TableSetColumnIndex(4);
-            const double selfPct =
-                snapshot.totalCycles > 0 ? (100.0 * static_cast<double>(row.selfCycles) / static_cast<double>(snapshot.totalCycles)) : 0.0;
-            ImGui::Text("%llu (%.1f%%)", static_cast<unsigned long long>(row.selfCycles), selfPct);
+                ImGui::TableSetColumnIndex(4);
+                const double selfPct =
+                    snapshot.totalCycles > 0 ? (100.0 * static_cast<double>(row.selfCycles) / static_cast<double>(snapshot.totalCycles)) : 0.0;
+                ImGui::Text("%llu (%.1f%%)", static_cast<unsigned long long>(row.selfCycles), selfPct);
 
-            ImGui::TableSetColumnIndex(5);
-            if (row.pageCrossPenalties > 0) {
-                ImGui::TextColored(ImVec4(1.0F, 0.85F, 0.2F, 1.0F), "⚠️ %u (+%u)", row.pageCrossPenalties,
-                                   row.pageCrossPenalties);
-            } else {
-                ImGui::TextDisabled("-");
+                ImGui::TableSetColumnIndex(5);
+                if (row.pageCrossPenalties > 0) {
+                    ImGui::TextColored(ImVec4(1.0F, 0.85F, 0.2F, 1.0F), "⚠️ %u (+%u)", row.pageCrossPenalties,
+                                       row.pageCrossPenalties);
+                } else {
+                    ImGui::TextDisabled("-");
+                }
             }
         }
 
@@ -202,6 +236,7 @@ void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
     if (ImGui::Button("Clear Alerts")) {
         backend.GetSubroutineProfiler().Clear();
         alertsDirty_ = true;
+        InvalidateSnapshotCache();
     }
 
     bool needsResort = false;
@@ -248,31 +283,36 @@ void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
             }
         }
 
-        for (const auto& alert : cachedAlerts_) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(FormatHex16(alert.pc).c_str());
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(cachedAlerts_.size()));
+        while (clipper.Step()) {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const auto& alert = cachedAlerts_[static_cast<size_t>(i)];
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(FormatHex16(alert.pc).c_str());
 
-            ImGui::TableSetColumnIndex(1);
-            const std::string subLabel =
-                alert.subroutineName.empty()
-                    ? FormatHex16(alert.subroutineAddr)
-                    : std::format("{} ({})", alert.subroutineName, FormatHex16(alert.subroutineAddr));
-            ImGui::TextUnformatted(subLabel.c_str());
+                ImGui::TableSetColumnIndex(1);
+                const std::string subLabel =
+                    alert.subroutineName.empty()
+                        ? FormatHex16(alert.subroutineAddr)
+                        : std::format("{} ({})", alert.subroutineName, FormatHex16(alert.subroutineAddr));
+                ImGui::TextUnformatted(subLabel.c_str());
 
-            ImGui::TableSetColumnIndex(2);
-            const std::string addrRange =
-                std::format("{} -> {}", FormatHex16(alert.baseAddr), FormatHex16(alert.effectiveAddr));
-            ImGui::TextUnformatted(addrRange.c_str());
+                ImGui::TableSetColumnIndex(2);
+                const std::string addrRange =
+                    std::format("{} -> {}", FormatHex16(alert.baseAddr), FormatHex16(alert.effectiveAddr));
+                ImGui::TextUnformatted(addrRange.c_str());
 
-            ImGui::TableSetColumnIndex(3);
-            ImGui::TextColored(ImVec4(1.0F, 0.85F, 0.2F, 1.0F), "%u (+%u cyc)", alert.count, alert.count);
+                ImGui::TableSetColumnIndex(3);
+                ImGui::TextColored(ImVec4(1.0F, 0.85F, 0.2F, 1.0F), "%u (+%u cyc)", alert.count, alert.count);
 
-            ImGui::TableSetColumnIndex(4);
-            const std::string advice = std::format(
-                "Align buffer at {} to 256 bytes (.align 256) to eliminate penalty",
-                FormatHex16(alert.baseAddr));
-            ImGui::TextUnformatted(advice.c_str());
+                ImGui::TableSetColumnIndex(4);
+                const std::string advice = std::format(
+                    "Align buffer at {} to 256 bytes (.align 256) to eliminate penalty",
+                    FormatHex16(alert.baseAddr));
+                ImGui::TextUnformatted(advice.c_str());
+            }
         }
 
         ImGui::EndTable();
@@ -286,10 +326,22 @@ void ProfilerPanel::DrawHeatmapTab(Backend::IEmulatorBackend& backend) {
 
     const uint64_t currentCycles = backend.GetTotalCycles();
     const bool cyclesChanged = (currentCycles != lastProfilerCycles_);
-    if ((!backend.IsPaused() && !backend.IsHalted()) || heatmapDirty_ || cyclesChanged) {
-        MemoryHeatmapRasterizer::BuildHeatmapPixels(readCounts, writeCounts, heatmapPixels_);
-        heatmapTexture_.Upload(heatmapPixels_);
+    const bool isRunning = !backend.IsPaused() && !backend.IsHalted();
+    const double now = ImGui::GetTime();
+    constexpr double kHeatmapIntervalSec = 1.0 / 15.0;
+    const bool dueForUpload = heatmapDirty_ || lastHeatmapUpdateTime_ < 0.0 ||
+                              (!isRunning && cyclesChanged) ||
+                              (isRunning && (now - lastHeatmapUpdateTime_) >= kHeatmapIntervalSec);
+    if (dueForUpload) {
+        if (heatmapPixels_.size() != DebugTexture2D::kPixelCount) {
+            heatmapPixels_.resize(DebugTexture2D::kPixelCount);
+        }
+        const std::span<uint32_t, DebugTexture2D::kPixelCount> pixelSpan(
+            heatmapPixels_.data(), DebugTexture2D::kPixelCount);
+        MemoryHeatmapRasterizer::BuildHeatmapPixels(readCounts, writeCounts, pixelSpan);
+        heatmapTexture_.Upload(pixelSpan);
         lastProfilerCycles_ = currentCycles;
+        lastHeatmapUpdateTime_ = now;
         heatmapDirty_ = false;
     }
 
@@ -297,14 +349,17 @@ void ProfilerPanel::DrawHeatmapTab(Backend::IEmulatorBackend& backend) {
         backend.ClearProfiler();
         backend.GetSubroutineProfiler().Clear();
         heatmapDirty_ = true;
+        InvalidateSnapshotCache();
     }
     ImGui::SameLine();
     if (ImGui::Button("Export RAW")) {
         MemoryHeatmapExporter::ExportRaw(readCounts, writeCounts);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Export as BMP")) {
-        MemoryHeatmapExporter::ExportBmp(heatmapPixels_);
+    if (ImGui::Button("Export as BMP") && heatmapPixels_.size() == DebugTexture2D::kPixelCount) {
+        MemoryHeatmapExporter::ExportBmp(
+            std::span<const uint32_t, DebugTexture2D::kPixelCount>(
+                heatmapPixels_.data(), DebugTexture2D::kPixelCount));
     }
     ImGui::SameLine();
     ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "Write (Red)");
@@ -340,12 +395,13 @@ void ProfilerPanel::Draw(DebuggerContext& ctx) {
     if (ImGui::BeginTabBar("ProfilerTabs", ImGuiTabBarFlags_None)) {
         if (ImGui::BeginTabItem("Flame Graph")) {
             auto& profiler = ctx.backend->GetSubroutineProfiler();
-            const auto snapshot = profiler.GetSnapshot();
+            const auto& snapshot = GetCachedSnapshot(*ctx.backend);
             const FlameGraphActions actions = flameGraph_.Draw(snapshot, profiler.IsEnabled(), ctx.uiScale);
             if (actions.clearData) {
                 ctx.backend->ClearProfiler();
                 profiler.Clear();
                 heatmapDirty_ = true;
+                InvalidateSnapshotCache();
             }
             if (actions.setCaptureEnabled.has_value()) {
                 profiler.SetEnabled(*actions.setCaptureEnabled);
@@ -353,12 +409,12 @@ void ProfilerPanel::Draw(DebuggerContext& ctx) {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Subroutines")) {
-            const auto snapshot = ctx.backend->GetSubroutineProfiler().GetSnapshot();
+            const auto& snapshot = GetCachedSnapshot(*ctx.backend);
             DrawSubroutinesTab(snapshot, ctx.uiScale);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Page Cross Alerts")) {
-            const auto snapshot = ctx.backend->GetSubroutineProfiler().GetSnapshot();
+            const auto& snapshot = GetCachedSnapshot(*ctx.backend);
             DrawPageCrossAlertsTab(*ctx.backend, snapshot);
             ImGui::EndTabItem();
         }

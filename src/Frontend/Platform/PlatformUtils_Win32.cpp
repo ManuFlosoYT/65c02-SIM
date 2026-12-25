@@ -23,19 +23,24 @@ bool OpenURL(std::string_view url) {
 }
 
 std::filesystem::path GetExecutableDirectory() {
-    std::array<char, MAX_PATH> buffer{};
-    if (GetModuleFileNameA(nullptr, buffer.data(), static_cast<DWORD>(buffer.size())) > 0) {
-        return std::filesystem::path(buffer.data()).parent_path();
-    }
-    return std::filesystem::current_path();
+    static const std::filesystem::path cached = []() {
+        std::array<char, MAX_PATH> buffer{};
+        if (GetModuleFileNameA(nullptr, buffer.data(), static_cast<DWORD>(buffer.size())) > 0) {
+            return std::filesystem::path(buffer.data()).parent_path();
+        }
+        return std::filesystem::current_path();
+    }();
+    return cached;
 }
 
 std::filesystem::path GetAppConfigDirectory() {
-    return GetExecutableDirectory();
+    static const std::filesystem::path cached = GetExecutableDirectory();
+    return cached;
 }
 
 std::filesystem::path GetAppDataDirectory() {
-    return GetExecutableDirectory();
+    static const std::filesystem::path cached = GetExecutableDirectory();
+    return cached;
 }
 
 std::filesystem::path GetTempFilePath(std::string_view filename) {
@@ -143,7 +148,9 @@ bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage)
     return true;
 }
 
-void EnsurePlatformDependencies() {
+void EnsurePlatformDependencies() {}
+
+void EnsureVideoEncoderDependencies() {
     const wchar_t* localAppData = _wgetenv(L"LOCALAPPDATA");
     std::filesystem::path baseDir;
     if (localAppData && *localAppData) {
@@ -167,18 +174,26 @@ void EnsurePlatformDependencies() {
         if (!hRes) {
             continue;
         }
-        DWORD size = SizeofResource(nullptr, hRes);
-        HGLOBAL hData = LoadResource(nullptr, hRes);
-        if (!hData || size == 0) {
-            continue;
-        }
-        const void* data = LockResource(hData);
-        if (!data) {
+        const DWORD size = SizeofResource(nullptr, hRes);
+        if (size == 0) {
             continue;
         }
 
         std::filesystem::path destPath = binDir / fileName;
-        if (std::filesystem::exists(destPath, ec) && std::filesystem::file_size(destPath, ec) == size) {
+        std::error_code existsEc;
+        if (std::filesystem::exists(destPath, existsEc) && !existsEc) {
+            std::error_code sizeEc;
+            if (std::filesystem::file_size(destPath, sizeEc) == size && !sizeEc) {
+                continue;
+            }
+        }
+
+        HGLOBAL hData = LoadResource(nullptr, hRes);
+        if (!hData) {
+            continue;
+        }
+        const void* data = LockResource(hData);
+        if (!data) {
             continue;
         }
 

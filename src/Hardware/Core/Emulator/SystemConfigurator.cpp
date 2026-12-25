@@ -24,36 +24,36 @@ struct DeviceDescriptor {
 
 constexpr std::array<DeviceDescriptor, 10> kCartridgeDevices{{
     {"RAM", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
-         rig.bus.RegisterDevice(dev.start, dev.end, &rig.ram, true, false);
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.ram, true, false, false);
      }},
     {"ROM", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
-         rig.bus.RegisterDevice(dev.start, dev.end, &rig.rom, true, false);
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.rom, true, false, false);
      }},
     {"ACIA", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
-         rig.bus.RegisterDevice(dev.start, dev.end, &rig.acia, true, true);
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.acia, true, true, false);
      }},
     {"VIA", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
-         rig.bus.RegisterDevice(dev.start, dev.end, &rig.via, true, true);
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.via, true, true, false);
      }},
     {"SID", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
          if (!rig.sidEnabledOverride) {
              rig.sidEnabled = rig.cartridge.config.sidEnabled.value_or(true);
          }
-         rig.bus.RegisterDevice(dev.start, dev.end, &rig.sid, rig.sidEnabled, true);
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.sid, rig.sidEnabled, true, false);
      }},
     {"ESP8266", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
          rig.bus.RegisterDevice(dev.start, dev.end, &rig.esp8266,
-                                rig.cartridge.config.espEnabled.value_or(rig.espEnabled), true);
+                                rig.cartridge.config.espEnabled.value_or(rig.espEnabled), true, false);
      }},
     {"GPU", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
          rig.activeGpu.store(&rig.gpu, std::memory_order_relaxed);
          rig.bus.RegisterDevice(dev.start, dev.end, &rig.gpu,
-                                rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true);
+                                rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true, false);
      }},
     {"microDOS-GPU", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
          rig.activeGpu.store(&rig.microDosGpu, std::memory_order_relaxed);
          rig.bus.RegisterDevice(dev.start, dev.end, &rig.microDosGpu,
-                                rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true);
+                                rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true, false);
      }},
     {"LCD", [](HardwareRig& rig, const DeviceConfig&, bool&) {
          rig.bus.RegisterVirtualDevice(&rig.lcd, true);
@@ -61,7 +61,7 @@ constexpr std::array<DeviceDescriptor, 10> kCartridgeDevices{{
      }},
     {"SD Card", [](HardwareRig& rig, const DeviceConfig& dev, bool& sdCustomMapped) {
          rig.bus.RegisterDevice(dev.start, dev.end, &rig.sdcard,
-                                rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true);
+                                rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true, false);
          sdCustomMapped = true;
      }},
 }};
@@ -97,7 +97,7 @@ bool SystemConfigurator::RegisterCartridgeLayout(HardwareRig& rig) {
 
     if (!sdCustomMapped) {
         rig.bus.RegisterDevice(Hardware::DefaultMap::SD_START, Hardware::DefaultMap::SD_END, &rig.sdcard,
-                               rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true);
+                               rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true, false);
     }
 
     if (!lcdCustomMapped) {
@@ -105,28 +105,34 @@ bool SystemConfigurator::RegisterCartridgeLayout(HardwareRig& rig) {
         rig.lcdEnabled = true;
     }
 
+    rig.bus.RebuildDeviceMap();
     return true;
 }
 
 void SystemConfigurator::RegisterDefaultLayout(HardwareRig& rig) {
-    rig.bus.RegisterDevice(Hardware::DefaultMap::RAM_START, Hardware::DefaultMap::RAM_END, &rig.ram, true, false);
-    rig.bus.RegisterDevice(Hardware::DefaultMap::ROM_START, Hardware::DefaultMap::ROM_END, &rig.rom, true, false);
-    rig.bus.RegisterDevice(Hardware::DefaultMap::ACIA_START, Hardware::DefaultMap::ACIA_END, &rig.acia, true, true);
-    rig.bus.RegisterDevice(Hardware::DefaultMap::VIA_START, Hardware::DefaultMap::VIA_END, &rig.via, true, true);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::RAM_START, Hardware::DefaultMap::RAM_END, &rig.ram, true, false,
+                           false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::ROM_START, Hardware::DefaultMap::ROM_END, &rig.rom, true, false,
+                           false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::ACIA_START, Hardware::DefaultMap::ACIA_END, &rig.acia, true, true,
+                           false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::VIA_START, Hardware::DefaultMap::VIA_END, &rig.via, true, true,
+                           false);
     rig.bus.RegisterDevice(Hardware::DefaultMap::ESP_START, Hardware::DefaultMap::ESP_END, &rig.esp8266,
-                           rig.cartridge.config.espEnabled.value_or(rig.espEnabled), true);
+                           rig.cartridge.config.espEnabled.value_or(rig.espEnabled), true, false);
     rig.bus.RegisterDevice(Hardware::DefaultMap::SD_START, Hardware::DefaultMap::SD_END, &rig.sdcard,
-                           rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true);
+                           rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true, false);
     if (!rig.sidEnabledOverride) {
         rig.sidEnabled = rig.cartridge.config.sidEnabled.value_or(true);
     }
     rig.bus.RegisterDevice(Hardware::DefaultMap::SID_START, Hardware::DefaultMap::SID_END, &rig.sid,
-                           rig.sidEnabled, true);
+                           rig.sidEnabled, true, false);
     rig.activeGpu.store(&rig.gpu, std::memory_order_relaxed);
     rig.bus.RegisterDevice(Hardware::DefaultMap::GPU_START, Hardware::DefaultMap::GPU_END, &rig.gpu,
-                           rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true);
+                           rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true, false);
     rig.bus.RegisterVirtualDevice(&rig.lcd, true);
     rig.lcdEnabled = true;
+    rig.bus.RebuildDeviceMap();
 }
 
 void SystemConfigurator::ResetHardwareDevices(HardwareRig& rig) {

@@ -1,5 +1,6 @@
 #include "Scripting/Bindings/ExecutionScriptBindings.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <span>
@@ -67,12 +68,19 @@ void ExecutionScriptBindings::Register(
         }
 
         const uint64_t targetCycles = emu.GetTotalCycles() + static_cast<uint64_t>(cycles);
+        const bool cycleAccurate = emu.IsCycleAccurate();
+        static constexpr uint64_t kMaxChunk = 4096ULL;
 
         while (emu.GetTotalCycles() < targetCycles) {
             if (ScriptingBindings::isAborted(abortFlag) || emu.IsHalted()) {
                 throw std::runtime_error("Script aborted or Emulator halted");
             }
-            emu.Step();
+            const uint64_t rem = targetCycles - emu.GetTotalCycles();
+            const uint64_t maxSteps = cycleAccurate ? rem : std::max<uint64_t>(rem / 7ULL, 1ULL);
+            const int chunk = static_cast<int>(std::min(maxSteps, kMaxChunk));
+            if (emu.StepBatch(chunk) < chunk) {
+                break;
+            }
         }
         return std::monostate{};
     });
@@ -88,12 +96,17 @@ void ExecutionScriptBindings::Register(
         }
 
         const uint64_t targetInsts = emu.GetTotalInstructions() + static_cast<uint64_t>(insts);
+        static constexpr uint64_t kMaxChunk = 4096ULL;
 
         while (emu.GetTotalInstructions() < targetInsts) {
             if (ScriptingBindings::isAborted(abortFlag) || emu.IsHalted()) {
                 throw std::runtime_error("Script aborted or Emulator halted");
             }
-            emu.Step();
+            const uint64_t rem = targetInsts - emu.GetTotalInstructions();
+            const int chunk = static_cast<int>(std::min(rem, kMaxChunk));
+            if (emu.StepBatch(chunk) < chunk) {
+                break;
+            }
         }
         return std::monostate{};
     });

@@ -142,7 +142,7 @@ template <bool Debug>
 inline void LDA::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu);
 }
 
@@ -150,7 +150,7 @@ template <bool Debug>
 inline void LDA::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
 
-    cpu.A = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    cpu.A = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu);
 }
 
@@ -218,7 +218,7 @@ template <bool Debug>
 inline void LDX::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    cpu.X = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    cpu.X = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu);
 }
 
@@ -226,7 +226,7 @@ template <bool Debug>
 inline void LDX::ExecuteZPY(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPY<Debug>(cpu, bus);
 
-    cpu.X = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    cpu.X = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu);
 }
 
@@ -262,7 +262,7 @@ template <bool Debug>
 inline void LDY::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
 
-    cpu.Y = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    cpu.Y = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu);
 }
 
@@ -270,7 +270,7 @@ template <bool Debug>
 inline void LDY::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
 
-    cpu.Y = cpu.ReadByte<Debug>(ZP_Dir, bus);
+    cpu.Y = cpu.ReadByteZP<Debug>(ZP_Dir, bus);
     SetFlags(cpu);
 }
 
@@ -293,13 +293,13 @@ inline void LDY::ExecuteABSX(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void STA::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, cpu.A);
+    cpu.WriteByteZP<Debug>(ZP_Dir, cpu.A, bus);
 }
 
 template <bool Debug>
 inline void STA::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, cpu.A);
+    cpu.WriteByteZP<Debug>(ZP_Dir, cpu.A, bus);
 }
 
 template <bool Debug>
@@ -343,13 +343,13 @@ inline void STA::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void STX::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, cpu.X);
+    cpu.WriteByteZP<Debug>(ZP_Dir, cpu.X, bus);
 }
 
 template <bool Debug>
 inline void STX::ExecuteZPY(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPY<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, cpu.X);
+    cpu.WriteByteZP<Debug>(ZP_Dir, cpu.X, bus);
 }
 
 template <bool Debug>
@@ -361,13 +361,13 @@ inline void STX::ExecuteABS(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void STY::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, cpu.Y);
+    cpu.WriteByteZP<Debug>(ZP_Dir, cpu.Y, bus);
 }
 
 template <bool Debug>
 inline void STY::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, cpu.Y);
+    cpu.WriteByteZP<Debug>(ZP_Dir, cpu.Y, bus);
 }
 
 template <bool Debug>
@@ -379,13 +379,13 @@ inline void STY::ExecuteABS(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void STZ::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, 0);
+    cpu.WriteByteZP<Debug>(ZP_Dir, 0, bus);
 }
 
 template <bool Debug>
 inline void STZ::ExecuteZPX(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZPX<Debug>(cpu, bus);
-    bus.Write<Debug>(ZP_Dir, 0);
+    cpu.WriteByteZP<Debug>(ZP_Dir, 0, bus);
 }
 
 template <bool Debug>

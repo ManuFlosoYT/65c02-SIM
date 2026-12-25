@@ -66,6 +66,10 @@ private:
     int cursorB_ = 96;
     DraggedCursor draggingCursor_ = DraggedCursor::None;
     int hoveredCycleOffset_ = -1;
+    uint64_t lastWriteIdx_ = UINT64_MAX;
+    size_t lastCopied_ = 0;
+    int lastScrollOffset_ = -1;
+    int lastVisibleCycles_ = -1;
     std::vector<Hardware::LogicSample> sampleScratch_;
 };
 

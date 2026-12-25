@@ -99,8 +99,8 @@ When `read_latency_enabled` is active, the virtual SD card does not return data 
 ### 3.4 Storage Modular Split, SPI Controller & I/O Optimizations
 
 The SD subsystem is split into three cohesive components:
-- **`SDCard`** ([`SDCard.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCard.h)): Pure SPI protocol state machine and MMIO `IBusDevice` interface. Hot SPI protocol state (`cmd_bytes_received`, `response_index`, `data_index`, `current_lba`, `cmd_buffer`, fixed `std::array<uint8_t, 5> response_buffer`, `state`, `last_miso`, `last_mosi`, mode/delay flags, and CRC fields) is packed into Cache Line 0, followed immediately by `alignas(64) std::array<std::uint8_t, 512> data_buffer`.
-- **`SDBlockStorage`** ([`SDBlockStorage.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDBlockStorage.h)): Owns backing image file I/O (`imageFile`), mounted FAT16 folder storage (`virtual_disk`, `sfnToHostMap`, `SyncFromHost()`/`SyncToHost()`), and savestate remounting (`RemountFromState()`). Hot flags/scalars (`total_blocks`, `mounted`) sit first so they land on the cache line immediately after `SDCard::data_buffer`. `ReadBlock()` and `WriteBlock()` track `lastFileOffset` and `lastWasWrite`, omitting redundant `seekg()`/`seekp()` calls on sequential sectors and deferring `flush()` until switching from write to read, `Unmount()`, `SyncToHost()`, or `FlushIfDirty()` during `SaveState()`.
+- **`SDCard`** ([`SDCard.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCard.h)): Pure SPI protocol state machine and MMIO `IBusDevice` interface. Hot SPI protocol state (`cmd_bytes_received`, `response_index`, `data_index`, `current_lba`, `cmd_buffer`, fixed `std::array<uint8_t, 5> response_buffer`, `state`, `last_miso`, `last_mosi`, mode/delay flags, and CRC fields) is packed into Cache Line 0, followed immediately by `alignas(64) std::array<std::uint8_t, 512> data_buffer`. `SDCard::SaveState()` serializes zero-alloc using a `constexpr std::string_view kSdVer` tag; disk flushing is separated into `SDCard::FlushStorage()`, invoked only by on-disk `SavestateManager::SaveState()`.
+- **`SDBlockStorage`** ([`SDBlockStorage.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDBlockStorage.h)): Owns backing image file I/O (`imageFile`), a lazy 32-sector (16 KB) direct-mapped block cache (`sectorCache`, `kCacheSectors = 32U`), mounted FAT16 folder storage (`SparseDiskImage virtual_disk`, `sfnToHostMap`, `SyncFromHost()`/`SyncToHost()`), and savestate remounting (`RemountFromState()`). Hot flags/scalars (`total_blocks`, `mounted`) sit first so they land on the cache line immediately after `SDCard::data_buffer`. `ReadBlock()` and `WriteBlock()` track `lastFileOffset` and `lastWasWrite`, omitting redundant `seekg()`/`seekp()` calls on sequential sectors and deferring `flush()` until switching from write to read, `Unmount()`, `SyncToHost()`, or `FlushStorage()`.
 - **`SDCardCrc`** ([`SDCardCrc.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/SDCardCrc.h)): `consteval`-generated 256-entry lookup tables (`kCrc7Table` via `MakeCrc7Table()`, `kCrc16Table` via `MakeCrc16Table()`) with `ComputeCrc7()` and `ComputeCrc16()` over fixed-size `std::span` views. CRC16 verification on sector reads/writes is gated on `crc_enabled` (toggled via `CMD59`), avoiding unnecessary 512-byte passes when CRC checking is disabled.
 - **No Redundant 32 MB Rebuilds:** `SDBlockStorage::MountFolder()` invokes `VirtualFAT16Synchronizer::Build()` once and `SDCard::MountFolder()` initializes the SPI state machine via `ResetSpiState()` (instead of `Reset()`, which would trigger a second `SyncFromHost()` rebuild). `CMD0` (`HandleCmd0()`) resets only the SPI initialization state.
 - **Local `xorshift32` PRNG:** `NextRandom()` uses a 32-bit `rngState` xorshift generator for `ACMD41` readiness and read-delay jitter without `<random>` overhead.
@@ -114,7 +114,7 @@ The emulator provides live, bi-directional folder synchronization between the ho
 ```
 +--------------------------+                         +--------------------------+
 |       Host Folder        |  ─── SyncFromHost() ──> |    Virtual FAT16 Disk    |
-|   (Linux / macOS / Win)  |  <───  SyncToHost() ─── |    (32 MB RAM Vector)    |
+|   (Linux / macOS / Win)  |  <───  SyncToHost() ─── |   (SparseDiskImage, 4K)  |
 +--------------------------+                         +--------------------------+
 ```
 
@@ -162,7 +162,10 @@ To prevent catastrophic data loss when synchronization runs:
 
 ### 4.5 Synchronization Performance Optimizations
 
-`VirtualFAT16Synchronizer::Extract()` avoids full-file buffering and quadratic directory scans when syncing the 32 MB virtual disk back to the host:
+`VirtualFAT16Synchronizer` replaces the eager 32 MiB RAM vector with **`SparseDiskImage`** (4 KB pages, 16 KB `pageMap`, 1 KB `dirtyPages` bitset), allocating backing pages only on write. `CreateFAT16Image` and `CreateFAT16FromFolder` in [`FAT16Utils.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Storage/FAT16Utils.cpp) stream 4 KB chunks (`kPageSize`) directly to disk without materializing a full 32 MB buffer.
+
+`VirtualFAT16Synchronizer::Build()` pre-extracts sort keys and hoists `dirPrefix` during directory construction, while `Extract()` avoids full-file buffering and quadratic directory scans when syncing back to the host:
+- **Dirty-Page Skip:** Skips unmodified 4 KB pages via `dirtyPages` before inspecting or writing host files.
 - **Streaming 4 KB Comparison:** Existing host files with matching size are compared against `virtual_disk` cluster-by-cluster using a stack-allocated 4,096-byte buffer (`host_buf`), skipping host writes whenever contents are unchanged.
 - **Stack `std::bitset<8192>` Cycle Guard:** Cluster-chain traversal for both file extraction and subdirectory iteration detects FAT loops using `std::bitset<8192>` on the stack instead of heap-allocated sets.
 - **Per-Directory Lowercase Map ($O(N)$):** For SFN entries absent from `sfnToHostMap`, `Extract()` lazily builds a single `lowerToNameMap` per directory, resolving case-insensitive host filenames in $O(1)$ amortized time per file ($O(N)$ per directory).

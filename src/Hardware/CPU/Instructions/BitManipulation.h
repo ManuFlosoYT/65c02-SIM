@@ -61,7 +61,7 @@ template <bool Debug>
 inline void BBR::Execute(CPU& cpu, Bus& bus, Byte mask) {
     const Byte zpAddr = Addressing::ZP<Debug>(cpu, bus);
     const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    const Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
+    const Byte val = cpu.ReadByteZP<Debug>(zpAddr, bus);
 
     if ((val & mask) == 0) {
         Addressing::BranchRelative<Debug>(cpu, bus, offset);
@@ -72,7 +72,7 @@ template <bool Debug>
 inline void BBS::Execute(CPU& cpu, Bus& bus, Byte mask) {
     const Byte zpAddr = Addressing::ZP<Debug>(cpu, bus);
     const auto offset = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    const Byte val = cpu.ReadByte<Debug>(zpAddr, bus);
+    const Byte val = cpu.ReadByteZP<Debug>(zpAddr, bus);
 
     if ((val & mask) != 0) {
         Addressing::BranchRelative<Debug>(cpu, bus, offset);
@@ -82,65 +82,53 @@ inline void BBS::Execute(CPU& cpu, Bus& bus, Byte mask) {
 template <bool Debug>
 inline void RMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
     const Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte data = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    data &= static_cast<Byte>(~mask);
-    bus.Write<Debug>(ZP_Dir, data);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [mask](Byte data) {
+        return static_cast<Byte>(data & static_cast<Byte>(~mask));
+    });
 }
 
 template <bool Debug>
 inline void SMB::Execute(CPU& cpu, Bus& bus, Byte mask) {
     const Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte data = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    data |= mask;
-    bus.Write<Debug>(ZP_Dir, data);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [mask](Byte data) {
+        return static_cast<Byte>(data | mask);
+    });
 }
 
 template <bool Debug>
 inline void TRB::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte res = cpu.A & dato;
-
-    cpu.Z = (res == 0);
-
-    Byte res2 = (~cpu.A) & dato;
-    bus.Write<Debug>(ZP_Dir, res2);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte dato) {
+        cpu.Z = static_cast<Byte>((cpu.A & dato) == 0);
+        return static_cast<Byte>((~cpu.A) & dato);
+    });
 }
 
 template <bool Debug>
 inline void TRB::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    Byte res = cpu.A & dato;
-
-    cpu.Z = (res == 0);
-
-    Byte res2 = (~cpu.A) & dato;
-    bus.Write<Debug>(Dir, res2);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte dato) {
+        cpu.Z = static_cast<Byte>((cpu.A & dato) == 0);
+        return static_cast<Byte>((~cpu.A) & dato);
+    });
 }
 
 template <bool Debug>
 inline void TSB::ExecuteZP(CPU& cpu, Bus& bus) {
     Byte ZP_Dir = Addressing::ZP<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(ZP_Dir, bus);
-    Byte res = cpu.A & dato;
-
-    cpu.Z = (res == 0);
-
-    Byte res2 = cpu.A | dato;
-    bus.Write<Debug>(ZP_Dir, res2);
+    cpu.ModifyByte<Debug>(ZP_Dir, bus, [&cpu](Byte dato) {
+        cpu.Z = static_cast<Byte>((cpu.A & dato) == 0);
+        return static_cast<Byte>(cpu.A | dato);
+    });
 }
 
 template <bool Debug>
 inline void TSB::ExecuteABS(CPU& cpu, Bus& bus) {
     Word Dir = Addressing::ABS<Debug>(cpu, bus);
-    Byte dato = cpu.ReadByte<Debug>(Dir, bus);
-    Byte res = cpu.A & dato;
-
-    cpu.Z = (res == 0);
-
-    Byte res2 = cpu.A | dato;
-    bus.Write<Debug>(Dir, res2);
+    cpu.ModifyByte<Debug>(Dir, bus, [&cpu](Byte dato) {
+        cpu.Z = static_cast<Byte>((cpu.A & dato) == 0);
+        return static_cast<Byte>(cpu.A | dato);
+    });
 }
 
 }  // namespace Hardware::Instructions
