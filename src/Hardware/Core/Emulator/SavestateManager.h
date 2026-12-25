@@ -1,23 +1,23 @@
 #pragma once
 
-#include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <string>
 #include <string_view>
 
 #include "Hardware/Core/Emulator/RewindHistoryBuffer.h"
+#include "Hardware/Core/Emulator/SavestateFormat.h"
 
 namespace Core {
 
-class Emulator;
-
-enum class SavestateLoadResult : std::uint8_t { Success, HashMismatch, VersionMismatch, StructuralError, GenericError };
+struct HardwareRig;
+class EmulationEngine;
 
 class SavestateManager {
    public:
     using SnapshotDelta = Core::SnapshotDelta;
 
-    explicit SavestateManager(Emulator& emulator);
+    SavestateManager(HardwareRig& rig, EmulationEngine& engine, std::function<void()> onResetHardware);
     ~SavestateManager() = default;
 
     SavestateManager(const SavestateManager&) = delete;
@@ -54,9 +54,9 @@ class SavestateManager {
     const RewindHistoryBuffer& GetRewindHistory() const noexcept { return rewindHistory; }
 
    private:
-    friend class Emulator;
-
-    Emulator& emulator;
+    HardwareRig& rig;
+    EmulationEngine& engine;
+    std::function<void()> onResetHardware;
 
     SavestateLoadResult lastLoadResult = SavestateLoadResult::Success;
     std::string lastLoadVersion;

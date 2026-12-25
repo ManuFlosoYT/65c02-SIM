@@ -54,11 +54,37 @@ auto MakeOpenMidiFileCallback(WorkspaceContext& ctx, WorkspacePanels& panels) {
     };
 }
 
+struct StyleCache {
+    const ILayoutStrategy* strategy = nullptr;
+    ImVec2 workPos{};
+    ImVec2 workSize{};
+    float fontScale = 0.0F;
+    LayoutMetrics metrics{};
+};
+
+StyleCache& GetStyleCache() noexcept {
+    static StyleCache cache;
+    return cache;
+}
+
+bool MatchesStyleCache(const StyleCache& cache, const ILayoutStrategy* strategy,
+                       const ImGuiViewport& viewport, float fontScale) noexcept {
+    return cache.strategy == strategy &&
+           cache.workPos.x == viewport.WorkPos.x && cache.workPos.y == viewport.WorkPos.y &&
+           cache.workSize.x == viewport.WorkSize.x && cache.workSize.y == viewport.WorkSize.y &&
+           cache.fontScale == fontScale;
+}
+
 class DesktopLayout final : public ILayoutStrategy {
 public:
     [[nodiscard]] LayoutMetrics ApplyViewportAndStyle(
         const ImGuiViewport& viewport, const LayoutStyleBasis& basis,
         ImGuiIO& io, ImGuiStyle& style) const override {
+        StyleCache& cache = GetStyleCache();
+        if (MatchesStyleCache(cache, this, viewport, basis.desktopFontScale)) {
+            return cache.metrics;
+        }
+
         ImVec2 workPos = viewport.WorkPos;
         ImVec2 workSize = viewport.WorkSize;
         float topSectionHeight = workSize.y * 0.36F;
@@ -90,16 +116,21 @@ public:
             style.ScaleAllSizes(uiScale);
         }
 
-        return {workPos, workSize, topSectionHeight, uiScale};
+        const LayoutMetrics metrics{workPos, workSize, topSectionHeight, uiScale};
+        cache = {this, viewport.WorkPos, viewport.WorkSize, basis.desktopFontScale, metrics};
+        return metrics;
     }
 
     void DrawWorkspace(WorkspaceContext& ctx,
                        WorkspacePanels& panels,
                        const LayoutMetrics& metrics,
                        ImGuiWindowFlags baseFlags) const override {
-        panels.vramPanel.UpdateVideoFrame(ctx.backend, ctx.emulation, ctx.crt, ctx.render, panels.videoSurface);
+        const bool midiActive = IsMidiWorkspaceActive(ctx);
+        if (!midiActive || ctx.emulation.isRecordingVideo || !ctx.emulation.gpuEnabled) {
+            panels.vramPanel.UpdateVideoFrame(ctx.backend, ctx.emulation, ctx.crt, ctx.render, panels.videoSurface);
+        }
 
-        if (IsMidiWorkspaceActive(ctx)) {
+        if (midiActive) {
             DrawMidiWorkspace(ctx, panels, metrics, baseFlags);
             return;
         }
@@ -151,6 +182,11 @@ public:
     [[nodiscard]] LayoutMetrics ApplyViewportAndStyle(
         const ImGuiViewport& viewport, const LayoutStyleBasis& basis,
         ImGuiIO& io, ImGuiStyle& style) const override {
+        StyleCache& cache = GetStyleCache();
+        if (MatchesStyleCache(cache, this, viewport, basis.compactFontScale)) {
+            return cache.metrics;
+        }
+
         const ImVec2 workPos = viewport.WorkPos;
         const ImVec2 workSize = viewport.WorkSize;
         const float topSectionHeight = workSize.y * 0.36F;
@@ -168,17 +204,22 @@ public:
             style.TouchExtraPadding = ImVec2(4.0F, 4.0F);
         }
 
-        return {workPos, workSize, topSectionHeight, uiScale};
+        const LayoutMetrics metrics{workPos, workSize, topSectionHeight, uiScale};
+        cache = {this, viewport.WorkPos, viewport.WorkSize, basis.compactFontScale, metrics};
+        return metrics;
     }
 
     void DrawWorkspace(WorkspaceContext& ctx,
                        WorkspacePanels& panels,
                        const LayoutMetrics& metrics,
                        ImGuiWindowFlags baseFlags) const override {
-        // Keep VRAM & CRT up to date even when the VRAM tab is hidden so recording never freezes.
-        panels.vramPanel.UpdateVideoFrame(ctx.backend, ctx.emulation, ctx.crt, ctx.render, panels.videoSurface);
+        const bool midiActive = IsMidiWorkspaceActive(ctx);
+        const bool vramVisible = !midiActive && ctx.render.activeMobileTab == Control::CompactTab::VRAM;
+        if (vramVisible || ctx.emulation.isRecordingVideo || !ctx.emulation.gpuEnabled) {
+            panels.vramPanel.UpdateVideoFrame(ctx.backend, ctx.emulation, ctx.crt, ctx.render, panels.videoSurface);
+        }
 
-        if (IsMidiWorkspaceActive(ctx)) {
+        if (midiActive) {
             DrawMidiWorkspace(ctx, panels, metrics, baseFlags);
             return;
         }

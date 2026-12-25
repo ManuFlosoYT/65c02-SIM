@@ -40,11 +40,10 @@ void SIDSpectrumTab::Draw(Hardware::SID& sid,
 
     ImGui::TextUnformatted("Waterfall Spectrogram (Time vs Freq):");
     if (shouldUpdate) {
-        for (int r = kWaterfallRows - 1; r > 0; --r) {
-            waterfallGrid_.at(static_cast<size_t>(r)) = waterfallGrid_.at(static_cast<size_t>(r - 1));
-        }
+        waterfallHead_ = (waterfallHead_ + kWaterfallRows - 1) % kWaterfallRows;
+        auto& headRow = waterfallGrid_.at(static_cast<size_t>(waterfallHead_));
         for (size_t c = 0; c < kWaterfallCols; ++c) {
-            waterfallGrid_.at(0).at(c) = {spectrum.at(c), voiceShares.at(c)};
+            headRow.at(c) = {spectrum.at(c), voiceShares.at(c)};
         }
     }
 
@@ -56,34 +55,36 @@ void SIDSpectrumTab::Draw(Hardware::SID& sid,
     const float cellH = totalWaterfallH / static_cast<float>(kWaterfallRows);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-    drawList->AddRectFilled(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), ImColor(Theme::Surface));
+    drawList->AddRectFilled(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), IM_COL32(11, 29, 40, 220));
     drawList->AddRect(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), ImColor(Theme::BorderSubtle));
 
     for (int r = 0; r < kWaterfallRows; ++r) {
+        const size_t ringRow = static_cast<size_t>((waterfallHead_ + r) % kWaterfallRows);
+        const auto& rowData = waterfallGrid_.at(ringRow);
+        const float cy0 = wp0.y + (static_cast<float>(r) * cellH);
         for (size_t c = 0; c < kWaterfallCols; ++c) {
-            const auto& cell = waterfallGrid_.at(static_cast<size_t>(r)).at(c);
+            const auto& cell = rowData.at(c);
             const float val = cell.val;
+            if (val <= 0.04F) {
+                continue;
+            }
             const float cx0 = wp0.x + (static_cast<float>(c) * cellW);
-            const float cy0 = wp0.y + (static_cast<float>(r) * cellH);
             const ImVec2 cp0(cx0 + 0.5F, cy0 + 0.5F);
             const ImVec2 cp1(cx0 + cellW - 0.5F, cy0 + cellH - 0.5F);
 
-            ImU32 cellColor = IM_COL32(11, 29, 40, 220);
-            if (val > 0.04F) {
-                const auto& shares = cell.voiceShares;
-                const float rMix = (shares.at(0) * 79.0F) + (shares.at(1) * 255.0F) + (shares.at(2) * 240.0F);
-                const float gMix = (shares.at(0) * 195.0F) + (shares.at(1) * 183.0F) + (shares.at(2) * 98.0F);
-                const float bMix = (shares.at(0) * 247.0F) + (shares.at(1) * 77.0F) + (shares.at(2) * 146.0F);
+            const auto& shares = cell.voiceShares;
+            const float rMix = (shares.at(0) * 79.0F) + (shares.at(1) * 255.0F) + (shares.at(2) * 240.0F);
+            const float gMix = (shares.at(0) * 195.0F) + (shares.at(1) * 183.0F) + (shares.at(2) * 98.0F);
+            const float bMix = (shares.at(0) * 247.0F) + (shares.at(1) * 77.0F) + (shares.at(2) * 146.0F);
 
-                const float intensity = std::clamp(val, 0.25F, 1.0F);
-                const int alpha = static_cast<int>(std::clamp(160.0F + (val * 95.0F), 160.0F, 255.0F));
-                cellColor = IM_COL32(
-                    static_cast<int>(rMix * intensity),
-                    static_cast<int>(gMix * intensity),
-                    static_cast<int>(bMix * intensity),
-                    alpha
-                );
-            }
+            const float intensity = std::clamp(val, 0.25F, 1.0F);
+            const int alpha = static_cast<int>(std::clamp(160.0F + (val * 95.0F), 160.0F, 255.0F));
+            const ImU32 cellColor = IM_COL32(
+                static_cast<int>(rMix * intensity),
+                static_cast<int>(gMix * intensity),
+                static_cast<int>(bMix * intensity),
+                alpha
+            );
             drawList->AddRectFilled(cp0, cp1, cellColor);
         }
     }

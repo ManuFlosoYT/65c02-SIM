@@ -4,6 +4,7 @@
 - Header: [`src/Hardware/Video/LCD.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.h)
 - Implementation: [`src/Hardware/Video/LCD.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/LCD.cpp)
 - Bus Latch: [`src/Hardware/Video/HD44780BusLatch.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Video/HD44780BusLatch.h)
+- Memory Map Constants: [`src/Hardware/Core/MemoryMap.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/MemoryMap.h) (decoupled from `Bus.h`)
 - Test Suite: [`src/UnitTests/LCD_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/LCD_Test.cpp)
 
 ---
@@ -117,6 +118,14 @@ if (old_E && !new_E) { // Detected falling edge
    - **Step 2 (Low Nibble):** The lower 4 bits are latched and combined with the upper bits:
      $$\text{Full Byte} = (\text{current\_high\_nibble} \ll 4) \mid \text{data\_nibble}$$
    - A `LatchResult` is emitted with `.ready = true`, passing the byte to `LCD::HandleCommand()` or `LCD::WriteCharToScreen()`.
+4. **Delegated Serialization:** `HD44780BusLatch::SaveState()` and `LoadState()` own serialization of the nibble latch state (preserving the legacy duplicate `last_portb` byte for exact binary savestate compatibility), invoked directly by `LCD`.
+
+### 3.3 Lock-Free `Seqlock` Snapshot Publishing
+
+`LCD` decouples emulation-thread Port B writes from GUI rendering using [`Hardware::Seqlock`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Seqlock.h) (`snapshotLock`) and `publishedSnapshot` (`LCDSnapshot`):
+- `PublishSnapshot()` updates `publishedSnapshot` inside `snapshotLock.Write(...)` whenever `Update()` or `Reset()` mutates display state.
+- `LCD::GetSnapshot()` returns a tear-free copy via `snapshotLock.Read(...)` with no mutex blocking the emulation thread.
+- Register/address definitions come from [`MemoryMap.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/MemoryMap.h) and `IBusDevice.h`, keeping `LCD` completely decoupled from `Bus.h`.
 
 ---
 

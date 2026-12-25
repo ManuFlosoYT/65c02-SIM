@@ -33,6 +33,28 @@ void CollectMetrics(const std::shared_ptr<Hardware::FlameGraphNode>& node,
     }
 }
 
+std::string LowercaseAscii(std::string_view input) {
+    std::string out(input);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+bool MatchesLoweredFilter(std::string_view name, uint16_t addr, std::string_view loweredFilter) {
+    const std::string n = LowercaseAscii(name);
+    if (n.find(loweredFilter) != std::string::npos) {
+        return true;
+    }
+
+    const std::string hexPlain = std::format("{:04x}", addr);
+    if (hexPlain.find(loweredFilter) != std::string::npos) {
+        return true;
+    }
+    const std::string hexDollar = std::format("${:04x}", addr);
+    return hexDollar.find(loweredFilter) != std::string::npos;
+}
+
 }  // namespace
 
 std::string FormatHex16(uint16_t addr) {
@@ -43,25 +65,7 @@ bool MatchesSubroutineFilter(std::string_view name, uint16_t addr, std::string_v
     if (filter.empty()) {
         return true;
     }
-    std::string f(filter);
-    for (char& c : f) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-
-    std::string n(name);
-    for (char& c : n) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    if (n.find(f) != std::string::npos) {
-        return true;
-    }
-
-    const std::string hexPlain = std::format("{:04x}", addr);
-    if (hexPlain.find(f) != std::string::npos) {
-        return true;
-    }
-    const std::string hexDollar = std::format("${:04x}", addr);
-    return hexDollar.find(f) != std::string::npos;
+    return MatchesLoweredFilter(name, addr, LowercaseAscii(filter));
 }
 
 std::vector<SubroutineMetric> SubroutineAggregator::Aggregate(
@@ -70,10 +74,12 @@ std::vector<SubroutineMetric> SubroutineAggregator::Aggregate(
     std::unordered_map<uint32_t, SubroutineMetric> subMap;
     CollectMetrics(root, subMap);
 
+    const std::string loweredFilter = filterText.empty() ? std::string{} : LowercaseAscii(filterText);
+
     std::vector<SubroutineMetric> rows;
     rows.reserve(subMap.size());
     for (auto& [_, val] : subMap) {
-        if (!filterText.empty() && !MatchesSubroutineFilter(val.name, val.address, filterText)) {
+        if (!loweredFilter.empty() && !MatchesLoweredFilter(val.name, val.address, loweredFilter)) {
             continue;
         }
         rows.push_back(std::move(val));

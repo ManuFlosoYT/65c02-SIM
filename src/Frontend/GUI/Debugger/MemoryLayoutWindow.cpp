@@ -56,8 +56,11 @@ void MemoryLayoutPanel::Reset() {
 }
 
 void MemoryLayoutPanel::RebuildTexture() {
-    MemoryMapRasterizer::BuildMapPixels(editDevices_, pixels_);
-    layoutTexture_.Upload(pixels_);
+    std::vector<uint32_t> pixels(DebugTexture2D::kPixelCount);
+    const std::span<uint32_t, DebugTexture2D::kPixelCount> pixelSpan(
+        pixels.data(), DebugTexture2D::kPixelCount);
+    MemoryMapRasterizer::BuildMapPixels(editDevices_, pixelSpan);
+    layoutTexture_.Upload(pixelSpan);
 }
 
 void MemoryLayoutPanel::DrawMappedDevicesTable(DebuggerContext& ctx) {

@@ -1,16 +1,13 @@
 #pragma once
 #include <cstddef>
-#include <cstring>
-#include <memory>
-#include <new>
-
 #include "Hardware/Core/IBusDevice.h"
+#include "Hardware/Memory/AlignedMemoryBuffer.h"
 
 namespace Hardware {
 
 class ROM final : public IBusDevice {
    public:
-    ROM(size_t size = 0x8000);
+    explicit ROM(size_t size = 0x8000);
     ~ROM() override = default;
     ROM(const ROM&) = delete;
     ROM& operator=(const ROM&) = delete;
@@ -24,47 +21,26 @@ class ROM final : public IBusDevice {
     bool SaveState(std::ostream& out) const override;
     bool LoadState(std::istream& inputStream) override;
 
-    Byte* GetRawMemory() override { return data.get(); }
-    [[nodiscard]] size_t GetRawMemorySize() const override { return dataSize; }
+    Byte* GetRawMemory() override { return buffer.Data(); }
+    [[nodiscard]] size_t GetRawMemorySize() const override { return buffer.Size(); }
     [[nodiscard]] bool IsReadOnly() const override { return true; }
 
     inline void WriteDirect(Word address, Byte value) noexcept override;
 
    private:
-    struct AlignedDeleter {
-        void operator()(Byte* ptr) const noexcept {
-            ::operator delete(ptr, std::align_val_t{64});
-        }
-    };
-
-    static std::unique_ptr<Byte[], AlignedDeleter> AllocateAligned(size_t size) {
-        if (size == 0) {
-            return nullptr;
-        }
-        void* raw = ::operator new(size, std::align_val_t{64});
-        std::memset(raw, 0, size);
-        return std::unique_ptr<Byte[], AlignedDeleter>(static_cast<Byte*>(raw));
-    }
-
-    std::unique_ptr<Byte[], AlignedDeleter> data;
-    size_t dataSize = 0;
+    AlignedMemoryBuffer buffer;
 };
 
 }  // namespace Hardware
 
 inline Hardware::Byte Hardware::ROM::Read(Word address) noexcept {
-    if (address < dataSize) [[likely]] {
-        return data[address];
-    }
-    return 0;
+    return buffer.Read(address);
 }
 
 inline void Hardware::ROM::Write(Word /*address*/, Byte /*value*/) noexcept {}
 
 inline void Hardware::ROM::WriteDirect(Word address, Byte value) noexcept {
-    if (address < dataSize) [[likely]] {
-        data[address] = value;
-    }
+    buffer.Write(address, value);
 }
 
 inline std::string Hardware::ROM::GetName() const { return "ROM"; }

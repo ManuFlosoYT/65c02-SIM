@@ -4,6 +4,7 @@
 #include <imgui.h>
 #include <imgui_impl_opengl3.h>
 #include <imgui_impl_sdl3.h>
+#include <miniz.h>
 
 #include "Frontend/Control/AppState.h"
 #include "Frontend/Control/BackendLifecycleController.h"
@@ -61,8 +62,8 @@ bool FrontendApplication::TryInitializeSDL() {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
@@ -76,10 +77,18 @@ bool FrontendApplication::TryInitializeSDL() {
         return false;
     }
 
-    SDL_Surface* icon = SDL_CreateSurfaceFrom(256, 256, SDL_PIXELFORMAT_RGBA32, (void*)icon_pixels_bin, 256 * 4);
-    if (icon != nullptr) {
-        SDL_SetWindowIcon(window_, icon);
-        SDL_DestroySurface(icon);
+    std::vector<uint8_t> iconPixels(kIconRawSize);
+    auto iconDstLen = static_cast<mz_ulong>(iconPixels.size());
+    if (mz_uncompress(iconPixels.data(), &iconDstLen, kIconCompressedData,
+                      static_cast<mz_ulong>(sizeof(kIconCompressedData))) == MZ_OK &&
+        iconDstLen == kIconRawSize) {
+        SDL_Surface* icon = SDL_CreateSurfaceFrom(static_cast<int>(kIconWidth), static_cast<int>(kIconHeight),
+                                                  SDL_PIXELFORMAT_RGBA32, iconPixels.data(),
+                                                  static_cast<int>(kIconWidth * 4U));
+        if (icon != nullptr) {
+            SDL_SetWindowIcon(window_, icon);
+            SDL_DestroySurface(icon);
+        }
     }
 
     glContext_ = SDL_GL_CreateContext(window_);

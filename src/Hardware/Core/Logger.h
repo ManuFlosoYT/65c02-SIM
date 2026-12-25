@@ -73,7 +73,8 @@ public:
     void SetFileSink(const std::string& path);
 
     [[nodiscard]] inline bool ShouldLog(LogLevel level) const noexcept {
-        if (m_mode.load(std::memory_order_relaxed) == LogMode::Discard) {
+        if (!m_hasSinks.load(std::memory_order_relaxed) ||
+            m_mode.load(std::memory_order_relaxed) == LogMode::Discard) {
             return false;
         }
         const auto currentLevel = m_level.load(std::memory_order_relaxed);
@@ -152,6 +153,7 @@ private:
 
     alignas(64) std::atomic<LogLevel> m_level{LogLevel::Info};
     std::atomic<LogMode> m_mode{LogMode::Discard};
+    std::atomic<bool> m_hasSinks{false};
     alignas(64) mutable std::mutex m_mutex;
     std::vector<std::shared_ptr<ILogSink>> m_sinks;
 };

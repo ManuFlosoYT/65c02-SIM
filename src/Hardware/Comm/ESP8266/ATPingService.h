@@ -7,11 +7,11 @@
 
 namespace Hardware {
 
-class ESP8266;
+class IESPModemSink;
 
 class ATPingService {
 public:
-    explicit ATPingService(ESP8266& esp);
+    explicit ATPingService(IESPModemSink& esp);
     ~ATPingService();
 
     ATPingService(const ATPingService&) = delete;
@@ -26,7 +26,7 @@ public:
 private:
     void PingTask(std::string host);
 
-    ESP8266& esp;
+    IESPModemSink& esp;
     std::thread pingThread;
     std::atomic<bool> stopPing{false};
 };

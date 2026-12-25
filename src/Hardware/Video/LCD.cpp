@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "Hardware/Core/Bus.h"
+#include "Hardware/Core/MemoryMap.h"
 
 namespace Hardware {
 
@@ -50,34 +50,24 @@ void LCD::Update(Byte val) {
 }
 
 void LCD::PublishSnapshot() noexcept {
-    const uint32_t seq = snapshotSeq.load(std::memory_order_relaxed);
-    snapshotSeq.store(seq + 1U, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_acq_rel);
-    publishedSnapshot = LCDSnapshot{
-        .screen = screen,
-        .cursorX = cursorX,
-        .cursorY = cursorY,
-        .displayOn = display_on,
-        .cursorOn = cursor_on,
-        .initialized = busLatch.is_init,
-    };
-    snapshotSeq.store(seq + 2U, std::memory_order_release);
+    snapshotLock.Write([this]() noexcept {
+        publishedSnapshot = LCDSnapshot{
+            .screen = screen,
+            .cursorX = cursorX,
+            .cursorY = cursorY,
+            .displayOn = display_on,
+            .cursorOn = cursor_on,
+            .initialized = busLatch.is_init,
+        };
+    });
 }
 
 LCD::LCDSnapshot LCD::GetSnapshot() const noexcept {
     LCDSnapshot snap{};
-    for (;;) {
-        const uint32_t seq1 = snapshotSeq.load(std::memory_order_acquire);
-        if ((seq1 & 1U) != 0U) {
-            continue;
-        }
+    snapshotLock.Read([&snap, this]() noexcept {
         snap = publishedSnapshot;
-        std::atomic_thread_fence(std::memory_order_acq_rel);
-        const uint32_t seq2 = snapshotSeq.load(std::memory_order_relaxed);
-        if (seq1 == seq2) {
-            return snap;
-        }
-    }
+    });
+    return snap;
 }
 
 void LCD::WriteCharToScreen(char character) {
@@ -160,12 +150,9 @@ void LCD::HandleCommand(Byte cmd) {
 }
 
 bool LCD::SaveState(std::ostream& out) const {
-    ISerializable::Serialize(out, busLatch.last_portb);
-    ISerializable::Serialize(out, busLatch.four_bit_mode);
-    ISerializable::Serialize(out, busLatch.waiting_low_nibble);
-    ISerializable::Serialize(out, busLatch.current_high_nibble);
-    ISerializable::Serialize(out, busLatch.last_portb);
-    ISerializable::Serialize(out, busLatch.is_init);
+    if (!busLatch.SaveState(out)) {
+        return false;
+    }
     ISerializable::Serialize(out, screen);
     const int cx = cursorX;
     const int cy = cursorY;
@@ -178,13 +165,9 @@ bool LCD::SaveState(std::ostream& out) const {
 }
 
 bool LCD::LoadState(std::istream& inputStream) {
-    Byte portbDataDiscard = 0;
-    ISerializable::Deserialize(inputStream, portbDataDiscard);
-    ISerializable::Deserialize(inputStream, busLatch.four_bit_mode);
-    ISerializable::Deserialize(inputStream, busLatch.waiting_low_nibble);
-    ISerializable::Deserialize(inputStream, busLatch.current_high_nibble);
-    ISerializable::Deserialize(inputStream, busLatch.last_portb);
-    ISerializable::Deserialize(inputStream, busLatch.is_init);
+    if (!busLatch.LoadState(inputStream)) {
+        return false;
+    }
     ISerializable::Deserialize(inputStream, screen);
     int cx = 0;
     int cy = 0;

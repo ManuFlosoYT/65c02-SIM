@@ -2,11 +2,12 @@
 
 namespace Hardware {
 
-NetworkLoop::NetworkLoop(ESP8266& espRef)
+NetworkLoop::NetworkLoop(IESPModemSink& espRef)
     : socketManager(espRef),
       httpClient(espRef),
       pingService(espRef) {
     socketManager.SetHttpClient(&httpClient);
+    httpClient.SetSocketManager(&socketManager);
 }
 
 NetworkLoop::~NetworkLoop() {
@@ -27,11 +28,9 @@ void NetworkLoop::ConnectUDP(int linkId, std::string_view host, int port, int lo
     socketManager.ConnectUDP(linkId, host, port, localPort, mode);
 }
 
-#ifndef TARGET_WASM
 void NetworkLoop::ConnectSSL(int linkId, std::string_view host, int port) {
     socketManager.ConnectSSL(linkId, host, port);
 }
-#endif
 
 void NetworkLoop::DisconnectLink(int linkId) {
     socketManager.DisconnectLink(linkId);
@@ -57,13 +56,11 @@ void NetworkLoop::StartPing(std::string_view host) {
     pingService.StartPing(host);
 }
 
-#ifndef TARGET_WASM
 void NetworkLoop::StartHttpClientRequest(int opt, int contentType, std::string_view url,
                                          std::string_view host, std::string_view path,
                                          std::string_view postData) {
     httpClient.StartHttpClientRequest(opt, contentType, url, host, path, postData);
 }
-#endif
 
 int NetworkLoop::FindFreeLinkId() const {
     return socketManager.FindFreeLinkId();

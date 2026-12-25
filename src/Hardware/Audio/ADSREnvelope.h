@@ -38,11 +38,7 @@ struct ADSREnvelope {
     uint8_t targetSustainLevel = 0;
     uint8_t targetReleaseRate = 0;
 
-    inline void Update(bool newGate) noexcept {
-        if (gate != newGate) [[unlikely]] {
-            HandleGateChange(newGate);
-        }
-
+    inline void ClockRateCounter() noexcept {
         if ((++rateCounter & 0x8000) != 0) [[unlikely]] {
             ++rateCounter &= 0x7FFF;
         }
@@ -54,7 +50,60 @@ struct ADSREnvelope {
         StepEnvelope();
     }
 
+    inline void Update(bool newGate) noexcept {
+        if (gate != newGate) [[unlikely]] {
+            HandleGateChange(newGate);
+        }
+        ClockRateCounter();
+    }
+
+    constexpr void Reset() noexcept {
+        state = RELEASE;
+        level = 0;
+        rateCounter = 0;
+        ratePeriod = RATE_COUNTER_PERIODS[0];
+        exponentialCounter = 0;
+        exponentialCounterPeriod = 1;
+        holdZero = true;
+        gate = false;
+        attackRate = 0;
+        decayRate = 0;
+        sustainLevel = 0;
+        releaseRate = 0;
+        targetAttackRate = 0;
+        targetDecayRate = 0;
+        targetSustainLevel = 0;
+        targetReleaseRate = 0;
+    }
+
+    constexpr void SetTargetRates(uint8_t attackDecay, uint8_t sustainRelease) noexcept {
+        targetAttackRate = static_cast<uint8_t>((attackDecay >> 4U) & 0x0FU);
+        targetDecayRate = static_cast<uint8_t>(attackDecay & 0x0FU);
+        targetSustainLevel = static_cast<uint8_t>((sustainRelease >> 4U) & 0x0FU);
+        targetReleaseRate = static_cast<uint8_t>(sustainRelease & 0x0FU);
+    }
+
+    constexpr void AdvanceDormant(uint64_t elapsed) noexcept {
+        if (ratePeriod > 0) {
+            rateCounter = static_cast<uint16_t>((static_cast<uint64_t>(rateCounter) + elapsed) % ratePeriod);
+        }
+    }
+
+    [[nodiscard]] constexpr bool IsSilent() const noexcept { return holdZero && level == 0; }
+
+    [[nodiscard]] constexpr bool IsHardRestartTarget() const noexcept {
+        return targetAttackRate == 0 && targetDecayRate == 0 &&
+               targetSustainLevel == 0 && targetReleaseRate == 0;
+    }
+
+    [[nodiscard]] constexpr uint16_t ComputeEffectiveRateCounter(uint64_t dormantElapsed) const noexcept {
+        return (ratePeriod > 0 && dormantElapsed > 0)
+                   ? static_cast<uint16_t>((static_cast<uint64_t>(rateCounter) + dormantElapsed) % ratePeriod)
+                   : rateCounter;
+    }
+
     bool SaveState(std::ostream& out) const;
+    bool SaveState(std::ostream& out, uint64_t dormantElapsed) const;
     bool LoadState(std::istream& inStream);
 
    private:

@@ -1,16 +1,30 @@
 #include "Hardware/Core/Emulator/EmulationEngine.h"
-#include "Hardware/Core/Emulator/Emulator.h"
-#include "Hardware/Core/CartridgeLoader.h"
-#include "Hardware/Core/Logger.h"
 
+#include <algorithm>
 #include <chrono>
-#include <iostream>
+#include <exception>
 #include <limits>
 #include <thread>
+#include <utility>
+
+#include "Hardware/Core/CartridgeLoader.h"
+#include "Hardware/Core/Emulator/ExecutionKernel.h"
+#include "Hardware/Core/Emulator/HardwareRig.h"
+#include "Hardware/Core/Logger.h"
+#include "Scripting/ScriptEngine.h"
 
 namespace Core {
 
-EmulationEngine::EmulationEngine(Emulator& emulator) : emulator(emulator) {}
+EmulationEngine::EmulationEngine(HardwareRig& rig,
+                                 Hardware::ScriptEngine& scriptEngine,
+                                 std::function<void()> onSliceStep,
+                                 std::function<void(std::string_view)> onError,
+                                 std::function<void(const std::string&)> onAutoReload)
+    : rig(rig),
+      scriptEngine(scriptEngine),
+      onSliceStep(std::move(onSliceStep)),
+      onError(std::move(onError)),
+      onAutoReload(std::move(onAutoReload)) {}
 
 EmulationEngine::~EmulationEngine() {
     Stop();
@@ -26,18 +40,16 @@ void EmulationEngine::Start() {
 }
 
 void EmulationEngine::Stop() {
-    emulator.scriptEngine.Stop();
+    scriptEngine.Stop();
     {
         std::lock_guard<std::mutex> lock(threadMutex);
         running = false;
         paused = false;
         pauseCV.notify_all();
     }
-#ifndef TARGET_WASM
-    emulator.sid.StopRecording();
-#endif
-    if (emulator.cartridge.loaded && !emulator.cartridge.sdCardPath.empty()) {
-        Core::CartridgeLoader::SaveSDToZip(emulator.cartridge);
+    rig.sid.StopRecording();
+    if (rig.cartridge.loaded && !rig.cartridge.sdCardPath.empty()) {
+        Core::CartridgeLoader::SaveSDToZip(rig.cartridge);
     }
     if (emulatorThread.joinable()) {
         emulatorThread.join();
@@ -52,12 +64,12 @@ void EmulationEngine::Pause() {
         }
         pauseCV.notify_all();
     }
-    emulator.sid.SetEmulationPaused(true);
+    rig.sid.SetEmulationPaused(true);
 }
 
 void EmulationEngine::Resume() {
-    totalCyclesAtLastResume = emulator.totalCycles;
-    emulator.sid.SetEmulationPaused(false);
+    totalCyclesAtLastResume = rig.totalCycles;
+    rig.sid.SetEmulationPaused(false);
     {
         std::lock_guard<std::mutex> lock(threadMutex);
         paused = false;
@@ -112,21 +124,21 @@ void EmulationEngine::ThreadLoop() {
                 break;
             }
 
-            if (emulator.scriptEngine.HasPendingScript()) {
-                emulator.scriptEngine.ExecutePendingScript();
+            if (scriptEngine.HasPendingScript()) {
+                scriptEngine.ExecutePendingScript();
                 continue;
             }
 
-            int currentTarget = targetIPS.load();
+            int currentTarget = targetIPS.load(std::memory_order_relaxed);
             if (currentTarget <= 0) {
                 currentTarget = 1;
             }
 
-            int sliceDurationMs = 10;
-            double targetPerSlice = (double)currentTarget / (1000.0 / sliceDurationMs);
+            constexpr int sliceDurationMs = 10;
+            const double targetPerSlice = static_cast<double>(currentTarget) / (1000.0 / sliceDurationMs);
 
             instructionAccumulator += targetPerSlice;
-            int instructionsPerSlice = (int)instructionAccumulator;
+            const int instructionsPerSlice = static_cast<int>(instructionAccumulator);
             instructionAccumulator -= instructionsPerSlice;
 
             isActuallyPaused.store(false, std::memory_order_release);
@@ -140,8 +152,7 @@ void EmulationEngine::ThreadLoop() {
             instructionsThisSecond += slice.instructions;
             slicesThisSecond++;
 
-            auto now = high_resolution_clock::now();
-            if (duration_cast<seconds>(now - lastSecondTime).count() >= 1) {
+            if (duration_cast<seconds>(sliceEnd - lastSecondTime).count() >= 1) {
                 telemetry.CommitSecond(cyclesThisSecond, cpuCyclesThisSecond, gpuCyclesThisSecond,
                                        instructionsThisSecond, slicesThisSecond, emulationThisSecond,
                                        sleepThisSecond, lateThisSecond);
@@ -153,28 +164,31 @@ void EmulationEngine::ThreadLoop() {
                 emulationThisSecond = 0;
                 sleepThisSecond = 0;
                 lateThisSecond = 0;
-                lastSecondTime = now;
+                lastSecondTime = sliceEnd;
             }
 
             nextSliceTime += milliseconds(sliceDurationMs);
 
-            auto sleepCheckTime = high_resolution_clock::now();
-            if (sleepCheckTime < nextSliceTime) {
-                sleepThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(nextSliceTime - sleepCheckTime).count());
+            if (sliceEnd < nextSliceTime) {
+                sleepThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(nextSliceTime - sliceEnd).count());
                 std::this_thread::sleep_until(nextSliceTime);
             } else {
-                lateThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(sleepCheckTime - nextSliceTime).count());
-                nextSliceTime = sleepCheckTime;
+                lateThisSecond += static_cast<uint64_t>(duration_cast<nanoseconds>(sliceEnd - nextSliceTime).count());
+                nextSliceTime = sliceEnd;
                 std::this_thread::yield();
             }
 
-            CheckAutoReload(lastWatchCheck, now);
+            CheckAutoReload(lastWatchCheck, sliceEnd);
         }
     } catch (const std::exception& e) {
-        emulator.SetError(e.what());
+        if (onError) {
+            onError(e.what());
+        }
         running.store(false, std::memory_order_release);
     } catch (...) {
-        emulator.SetError("Fatal unhandled exception in emulation thread");
+        if (onError) {
+            onError("Fatal unhandled exception in emulation thread");
+        }
         running.store(false, std::memory_order_release);
     }
 }
@@ -193,23 +207,27 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
     uint64_t localInstructionDelta = 0;
     bool totalsCommitted = false;
 
-    emulator.savestateManager.OnSliceStep();
+    if (onSliceStep) {
+        onSliceStep();
+    }
 
-    emulator.EnsureWatchpointWriteHook();
-    bool hasBreakpoints = emulator.breakpointManager.HasAnyBreakpointsFast();
-    bool hasComplex = emulator.breakpointManager.HasComplexBreakpoints();
-    bool hooks = emulator.bus.HasActiveHooks() || hasBreakpoints || emulator.logicAnalyzerEnabled.load(std::memory_order_relaxed);
+    rig.EnsureWatchpointWriteHook();
+    const bool hasBreakpoints = rig.breakpointManager.HasAnyBreakpointsFast();
+    const bool hasComplex = rig.breakpointManager.HasComplexBreakpoints();
+    const bool hooks = rig.bus.HasActiveHooks() ||
+                       rig.logicAnalyzerEnabled.load(std::memory_order_relaxed);
 
     while (remaining > 0) {
-        int currentBatchSize = std::min(remaining, MAX_BATCH_SIZE);
+        const int currentBatchSize = std::min(remaining, MAX_BATCH_SIZE);
         int batchInstructions = 0;
         uint64_t batchCpuCycles = 0;
         uint64_t batchGpuCycles = 0;
         int stopCode = NO_STOP;
 
         const auto batchStart = high_resolution_clock::now();
-        int stepsInBatch = ProcessBatch(
-            currentBatchSize, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles, batchGpuCycles, stopCode);
+        const int stepsInBatch = ExecutionKernel::ProcessBatch(
+            rig, currentBatchSize, GetTargetIPS(), hooks, hasBreakpoints, hasComplex,
+            batchInstructions, batchCpuCycles, batchGpuCycles, stopCode);
         const auto batchEnd = high_resolution_clock::now();
         const auto batchNs = static_cast<uint64_t>(duration_cast<nanoseconds>(batchEnd - batchStart).count());
         const uint64_t batchCycles = batchCpuCycles + batchGpuCycles;
@@ -221,8 +239,8 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
         remaining -= stepsInBatch;
 
         if (stopCode != NO_STOP) {
-            emulator.totalCycles.fetch_add(localCpuCycleDelta + localGpuCycleDelta, std::memory_order_relaxed);
-            emulator.totalInstructions.fetch_add(localInstructionDelta, std::memory_order_relaxed);
+            rig.totalCycles.fetch_add(localCpuCycleDelta + localGpuCycleDelta, std::memory_order_relaxed);
+            rig.totalInstructions.fetch_add(localInstructionDelta, std::memory_order_relaxed);
             totalsCommitted = true;
             HandleStop(stopCode);
             break;
@@ -234,13 +252,13 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
     }
 
     if (!totalsCommitted && (localCpuCycleDelta + localGpuCycleDelta) > 0) {
-        emulator.totalCycles.fetch_add(localCpuCycleDelta + localGpuCycleDelta, std::memory_order_relaxed);
+        rig.totalCycles.fetch_add(localCpuCycleDelta + localGpuCycleDelta, std::memory_order_relaxed);
     }
     if (!totalsCommitted && localInstructionDelta > 0) {
-        emulator.totalInstructions.fetch_add(localInstructionDelta, std::memory_order_relaxed);
+        rig.totalInstructions.fetch_add(localInstructionDelta, std::memory_order_relaxed);
     }
 
-    emulator.PublishActiveGpuFrame();
+    rig.PublishActiveGpuFrame();
 
     return {
         .cycles = localCpuCycleDelta + localGpuCycleDelta,
@@ -252,32 +270,38 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
 
 int EmulationEngine::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
                                   uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode) {
-    return emulator.ProcessBatch(count, hooks, hasBreakpoints, hasComplex, batchInstructions, batchCpuCycles,
-                                 batchGpuCycles, stopCode);
+    return ExecutionKernel::ProcessBatch(rig, count, GetTargetIPS(), hooks, hasBreakpoints, hasComplex,
+                                         batchInstructions, batchCpuCycles, batchGpuCycles, stopCode);
 }
 
 void EmulationEngine::HandleStop(int code) {
     Pause();
-#ifndef TARGET_WASM
-    if (emulator.totalCycles > totalCyclesAtLastResume) {
-        emulator.sid.StopRecording();
+    if (rig.totalCycles > totalCyclesAtLastResume) {
+        rig.sid.StopRecording();
     }
-#endif
     halted = true;
     if (code != 0) {
         Core::Logger::Error("Emulator stopped with code: {}", code);
     }
-    emulator.sid.SetEmulationPaused(true);
-    emulator.PublishActiveGpuFrame();
+    rig.sid.SetEmulationPaused(true);
+    rig.PublishActiveGpuFrame();
 }
 
 void EmulationEngine::CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck) {
-    fileWatcher.CheckAutoReload(emulator, lastWatchCheck);
+    if (fileWatcher.PollModified(rig.currentBinPath, lastWatchCheck)) {
+        if (onAutoReload) {
+            onAutoReload(rig.currentBinPath);
+        }
+    }
 }
 
 void EmulationEngine::CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck,
                                       std::chrono::high_resolution_clock::time_point now) {
-    fileWatcher.CheckAutoReload(emulator, lastWatchCheck, now);
+    if (fileWatcher.PollModified(rig.currentBinPath, lastWatchCheck, now)) {
+        if (onAutoReload) {
+            onAutoReload(rig.currentBinPath);
+        }
+    }
 }
 
 }  // namespace Core

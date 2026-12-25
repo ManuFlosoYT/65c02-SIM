@@ -46,6 +46,10 @@ struct CRTParams {
                monitorType != CRTMonitorType::RGB;
     }
 
+    [[nodiscard]] constexpr bool HasTimeDependentFilters() const noexcept {
+        return interlacing || humBar || noise || vsyncJitter || phosphorDecay;
+    }
+
     constexpr void SetAll(bool enabled) noexcept {
         scanlines = interlacing = curvature = chromatic = blur = shadowMask = vignette =
             cornerRounding = glassGlare = colorBleeding = noise = vsyncJitter = phosphorDecay =

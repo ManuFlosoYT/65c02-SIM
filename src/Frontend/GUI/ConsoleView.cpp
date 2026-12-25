@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string_view>
 
 #include "Backend/IEmulatorBackend.h"
@@ -172,7 +173,15 @@ void DrawConsoleView(Backend::IEmulatorBackend* backend, float uiScale, ConsoleV
         }
     }
 
-    for (size_t i = 0; i < scrollbackCount; ++i) {
+    const float scrollY = ImGui::GetScrollY();
+    const float childH = ImGui::GetWindowHeight();
+    const size_t firstVisible = (charHeight > 0.0F && scrollY > 0.0F)
+                                    ? std::min(scrollbackCount, static_cast<size_t>(std::floor(scrollY / charHeight)))
+                                    : 0U;
+    const size_t lastVisible = (charHeight > 0.0F)
+                                   ? std::min(scrollbackCount, static_cast<size_t>(std::ceil((scrollY + childH) / charHeight)))
+                                   : scrollbackCount;
+    for (size_t i = firstVisible; i < lastVisible; ++i) {
         const std::string& line = snapshot.scrollbackLines[i];
         if (!line.empty()) {
             const ImVec2 linePos(origin.x, origin.y + static_cast<float>(i) * charHeight);
@@ -215,27 +224,61 @@ void DrawConsoleView(Backend::IEmulatorBackend* backend, float uiScale, ConsoleV
             col = runEnd;
         }
 
-        for (col = 0; col < ::Console::TERMINAL_COLS; ++col) {
-            const auto& cell = snapshot.screen[rowBase + static_cast<size_t>(col)];
-            if (cell.codepoint > 32) {
-                uint32_t fg = cell.fg;
+        col = 0;
+        while (col < ::Console::TERMINAL_COLS) {
+            const auto& firstCell = snapshot.screen[rowBase + static_cast<size_t>(col)];
+            if (firstCell.codepoint <= 32) {
+                ++col;
+                continue;
+            }
+            uint32_t fg = firstCell.fg;
+            if ((firstCell.attributes & ::Console::ATTR_INVERSE) != 0) {
+                fg = firstCell.bg;
+                if ((fg & 0xFF000000) == 0) {
+                    fg = 0xFF000000;
+                }
+            }
+            const bool underline = (firstCell.attributes & ::Console::ATTR_UNDERLINE) != 0;
+
+            const int runStart = col;
+            std::array<char, 512> runBuf{};
+            size_t runLen = 0;
+            while (col < ::Console::TERMINAL_COLS) {
+                const auto& cell = snapshot.screen[rowBase + static_cast<size_t>(col)];
+                if (cell.codepoint <= 32) {
+                    break;
+                }
+                uint32_t cellFg = cell.fg;
                 if ((cell.attributes & ::Console::ATTR_INVERSE) != 0) {
-                    fg = cell.bg;
-                    if ((fg & 0xFF000000) == 0) {
-                        fg = 0xFF000000;
+                    cellFg = cell.bg;
+                    if ((cellFg & 0xFF000000) == 0) {
+                        cellFg = 0xFF000000;
                     }
                 }
-
-                std::array<char, 5> utf8Buf = {0};
-                TerminalInputMapper::CodepointToUtf8(cell.codepoint, utf8Buf);
-
-                const ImVec2 textPos(origin.x + static_cast<float>(col) * charWidth, rowY);
-                drawList->AddText(font, fontSize, textPos, fg, utf8Buf.data());
-
-                if ((cell.attributes & ::Console::ATTR_UNDERLINE) != 0) {
-                    drawList->AddLine(ImVec2(textPos.x, textPos.y + charHeight - 1.0F),
-                                      ImVec2(textPos.x + charWidth, textPos.y + charHeight - 1.0F), fg);
+                const bool cellUnderline = (cell.attributes & ::Console::ATTR_UNDERLINE) != 0;
+                if (cellFg != fg || cellUnderline != underline) {
+                    break;
                 }
+
+                std::array<char, 5> utf8Buf{};
+                const size_t charLen = TerminalInputMapper::CodepointToUtf8(cell.codepoint, utf8Buf);
+                if (runLen + charLen >= runBuf.size()) {
+                    break;
+                }
+                for (size_t k = 0; k < charLen; ++k) {
+                    runBuf.at(runLen++) = utf8Buf.at(k);
+                }
+                ++col;
+            }
+
+            runBuf.at(runLen) = '\0';
+            const ImVec2 textPos(origin.x + static_cast<float>(runStart) * charWidth, rowY);
+            drawList->AddText(font, fontSize, textPos, fg, runBuf.data());
+
+            if (underline) {
+                const float endX = origin.x + static_cast<float>(col) * charWidth;
+                drawList->AddLine(ImVec2(textPos.x, textPos.y + charHeight - 1.0F),
+                                  ImVec2(endX, textPos.y + charHeight - 1.0F), fg);
             }
         }
     }

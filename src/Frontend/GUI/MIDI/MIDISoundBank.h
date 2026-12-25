@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "Hardware/Audio/SID.h"
 
@@ -38,7 +39,7 @@ enum class SIDFeatureFlags : std::uint32_t {
 };
 
 struct SIDPatchParams {
-    std::string name = "Piano";
+    std::string_view name = "Piano";
     std::uint8_t waveMask = SID_WAVE_PULSE;
     std::uint8_t attackDecay = 0x09;
     std::uint8_t sustainReleaseBase = 0x05;

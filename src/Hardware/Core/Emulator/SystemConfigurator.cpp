@@ -1,176 +1,226 @@
 #include "Hardware/Core/Emulator/SystemConfigurator.h"
 
+#include <array>
 #include <filesystem>
-#include <iostream>
 #include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <thread>
 
-#include "Hardware/Core/Emulator/Emulator.h"
+#include "Hardware/Core/Emulator/EmulationEngine.h"
+#include "Hardware/Core/Emulator/HardwareRig.h"
+#include "Hardware/Core/Emulator/SavestateManager.h"
 #include "Hardware/Core/Logger.h"
+#include "Hardware/Core/MemoryMap.h"
 
 namespace Core {
 
-void SystemConfigurator::RegisterCartridgeDevice(Emulator& emu, const DeviceConfig& dev, bool& sdCustomMapped) {
-    if (dev.name == "RAM") {
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.ram, true, false);
-    } else if (dev.name == "ROM") {
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.rom, true, false);
-    } else if (dev.name == "ACIA") {
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.acia, true, true);
-    } else if (dev.name == "VIA") {
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.via, true, true);
-    } else if (dev.name == "SID") {
-        if (!emu.sidEnabledOverride) {
-            emu.sidEnabled = emu.cartridge.config.sidEnabled.value_or(true);
+namespace {
+
+struct DeviceDescriptor {
+    std::string_view name;
+    void (*registerFn)(HardwareRig&, const DeviceConfig&, bool&);
+};
+
+constexpr std::array<DeviceDescriptor, 10> kCartridgeDevices{{
+    {"RAM", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.ram, true, false, false);
+     }},
+    {"ROM", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.rom, true, false, false);
+     }},
+    {"ACIA", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.acia, true, true, false);
+     }},
+    {"VIA", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.via, true, true, false);
+     }},
+    {"SID", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         if (!rig.sidEnabledOverride) {
+             rig.sidEnabled = rig.cartridge.config.sidEnabled.value_or(true);
+         }
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.sid, rig.sidEnabled, true, false);
+     }},
+    {"ESP8266", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.esp8266,
+                                rig.cartridge.config.espEnabled.value_or(rig.espEnabled), true, false);
+     }},
+    {"GPU", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         rig.activeGpu.store(&rig.gpu, std::memory_order_relaxed);
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.gpu,
+                                rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true, false);
+     }},
+    {"microDOS-GPU", [](HardwareRig& rig, const DeviceConfig& dev, bool&) {
+         rig.activeGpu.store(&rig.microDosGpu, std::memory_order_relaxed);
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.microDosGpu,
+                                rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true, false);
+     }},
+    {"LCD", [](HardwareRig& rig, const DeviceConfig&, bool&) {
+         rig.bus.RegisterVirtualDevice(&rig.lcd, true);
+         rig.lcdEnabled = true;
+     }},
+    {"SD Card", [](HardwareRig& rig, const DeviceConfig& dev, bool& sdCustomMapped) {
+         rig.bus.RegisterDevice(dev.start, dev.end, &rig.sdcard,
+                                rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true, false);
+         sdCustomMapped = true;
+     }},
+}};
+
+}  // namespace
+
+void SystemConfigurator::RegisterCartridgeDevice(HardwareRig& rig, const DeviceConfig& dev, bool& sdCustomMapped) {
+    for (const auto& entry : kCartridgeDevices) {
+        if (entry.name == dev.name) {
+            entry.registerFn(rig, dev, sdCustomMapped);
+            return;
         }
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.sid, emu.sidEnabled, true);
-    } else if (dev.name == "ESP8266") {
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.esp8266, emu.cartridge.config.espEnabled.value_or(emu.espEnabled), true);
-    } else if (dev.name == "GPU") {
-        emu.activeGpu.store(&emu.gpu, std::memory_order_relaxed);
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.gpu, emu.cartridge.config.gpuEnabled.value_or(emu.gpuEnabled), true);
-    } else if (dev.name == "microDOS-GPU") {
-        emu.activeGpu.store(&emu.microDosGpu, std::memory_order_relaxed);
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.microDosGpu, emu.cartridge.config.gpuEnabled.value_or(emu.gpuEnabled), true);
-    } else if (dev.name == "LCD") {
-        emu.bus.RegisterVirtualDevice(&emu.lcd, true);
-        emu.lcdEnabled = true;
-    } else if (dev.name == "SD Card") {
-        emu.bus.RegisterDevice(dev.start, dev.end, &emu.sdcard, emu.cartridge.config.sdEnabled.value_or(emu.sdEnabled), true);
-        sdCustomMapped = true;
-    } else {
-        throw std::runtime_error("Unsupported cartridge device: " + dev.name);
     }
+    throw std::runtime_error("Unsupported cartridge device: " + dev.name);
 }
 
-bool SystemConfigurator::RegisterCartridgeLayout(Emulator& emu) {
-    if (!emu.cartridge.loaded || emu.cartridge.busDevices.empty()) {
+bool SystemConfigurator::RegisterCartridgeLayout(HardwareRig& rig) {
+    if (!rig.cartridge.loaded || rig.cartridge.busDevices.empty()) {
         return false;
     }
 
-    if (!emu.sidEnabledOverride) {
-        emu.sidEnabled = false;
+    if (!rig.sidEnabledOverride) {
+        rig.sidEnabled = false;
     }
     bool sdCustomMapped = false;
     bool lcdCustomMapped = false;
-    for (const auto& dev : emu.cartridge.busDevices) {
+    for (const auto& dev : rig.cartridge.busDevices) {
         if (dev.name == "LCD") {
             lcdCustomMapped = true;
         }
-        RegisterCartridgeDevice(emu, dev, sdCustomMapped);
+        RegisterCartridgeDevice(rig, dev, sdCustomMapped);
     }
 
     if (!sdCustomMapped) {
-        emu.bus.RegisterDevice(0x5008, 0x500B, &emu.sdcard, emu.cartridge.config.sdEnabled.value_or(emu.sdEnabled), true);
+        rig.bus.RegisterDevice(Hardware::DefaultMap::SD_START, Hardware::DefaultMap::SD_END, &rig.sdcard,
+                               rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true, false);
     }
 
     if (!lcdCustomMapped) {
-        emu.bus.RegisterVirtualDevice(&emu.lcd, true);
-        emu.lcdEnabled = true;
+        rig.bus.RegisterVirtualDevice(&rig.lcd, true);
+        rig.lcdEnabled = true;
     }
 
+    rig.bus.RebuildDeviceMap();
     return true;
 }
 
-void SystemConfigurator::RegisterDefaultLayout(Emulator& emu) {
-    emu.bus.RegisterDevice(0x0000, 0x7FFF, &emu.ram, true, false);
-    emu.bus.RegisterDevice(0x8000, 0xFFFF, &emu.rom, true, false);
-    emu.bus.RegisterDevice(0x5000, 0x5003, &emu.acia, true, true);
-    emu.bus.RegisterDevice(0x6000, 0x600F, &emu.via, true, true);
-    emu.bus.RegisterDevice(0x5004, 0x5007, &emu.esp8266, emu.cartridge.config.espEnabled.value_or(emu.espEnabled), true);
-    emu.bus.RegisterDevice(0x5008, 0x500B, &emu.sdcard, emu.cartridge.config.sdEnabled.value_or(emu.sdEnabled), true);
-    if (!emu.sidEnabledOverride) {
-        emu.sidEnabled = emu.cartridge.config.sidEnabled.value_or(true);
+void SystemConfigurator::RegisterDefaultLayout(HardwareRig& rig) {
+    rig.bus.RegisterDevice(Hardware::DefaultMap::RAM_START, Hardware::DefaultMap::RAM_END, &rig.ram, true, false,
+                           false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::ROM_START, Hardware::DefaultMap::ROM_END, &rig.rom, true, false,
+                           false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::ACIA_START, Hardware::DefaultMap::ACIA_END, &rig.acia, true, true,
+                           false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::VIA_START, Hardware::DefaultMap::VIA_END, &rig.via, true, true,
+                           false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::ESP_START, Hardware::DefaultMap::ESP_END, &rig.esp8266,
+                           rig.cartridge.config.espEnabled.value_or(rig.espEnabled), true, false);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::SD_START, Hardware::DefaultMap::SD_END, &rig.sdcard,
+                           rig.cartridge.config.sdEnabled.value_or(rig.sdEnabled), true, false);
+    if (!rig.sidEnabledOverride) {
+        rig.sidEnabled = rig.cartridge.config.sidEnabled.value_or(true);
     }
-    emu.bus.RegisterDevice(0x4800, 0x481F, &emu.sid, emu.sidEnabled, true);
-    emu.activeGpu.store(&emu.gpu, std::memory_order_relaxed);
-    emu.bus.RegisterDevice(0x2000, 0x3FFF, &emu.gpu, emu.cartridge.config.gpuEnabled.value_or(emu.gpuEnabled), true);
-    emu.bus.RegisterVirtualDevice(&emu.lcd, true);
-    emu.lcdEnabled = true;
+    rig.bus.RegisterDevice(Hardware::DefaultMap::SID_START, Hardware::DefaultMap::SID_END, &rig.sid,
+                           rig.sidEnabled, true, false);
+    rig.activeGpu.store(&rig.gpu, std::memory_order_relaxed);
+    rig.bus.RegisterDevice(Hardware::DefaultMap::GPU_START, Hardware::DefaultMap::GPU_END, &rig.gpu,
+                           rig.cartridge.config.gpuEnabled.value_or(rig.gpuEnabled), true, false);
+    rig.bus.RegisterVirtualDevice(&rig.lcd, true);
+    rig.lcdEnabled = true;
+    rig.bus.RebuildDeviceMap();
 }
 
-void SystemConfigurator::ResetHardwareDevices(Emulator& emu) {
-    if (emu.ram.IsPowerOnPattern()) {
-        emu.ram.Reset();
+void SystemConfigurator::ResetHardwareDevices(HardwareRig& rig) {
+    if (rig.ram.IsPowerOnPattern()) {
+        rig.ram.Reset();
     }
-    emu.acia.Reset();
-    emu.via.Reset();
-    emu.sid.Reset();
-    emu.gpu.Reset();
-    emu.microDosGpu.Reset();
-    emu.lcd.Reset();
-    emu.sdcard.Reset();
-    emu.esp8266.Reset();
-    emu.PublishActiveGpuFrame();
+    rig.acia.Reset();
+    rig.via.Reset();
+    rig.sid.Reset();
+    rig.gpu.Reset();
+    rig.microDosGpu.Reset();
+    rig.lcd.Reset();
+    rig.sdcard.Reset();
+    rig.esp8266.Reset();
+    rig.PublishActiveGpuFrame();
 }
 
-void SystemConfigurator::LoadCartridgeVRAMIfPresent(Emulator& emu) {
-    if (emu.cartridge.loaded && !emu.cartridge.vramData.empty()) {
-        emu.activeGpu.load(std::memory_order_relaxed)->LoadVRAM(emu.cartridge.vramData);
+void SystemConfigurator::LoadCartridgeVRAMIfPresent(HardwareRig& rig) {
+    if (rig.cartridge.loaded && !rig.cartridge.vramData.empty()) {
+        rig.activeGpu.load(std::memory_order_relaxed)->LoadVRAM(rig.cartridge.vramData);
     }
 }
 
-void SystemConfigurator::MountSDCardIfPresent(Emulator& emu) {
-    if (emu.cartridge.loaded && !emu.cartridge.sdCardPath.empty()) {
-        if (!emu.sdcard.IsMounted() || emu.sdcard.GetMountedPath() != emu.cartridge.sdCardPath) {
-            emu.sdcard.Mount(emu.cartridge.sdCardPath);
+void SystemConfigurator::MountSDCardIfPresent(HardwareRig& rig) {
+    if (rig.cartridge.loaded && !rig.cartridge.sdCardPath.empty()) {
+        if (!rig.sdcard.IsMounted() || rig.sdcard.GetMountedPath() != rig.cartridge.sdCardPath) {
+            rig.sdcard.Mount(rig.cartridge.sdCardPath);
         }
         return;
     }
 
-    if (emu.currentBinPath.empty()) {
+    if (rig.currentBinPath.empty()) {
         return;
     }
 
-    std::filesystem::path sdPath = emu.currentBinPath;
+    std::filesystem::path sdPath = rig.currentBinPath;
     sdPath.replace_extension(".sd");
-    if (std::filesystem::exists(sdPath)) {
-        if (!emu.sdcard.IsMounted() || emu.sdcard.GetMountedPath() != sdPath.string()) {
-            emu.sdcard.Mount(sdPath.string());
+    std::error_code ec;
+    if (std::filesystem::exists(sdPath, ec) && !ec) {
+        if (!rig.sdcard.IsMounted() || rig.sdcard.GetMountedPath() != sdPath.string()) {
+            rig.sdcard.Mount(sdPath.string());
         }
     }
 }
 
-void SystemConfigurator::SetupHardware(Emulator& emu) {
-    if (emu.engine.IsRunning() && std::this_thread::get_id() != emu.engine.GetThreadId() && !emu.engine.IsActuallyPaused()) {
-        emu.WaitUntilSafeToMutate();
+void SystemConfigurator::SetupHardware(HardwareRig& rig, EmulationEngine* engine,
+                                       SavestateManager* savestateManager) {
+    if (engine != nullptr) {
+        if (engine->IsRunning() && std::this_thread::get_id() != engine->GetThreadId() &&
+            !engine->IsActuallyPaused()) {
+            engine->WaitUntilSafeToMutate();
+        }
+        engine->SetHalted(false);
     }
-    emu.engine.SetHalted(false);
-    emu.bus.ClearDevices();
-    emu.bus.Init();
-    emu.watchpointWriteHookInstalled = false;
-    emu.lcdEnabled = false;
-    emu.cpu.SetProfiler(&emu.subroutineProfiler);
-    emu.subroutineProfiler.Reset();
-    emu.cpu.Reset();
-    emu.pendingIRQ.store(false, std::memory_order_relaxed);
-    emu.pendingNMI.store(false, std::memory_order_relaxed);
-    emu.pendingInterruptAny.store(false, std::memory_order_relaxed);
-    emu.totalCycles = 0;
-    emu.totalInstructions = 0;
-    emu.savestateManager.ClearRewindBuffer();
+    rig.bus.ClearDevices();
+    rig.bus.Init();
+    rig.watchpointWriteHookInstalled = false;
+    rig.lcdEnabled = false;
+    rig.cpu.SetProfiler(&rig.subroutineProfiler);
+    rig.subroutineProfiler.Reset();
+    rig.cpu.Reset();
+    rig.interrupts.Reset();
+    rig.totalCycles = 0;
+    rig.totalInstructions = 0;
+    if (savestateManager != nullptr) {
+        savestateManager->ClearRewindBuffer();
+    }
 
     try {
-        if (!RegisterCartridgeLayout(emu)) {
-            RegisterDefaultLayout(emu);
+        if (!RegisterCartridgeLayout(rig)) {
+            RegisterDefaultLayout(rig);
         }
     } catch (const std::exception& e) {
         Core::Logger::Error("Exception during SetupHardware: {}", e.what());
-        if (emu.cartridge.loaded) {
-            emu.cartridge.loaded = false;
-            SetupHardware(emu);
+        if (rig.cartridge.loaded) {
+            rig.cartridge.loaded = false;
+            SetupHardware(rig, engine, savestateManager);
             return;
         }
     }
 
-    ResetHardwareDevices(emu);
+    ResetHardwareDevices(rig);
 
-    LoadCartridgeVRAMIfPresent(emu);
-    MountSDCardIfPresent(emu);
+    LoadCartridgeVRAMIfPresent(rig);
+    MountSDCardIfPresent(rig);
 
-    emu.via.SetPortBCallback([&emu](Byte val) { emu.HandleVIAPortB(val); });
-    emu.EnsureWatchpointWriteHook();
+    rig.via.SetPortBCallback([&rig](Hardware::Byte val) { rig.HandleVIAPortB(val); });
+    rig.EnsureWatchpointWriteHook();
 }
 
-} // namespace Core
-
+}  // namespace Core

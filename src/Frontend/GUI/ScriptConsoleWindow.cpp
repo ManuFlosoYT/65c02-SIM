@@ -41,8 +41,12 @@ void DrawScriptConsoleWindow(Backend::IEmulatorBackend* backend, Control::Script
 
         if (backend != nullptr) {
             auto output = backend->GetScriptEngine().GetOutput();
-            for (const auto& line : output) {
-                ImGui::TextUnformatted(line.c_str());
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(output.size()));
+            while (clipper.Step()) {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                    ImGui::TextUnformatted(output[static_cast<size_t>(i)].c_str());
+                }
             }
         }
 

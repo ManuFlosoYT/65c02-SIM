@@ -151,13 +151,22 @@ void main() {
             0.0625, 0.125, 0.0625
         );
         int idx = 0;
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                vec2 off = vec2(float(dx), float(dy)) * blurStep;
-                float r = sampleVRAM(videoUV + off + radialShift).r;
-                float g = sampleVRAM(videoUV + off).g;
-                float b = sampleVRAM(videoUV + off - radialShift).b;
-                sum += vec3(r, g, b) * weights[idx++];
+        if (u_chromatic) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    vec2 off = vec2(float(dx), float(dy)) * blurStep;
+                    float r = sampleVRAM(videoUV + off + radialShift).r;
+                    float g = sampleVRAM(videoUV + off).g;
+                    float b = sampleVRAM(videoUV + off - radialShift).b;
+                    sum += vec3(r, g, b) * weights[idx++];
+                }
+            }
+        } else {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    vec2 off = vec2(float(dx), float(dy)) * blurStep;
+                    sum += sampleVRAM(videoUV + off).rgb * weights[idx++];
+                }
             }
         }
         color = vec4(sum, 1.0);
@@ -196,30 +205,32 @@ void main() {
     if (u_bloom || u_halation) {
         vec3 bloomAcc = vec3(0.0);
         vec3 halationAcc = vec3(0.0);
-        float weightSum = 0.0;
+        const float w[3] = float[3](1.0, 0.67032, 0.2018965);
+        float wRowSum = w[0] + 2.0 * (w[1] + w[2]);
+        float invWeightSum = 1.0 / (wRowSum * wRowSum);
 
         for (int dy = -2; dy <= 2; dy++) {
+            float wy = w[abs(dy)];
             for (int dx = -2; dx <= 2; dx++) {
                 vec2 d = vec2(float(dx), float(dy));
-                float w = exp(-dot(d, d) * 0.4);
-                weightSum += w;
+                float weight = wy * w[abs(dx)];
 
                 if (u_bloom) {
                     // Short Halo (~0.35 texels of 100x75 per step)
                     vec3 sb = texture(u_texture, videoUV + d * nativeTexel * 0.35).rgb;
                     float lumaB = dot(sb, vec3(0.2126, 0.7152, 0.0722));
-                    bloomAcc += sb * max(lumaB - 0.5, 0.0) * w;
+                    bloomAcc += sb * max(lumaB - 0.5, 0.0) * weight;
                 }
                 if (u_halation) {
                     // Crystal Difusion (~0.85 texels of 100x75 per step)
                     vec3 sh = texture(u_texture, videoUV + d * nativeTexel * 0.85).rgb;
                     float lumaH = dot(sh, vec3(0.2126, 0.7152, 0.0722));
-                    halationAcc += sh * pow(lumaH, 3.0) * w;
+                    halationAcc += sh * (lumaH * lumaH * lumaH) * weight;
                 }
             }
         }
-        if (u_bloom)    color.rgb += (bloomAcc / weightSum) * 0.40;
-        if (u_halation) color.rgb += (halationAcc / weightSum) * 0.25;
+        if (u_bloom)    color.rgb += (bloomAcc * invWeightSum) * 0.40;
+        if (u_halation) color.rgb += (halationAcc * invWeightSum) * 0.25;
     }
 
     // --- 4. Optional Monochrome Phosphor ---

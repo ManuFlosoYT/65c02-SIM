@@ -9,11 +9,11 @@
 
 namespace Hardware {
 
-class ESP8266;
+class IESPModemSink;
 
 class NetworkLoop {
 public:
-    explicit NetworkLoop(ESP8266& esp);
+    explicit NetworkLoop(IESPModemSink& esp);
     ~NetworkLoop();
 
     NetworkLoop(const NetworkLoop&) = delete;
@@ -25,9 +25,7 @@ public:
 
     void ConnectTCP(int linkId, std::string_view host, int port);
     void ConnectUDP(int linkId, std::string_view host, int port, int localPort, int mode);
-#ifndef TARGET_WASM
     void ConnectSSL(int linkId, std::string_view host, int port);
-#endif
     void DisconnectLink(int linkId);
     void DisconnectAll();
     void SendDataOnLink(int linkId, std::string_view data);
@@ -37,11 +35,9 @@ public:
 
     void StartPing(std::string_view host);
 
-#ifndef TARGET_WASM
     void StartHttpClientRequest(int opt, int contentType, std::string_view url,
                                 std::string_view host, std::string_view path,
                                 std::string_view postData);
-#endif
 
     [[nodiscard]] int FindFreeLinkId() const;
     [[nodiscard]] bool IsAnyConnectionActive() const;

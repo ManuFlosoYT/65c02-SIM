@@ -1,7 +1,5 @@
 #include "Hardware/Comm/ACIA.h"
 
-#include "Hardware/Core/Bus.h"
-
 namespace Hardware {
 
 ACIA::ACIA() { Reset(); }
@@ -72,14 +70,14 @@ void ACIA::ClockSlow(int ips) {
 }
 
 void ACIA::Write(Word address, Byte data) {
-    switch (address & 0x03) {
-        case ACIA_DATA & 0x03:
+    switch (static_cast<Register>(address & 0x03U)) {
+        case Register::Data:
             txData = data;
             STATUS &= ~ACIA_STATUS_TDRE;
             UpdateActive();
             UpdateIRQ();
             break;
-        case ACIA_STATUS & 0x03:
+        case Register::Status:
             // 6551 programmed reset on status write
             CMD &= 0xE0;
             STATUS &= ~(ACIA_STATUS_IRQ | ACIA_STATUS_OVRN | ACIA_STATUS_PE | ACIA_STATUS_FE | ACIA_STATUS_RDRF);
@@ -89,14 +87,14 @@ void ACIA::Write(Word address, Byte data) {
             UpdateActive();
             UpdateIRQ();
             break;
-        case ACIA_CMD & 0x03:
+        case Register::Cmd:
             CMD = data;
             cachedFrameTicks = 0;
             cachedIps = 0;
             UpdateActive();
             UpdateIRQ();
             break;
-        case ACIA_CTRL & 0x03:
+        case Register::Ctrl:
             CTRL = data;
             cachedFrameTicks = 0;
             cachedIps = 0;
@@ -158,6 +156,9 @@ bool ACIA::LoadState(std::istream& inStream) {
     ISerializable::Deserialize(inStream, dsrState);
     ISerializable::Deserialize(inStream, dcdInterrupt);
     ISerializable::Deserialize(inStream, dsrInterrupt);
+    if (!isShifting) {
+        shiftRegisterTicks = 0;
+    }
     cachedFrameTicks = 0;
     cachedIps = 0;
     UpdateActive();

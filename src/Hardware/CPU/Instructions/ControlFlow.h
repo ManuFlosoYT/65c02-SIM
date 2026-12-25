@@ -80,7 +80,7 @@ template <bool Debug>
 inline void JMP::ExecuteABS(CPU& cpu, Bus& bus) {
     Word dir = cpu.FetchWord<Debug>(bus);
     cpu.PC = dir;
-    cpu.UpdatePagePtr(bus);
+    cpu.RefreshPagePtr(bus);
 }
 
 template <bool Debug>
@@ -89,7 +89,7 @@ inline void JMP::ExecuteABSX(CPU& cpu, Bus& bus) {
     dir += cpu.X;
     Word target = cpu.ReadWord<Debug>(dir, bus);
     cpu.PC = target;
-    cpu.UpdatePagePtr(bus);
+    cpu.RefreshPagePtr(bus);
 }
 
 template <bool Debug>
@@ -97,7 +97,7 @@ inline void JMP::ExecuteIND(CPU& cpu, Bus& bus) {
     Word dirIND = cpu.FetchWord<Debug>(bus);
     Word dir = cpu.ReadWord<Debug>(dirIND, bus);
     cpu.PC = dir;
-    cpu.UpdatePagePtr(bus);
+    cpu.RefreshPagePtr(bus);
 }
 
 template <bool Debug>
@@ -146,7 +146,7 @@ inline void JSR::Execute(CPU& cpu, Bus& bus) {
     cpu.PushWord<Debug>(RetDir, bus);
 
     cpu.PC = Dir;
-    cpu.UpdatePagePtr(bus);
+    cpu.RefreshPagePtr(bus);
 }
 
 template <bool Debug>
@@ -154,7 +154,7 @@ inline void RTS::Execute(CPU& cpu, Bus& bus) {
     cpu.TraceRTS<Debug>();
     Word dir = cpu.PopWord<Debug>(bus) + 1;
     cpu.PC = dir;
-    cpu.UpdatePagePtr(bus);
+    cpu.RefreshPagePtr(bus);
 }
 
 }  // namespace Hardware::Instructions

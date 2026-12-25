@@ -70,8 +70,7 @@ inline void PHA::Execute(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void PLA::Execute(CPU& cpu, Bus& bus) {
     cpu.A = cpu.PopByte<Debug>(bus);
-    cpu.Z = (cpu.A == 0);
-    cpu.N = cpu.A >> 7;
+    cpu.UpdateZN(cpu.A);
 }
 
 template <bool Debug>
@@ -82,8 +81,7 @@ inline void PHX::Execute(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void PLX::Execute(CPU& cpu, Bus& bus) {
     cpu.X = cpu.PopByte<Debug>(bus);
-    cpu.Z = (cpu.X == 0);
-    cpu.N = cpu.X >> 7;
+    cpu.UpdateZN(cpu.X);
 }
 
 template <bool Debug>
@@ -94,8 +92,7 @@ inline void PHY::Execute(CPU& cpu, Bus& bus) {
 template <bool Debug>
 inline void PLY::Execute(CPU& cpu, Bus& bus) {
     cpu.Y = cpu.PopByte<Debug>(bus);
-    cpu.Z = (cpu.Y == 0);
-    cpu.N = cpu.Y >> 7;
+    cpu.UpdateZN(cpu.Y);
 }
 
 template <bool Debug>

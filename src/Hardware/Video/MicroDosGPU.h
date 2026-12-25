@@ -4,11 +4,12 @@
 #include <atomic>
 #include <cstddef>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <string>
 
 #include "Hardware/Video/GPU.h"
-#include "Hardware/Comm/PS2MouseController.h"
+#include "Hardware/Video/MouseBlankingArbiter.h"
 
 namespace Hardware {
 
@@ -23,7 +24,7 @@ class MicroDosGPU final : public GPU {
     static constexpr Byte MOUSE_BTN_RIGHT = 0x02U;
     static constexpr Byte MOUSE_BTN_MIDDLE = 0x04U;
 
-    MicroDosGPU() = default;
+    MicroDosGPU();
 
     [[nodiscard]] bool BlocksCPU() const override { return false; }
     [[nodiscard]] std::string GetName() const override { return "microDOS-GPU"; }
@@ -42,36 +43,27 @@ class MicroDosGPU final : public GPU {
 
     void UpdateHostMouse(Byte targetX, Byte targetY, Byte buttons) noexcept;
 
-    [[nodiscard]] const PS2MouseController& GetMouse() const noexcept { return mouse; }
-    [[nodiscard]] PS2MouseController& GetMouse() noexcept { return mouse; }
-    [[nodiscard]] uint8_t GetBurstStep() const noexcept { return burstStep; }
-    [[nodiscard]] Word GetFpgaAddr() const noexcept { return fpgaAddr; }
-    [[nodiscard]] Byte GetFpgaData() const noexcept { return fpgaData; }
-    [[nodiscard]] bool GetFpgaRw() const noexcept { return fpgaRw; }
+    [[nodiscard]] const PS2MouseController& GetMouse() const noexcept { return mouseArbiter.GetMouse(); }
+    [[nodiscard]] PS2MouseController& GetMouse() noexcept { return mouseArbiter.GetMouse(); }
+    [[nodiscard]] uint8_t GetBurstStep() const noexcept { return mouseArbiter.GetBurstStep(); }
+    [[nodiscard]] Word GetFpgaAddr() const noexcept { return mouseArbiter.GetFpgaAddr(); }
+    [[nodiscard]] Byte GetFpgaData() const noexcept { return mouseArbiter.GetFpgaData(); }
+    [[nodiscard]] bool GetFpgaRw() const noexcept { return mouseArbiter.GetFpgaRw(); }
 
-    [[nodiscard]] const std::array<Byte, MEMORY_SIZE>& GetExtraRAM() const { return extraRam; }
-    [[nodiscard]] std::array<Byte, MEMORY_SIZE>& GetExtraRAM() { return extraRam; }
+    [[nodiscard]] const std::array<Byte, MEMORY_SIZE>& GetExtraRAM() const { return *extraRam; }
+    [[nodiscard]] std::array<Byte, MEMORY_SIZE>& GetExtraRAM() { return *extraRam; }
 
    private:
     [[gnu::noinline, gnu::cold]] void ClockMouseSlowPath() noexcept;
 
-    alignas(64) PS2MouseController mouse{};
-    uint32_t lastAppliedMousePacked = 0U;
-    Word fpgaAddr = 0U;
-    Byte fpgaData = 0U;
-    uint8_t burstStep = 0U;
-    bool fpgaRw = true;
+    MouseBlankingArbiter mouseArbiter;
 
-    alignas(64) std::atomic<uint32_t> hostMousePacked{0U};
-
-    alignas(64) std::array<Byte, MEMORY_SIZE> extraRam{};
+    std::unique_ptr<std::array<Byte, MEMORY_SIZE>> extraRam;
 };
 
 inline void MicroDosGPU::Clock() noexcept {
     GPU::Clock();
-    if (!mouse.IsStreamMode() ||
-        hostMousePacked.load(std::memory_order_relaxed) != lastAppliedMousePacked ||
-        mouse.IsDirty() || burstStep != 0U || !fpgaRw) [[unlikely]] {
+    if (mouseArbiter.NeedsClock(IsInBlankingInterval())) [[unlikely]] {
         ClockMouseSlowPath();
     }
 }
@@ -83,7 +75,7 @@ inline void MicroDosGPU::Write(Word addr, Byte val) {
         GetVRAM()[pixelYAddr][pixelXAddr] = val;
         SetVRAMDirty();
     } else if (addr < MEMORY_SIZE) {
-        extraRam[addr] = val;
+        (*extraRam)[addr] = val;
     }
 }
 
@@ -97,7 +89,7 @@ inline Hardware::Byte MicroDosGPU::Read(Word addr) {
     if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) {
         return GetVRAM()[pixelYAddr][pixelXAddr];
     }
-    return (addr < MEMORY_SIZE) ? extraRam[addr] : 0;
+    return (addr < MEMORY_SIZE) ? (*extraRam)[addr] : 0;
 }
 
 inline Hardware::Byte MicroDosGPU::ReadDirect(Word addr) {

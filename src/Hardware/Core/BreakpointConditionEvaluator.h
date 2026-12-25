@@ -2,19 +2,20 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace System::Hardware::Scripting::Lang {
 struct Expr;
-class Interpreter;
 }
 
 namespace Hardware {
 
 class CPU;
 class Bus;
+class EmulatorInterpreter;
 
 enum class BreakpointType : uint8_t {
     PCAddress,
@@ -30,6 +31,49 @@ enum class RegisterId : uint8_t { A, X, Y, SP, PC };
 enum class FlagId : uint8_t { C, Z, I, D, B, V, N };
 enum class LogicOp : uint8_t { And, Or };
 
+struct RpnOp {
+    enum class Kind : uint8_t {
+        PushInt,
+        LoadRegA,
+        LoadRegX,
+        LoadRegY,
+        LoadRegSP,
+        LoadRegPC,
+        LoadFlagC,
+        LoadFlagZ,
+        LoadFlagI,
+        LoadFlagD,
+        LoadFlagB,
+        LoadFlagV,
+        LoadFlagN,
+        ReadMem,
+        Add,
+        Sub,
+        Mul,
+        Div,
+        Eq,
+        Ne,
+        Lt,
+        Le,
+        Gt,
+        Ge,
+        Not,
+        Neg,
+        ToBool,
+        JumpIfFalseKeep,
+        JumpIfTrueKeep,
+        Changed
+    };
+
+    int64_t operand = 0;
+    Kind kind = Kind::PushInt;
+};
+
+struct CompiledExpr {
+    std::vector<RpnOp> ops;
+    mutable std::vector<std::optional<int64_t>> changedSlots;
+};
+
 struct BreakCondition {
     BreakpointType type = BreakpointType::PCAddress;
     RegisterId reg = RegisterId::A;
@@ -39,6 +83,7 @@ struct BreakCondition {
     uint16_t value = 0;
     std::string expression;
     std::shared_ptr<System::Hardware::Scripting::Lang::Expr> ast;
+    std::optional<CompiledExpr> compiledExpr;
 
     [[nodiscard]] std::string ToString() const;
 };
@@ -89,11 +134,13 @@ class BreakpointConditionEvaluator {
     }
     static bool ValidateExpression(std::string_view expr, std::string* outError = nullptr);
     static std::shared_ptr<System::Hardware::Scripting::Lang::Expr> ParseExpression(std::string_view expr);
+    static std::optional<CompiledExpr> CompileExpression(const System::Hardware::Scripting::Lang::Expr* expr);
+    void ClearChangedValues() noexcept;
     static std::string ConditionToString(const BreakCondition& cond);
     static std::string BreakpointSummary(const Breakpoint& bkpt);
 
    private:
-    mutable std::unique_ptr<System::Hardware::Scripting::Lang::Interpreter> interpreter;
+    mutable std::unique_ptr<EmulatorInterpreter> interpreter;
 };
 
 inline std::string ConditionToString(const BreakCondition& cond) {

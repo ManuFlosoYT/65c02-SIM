@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -30,8 +31,17 @@ public:
     void ResetZoom() noexcept { zoomPath_.clear(); }
 
 private:
+    struct RenderBox {
+        std::shared_ptr<Hardware::FlameGraphNode> node;
+        int depth = 0;
+        int parentIdx = -1;
+        double startFraction = 0.0;
+        double widthFraction = 1.0;
+    };
+
     std::array<char, 128> filter_{};
     std::vector<std::pair<uint16_t, bool>> zoomPath_;
+    std::vector<RenderBox> boxes_;
     bool rootAtTop_ = false;
 };
 

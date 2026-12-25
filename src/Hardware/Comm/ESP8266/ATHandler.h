@@ -9,11 +9,12 @@
 
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Comm/ESP8266/ATCommandParser.h"
+#include "Hardware/Comm/ESP8266/NetworkTrafficLogger.h"
 #include "Hardware/Comm/ESP8266/VirtualWifiState.h"
 
 namespace Hardware {
 
-class ESP8266;
+class IESPModemSink;
 class NetworkLoop;
 
 enum class ATState : uint8_t {
@@ -21,33 +22,9 @@ enum class ATState : uint8_t {
     WaitingCIPSENDData
 };
 
-enum class TrafficDirection : uint8_t {
-    TX,
-    RX,
-    NetTX,
-    NetRX
-};
-
-enum class TrafficChannel : uint8_t {
-    ATCommand,
-    ATResponse,
-    DataPayload,
-    TLS_HTTP,
-    System
-};
-
-struct TrafficPacket {
-    uint64_t timestampMs{0};
-    TrafficDirection direction{TrafficDirection::TX};
-    TrafficChannel channel{TrafficChannel::ATCommand};
-    int linkId{-1};
-    std::string tag;
-    std::string payload;
-};
-
 class ATHandler {
 public:
-    explicit ATHandler(ESP8266* esp = nullptr);
+    explicit ATHandler(IESPModemSink* esp = nullptr);
     ~ATHandler() = default;
 
     ATHandler(const ATHandler&) = delete;
@@ -95,6 +72,7 @@ public:
     bool LoadState(std::istream& inStream);
 
     void SetResponseCallback(std::function<void(const std::string&)> cb);
+    void SetResetCallback(std::function<void()> cb);
     [[nodiscard]] const std::string& GetLastResponse() const;
 
     static inline std::string_view ParseQuotedParam(std::string_view cmd, size_t& pos) noexcept {
@@ -126,13 +104,18 @@ private:
     void PerformConnection(int linkId, std::string_view type, std::string_view host, int port,
                            std::string_view params, size_t pos);
 
-    ESP8266* esp{nullptr};
+    static constexpr size_t kMaxCommandBufferSize = 4096U;
+    static constexpr int kMaxCipsendLength = 65536;
+    static constexpr size_t kCipsendShrinkThreshold = 4096U;
+
+    IESPModemSink* esp{nullptr};
     NetworkLoop* networkLoop{nullptr};
 
     std::string commandBuffer;
     std::string cipsendBuffer;
     std::string lastResponse;
     std::function<void(const std::string&)> responseCallback;
+    std::function<void()> resetCallback;
     VirtualWifiState wifiState;
 
     int cipsendLinkId{0};

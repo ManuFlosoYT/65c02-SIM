@@ -83,11 +83,11 @@ if(EMSCRIPTEN)
         "-sUSE_SDL=3"
         "-sALLOW_MEMORY_GROWTH=1"
         "-sGROWABLE_ARRAYBUFFERS=0"
-        "-sINITIAL_MEMORY=134217728"
+        "-sINITIAL_MEMORY=67108864"
         "-sMAXIMUM_MEMORY=536870912"
-        "-sSTACK_SIZE=8388608"
+        "-sSTACK_SIZE=2097152"
         "-sMAX_WEBGL_VERSION=2"
-        "-sPTHREAD_POOL_SIZE=8"
+        "-sPTHREAD_POOL_SIZE=3"
         "-sDISABLE_EXCEPTION_CATCHING=1"
         "-sEXPORTED_FUNCTIONS=['_malloc','_free','_main','_Wasm_OnFilePicked','_Wasm_CheckURLHash','_Wasm_LoadSharedData','_Wasm_InjectText','_Wasm_InjectKey','_Wasm_SetLayoutMode']"
         "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','ccall','cwrap']"
@@ -179,6 +179,10 @@ else()
 endif()
 add_dependencies(SIM_65C02 crt_shaders app_icons cascadia_mono)
 if(NOT EMSCRIPTEN)
+    target_sources(SIM_65C02 PRIVATE
+        "${EMBEDDED_LLVM_MOS_CPP}"
+        "${SDK_ZIP_CPP}"
+    )
     add_dependencies(SIM_65C02 embedded_compilers sdk_resource)
     if(ENABLE_FFMPEG)
         target_sources(SIM_65C02 PRIVATE

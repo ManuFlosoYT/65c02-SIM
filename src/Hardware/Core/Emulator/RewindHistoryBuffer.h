@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -17,6 +16,10 @@ struct SnapshotDelta {
     std::vector<uint8_t> xorBlob;
     std::vector<Run> runs;
     std::string fullState;
+    std::string oldTail;
+    uint32_t oldSize = 0;
+    bool hasSizeChange = false;
+    bool isFullState = false;
     uint64_t totalCycles = 0;
     uint64_t totalInstructions = 0;
 };
@@ -27,6 +30,8 @@ public:
 
     static SnapshotDelta CreateXORDiff(const std::string& oldState, const std::string& newState, uint64_t cycles,
                                        uint64_t instructions);
+    static void CreateXORDiff(SnapshotDelta& delta, const std::string& oldState, const std::string& newState,
+                              uint64_t cycles, uint64_t instructions);
     static void ApplyXORDiff(std::string& state, const SnapshotDelta& delta);
 
     void PushState(std::string& currentStateStr, uint64_t currentCycles, uint64_t currentInstructions);
@@ -50,7 +55,8 @@ private:
 
     static constexpr size_t MAX_REWIND_STATES = 600;
 
-    std::array<SnapshotDelta, MAX_REWIND_STATES> rewindBuffer{};
+    std::vector<SnapshotDelta> rewindBuffer;
+    SnapshotDelta scratchDelta;
     size_t head = 0;
     size_t count = 0;
     uint64_t stateEpoch = 0;

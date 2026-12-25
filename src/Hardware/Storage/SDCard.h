@@ -2,13 +2,10 @@
 
 #include <array>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <unordered_map>
-#include <vector>
 
 #include "Hardware/Core/IBusDevice.h"
+#include "Hardware/Storage/SDBlockStorage.h"
 
 namespace Hardware {
 
@@ -25,20 +22,20 @@ class SDCard final : public IBusDevice {
 
     bool Mount(const std::string& imagePath);
     void Unmount();
-    [[nodiscard]] bool IsMounted() const { return mounted; }
-    [[nodiscard]] const std::string& GetMountedPath() const noexcept { return currentPath; }
+    [[nodiscard]] bool IsMounted() const { return storage.IsMounted(); }
+    [[nodiscard]] const std::string& GetMountedPath() const noexcept { return storage.GetMountedPath(); }
     bool MountFolder(const std::string& folderPath, bool allowDeletion = false);
-    [[nodiscard]] bool IsFolderMount() const { return is_folder_mount; }
-    [[nodiscard]] bool IsDeletionAllowed() const { return allow_host_deletion; }
-    void SetDeletionAllowed(bool allow) { allow_host_deletion = allow; }
+    [[nodiscard]] bool IsFolderMount() const { return storage.IsFolderMount(); }
+    [[nodiscard]] bool IsDeletionAllowed() const { return storage.IsDeletionAllowed(); }
+    void SetDeletionAllowed(bool allow) { storage.SetDeletionAllowed(allow); }
     bool SyncFromHost();
     bool SyncToHost();
-    [[nodiscard]] const std::vector<uint8_t>& GetVirtualDisk() const { return virtual_disk; }
+    void FlushStorage() const { storage.FlushIfDirty(); }
 
     [[nodiscard]] inline Byte Read(Word address) override {
         switch (address & 0x03U) {
             case 0:
-                return mounted ? 0x01U : 0x00U;
+                return storage.IsMounted() ? 0x01U : 0x00U;
             case 1:
                 return last_miso;
             default:
@@ -47,14 +44,14 @@ class SDCard final : public IBusDevice {
     }
     [[nodiscard]] Byte ReadDirect(Word address) override {
         switch (address & 0x03U) {
-            case 0: return mounted ? 0x01U : 0x00U;
+            case 0: return storage.IsMounted() ? 0x01U : 0x00U;
             case 1: return last_miso;
             default: return 0xFFU;
         }
     }
     void Write(Word address, Byte data) override;
     [[nodiscard]] std::string GetName() const override { return "SD Card"; }
-    [[nodiscard]] bool IsReadOnly() const override { return is_read_only; }
+    [[nodiscard]] bool IsReadOnly() const override { return storage.IsReadOnly(); }
     Byte* GetRawMemory() override { return nullptr; }
 
     void SetCS(bool csVal);
@@ -63,8 +60,8 @@ class SDCard final : public IBusDevice {
 
     void SetReadLatencyEnabled(bool enabled) { read_latency_enabled = enabled; }
     [[nodiscard]] bool IsReadLatencyEnabled() const { return read_latency_enabled; }
-    [[nodiscard]] bool IsModified() const { return is_modified; }
-    void SetModified(bool modified) { is_modified = modified; }
+    [[nodiscard]] bool IsModified() const { return storage.IsModified(); }
+    void SetModified(bool modified) { storage.SetModified(modified); }
 
     [[nodiscard]] inline bool IsCSActive() const { return cs_active; }
     [[nodiscard]] inline Byte GetLastMISO() const { return last_miso; }
@@ -104,7 +101,6 @@ class SDCard final : public IBusDevice {
     uint8_t last_miso = 0xFFU;
     uint8_t last_mosi = 0xFFU;
 
-    bool mounted = false;
     bool cs_active = false;
     bool is_initialized = false;
     bool is_read_multiblock = false;
@@ -118,32 +114,20 @@ class SDCard final : public IBusDevice {
     uint8_t cmd12_busy_bytes = 0;
     uint8_t sd_status_byte = 0x00;
     bool is_acmd = false;
+    bool is_sdhc = false;
 
     uint16_t current_crc = 0;
     uint16_t received_crc = 0;
 
     alignas(64) std::array<std::uint8_t, 512> data_buffer{};
 
-    mutable std::fstream imageFile;
-    std::unordered_map<std::string, std::filesystem::path> sfnToHostMap;
-    std::string currentPath;
-    std::vector<uint8_t> virtual_disk;
-    std::streamoff lastFileOffset = -1;
-    uint32_t total_blocks = 0;
+    SDBlockStorage storage;
     uint32_t rngState = 0x12345678U;
     uint8_t acmd41_attempts = 0;
     uint8_t acmd41_target_attempts = 0;
-    mutable bool lastWasWrite = false;
-    bool is_folder_mount = false;
-    bool allow_host_deletion = false;
-    bool is_modified = false;
-    bool is_read_only = false;
-    bool is_sdhc = false;
 
     void ResetSpiState() noexcept;
     uint32_t NextRandom() noexcept;
-    uint8_t CalculateCrc7(const std::array<std::uint8_t, 6>& buffer) const noexcept;
-    uint16_t CalculateCrc16(const std::array<std::uint8_t, 512>& buffer) const noexcept;
     bool CheckForStopCommand(uint8_t mosi);
     void ProcessCommand();
     bool PrepareBlockTransfer(uint32_t arg, State nextState, bool isMultiblock, bool isWrite);

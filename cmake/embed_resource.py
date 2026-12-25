@@ -9,34 +9,53 @@ import sys
 import zlib
 
 
-def embed_binary(input_file: str, var_name: str, output_header: str) -> None:
+def embed_binary(input_file: str, var_name: str, output_header: str, output_cpp: str) -> None:
     data = b""
     if os.path.exists(input_file):
         with open(input_file, "rb") as f:
             data = f.read()
     else:
-        print(f"Warning: {input_file} not found, generating empty vector.")
+        print(f"Warning: {input_file} not found, generating empty span.")
+
+    header_name = os.path.basename(output_header)
+    header = (
+        "#pragma once\n\n"
+        "#include <cstdint>\n"
+        "#include <span>\n\n"
+        f"std::span<const uint8_t> {var_name}() noexcept;\n"
+    )
 
     out = [
-        "#pragma once\n",
-        "#include <vector>\n",
-        "#include <cstdint>\n\n",
-        f"static const std::vector<uint8_t> {var_name} = {{\n",
+        f'#include "{header_name}"\n\n',
+        "#include <cstdint>\n",
+        "#include <span>\n\n",
     ]
 
-    chunk_size = 16
-    for i in range(0, len(data), chunk_size):
-        chunk = data[i : i + chunk_size]
-        hex_str = ", ".join(f"0x{b:02x}" for b in chunk)
-        out.append(f"    {hex_str},\n")
-
-    out.append("};\n")
+    if data:
+        out.append("static const uint8_t kData[] = {\n")
+        chunk_size = 16
+        for i in range(0, len(data), chunk_size):
+            chunk = data[i : i + chunk_size]
+            hex_str = ", ".join(f"0x{b:02x}" for b in chunk)
+            out.append(f"    {hex_str},\n")
+        out.append("};\n\n")
+        out.append(f"std::span<const uint8_t> {var_name}() noexcept {{\n")
+        out.append("    return kData;\n")
+        out.append("}\n")
+    else:
+        out.append(f"std::span<const uint8_t> {var_name}() noexcept {{\n")
+        out.append("    return {};\n")
+        out.append("}\n")
 
     os.makedirs(os.path.dirname(os.path.abspath(output_header)), exist_ok=True)
     with open(output_header, "w", encoding="utf-8") as f:
+        f.write(header)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_cpp)), exist_ok=True)
+    with open(output_cpp, "w", encoding="utf-8") as f:
         f.writelines(out)
 
-    print(f"Generated {output_header} with {len(data)} bytes.")
+    print(f"Generated {output_header} and {output_cpp} with {len(data)} bytes.")
 
 
 def embed_vfs(
@@ -44,6 +63,7 @@ def embed_vfs(
     linker_dir: str,
     libs_dir: str,
     output_header: str,
+    output_cpp: str,
     microdos_libs_dir: str | None = None,
 ) -> None:
     embed_dirs: list[tuple[str, str]] = [
@@ -70,37 +90,76 @@ def embed_vfs(
                 virtual_path = f"{virtual_prefix}/{rel_path}".replace("\\", "/")
                 files_to_process.append((full_path, virtual_path))
 
+    header_name = os.path.basename(output_header)
+    header = (
+        "#pragma once\n\n"
+        "#include <cstddef>\n"
+        "#include <cstdint>\n"
+        "#include <span>\n"
+        "#include <string_view>\n\n"
+        "struct EmbeddedVfsEntry {\n"
+        "    std::string_view path;\n"
+        "    const uint8_t* data;\n"
+        "    std::size_t compressedSize;\n"
+        "    std::size_t rawSize;\n"
+        "};\n\n"
+        "std::span<const EmbeddedVfsEntry> GetEmbeddedLlvmMosFiles() noexcept;\n"
+    )
+
     out = [
-        "#pragma once\n",
-        "#include <vector>\n",
-        "#include <string>\n",
-        "#include <map>\n",
-        "#include <cstdint>\n\n",
-        "static const std::map<std::string, std::vector<uint8_t>> embedded_llvm_mos_files = {\n",
+        f'#include "{header_name}"\n\n',
+        "#include <cstddef>\n",
+        "#include <cstdint>\n",
+        "#include <span>\n\n",
     ]
 
+    entries: list[tuple[str, str, int, int]] = []
     chunk_size = 32
+    idx = 0
     for full_path, vpath in files_to_process:
         try:
             with open(full_path, "rb") as f:
-                data = f.read()
+                raw_data = f.read()
         except OSError:
             continue
 
-        out.append(f'  {{"{vpath}", {{\n')
-        for i in range(0, len(data), chunk_size):
-            chunk = data[i : i + chunk_size]
-            hex_str = ", ".join(f"0x{b:02x}" for b in chunk)
-            out.append(f"    {hex_str},\n")
-        out.append("  }},\n")
+        if raw_data:
+            compressed = zlib.compress(raw_data, level=9)
+            arr_name = f"kVfsData_{idx}"
+            idx += 1
+            out.append(f"static const uint8_t {arr_name}[] = {{\n")
+            for i in range(0, len(compressed), chunk_size):
+                chunk = compressed[i : i + chunk_size]
+                hex_str = ", ".join(f"0x{b:02x}" for b in chunk)
+                out.append(f"    {hex_str},\n")
+            out.append("};\n\n")
+            entries.append((vpath, arr_name, len(compressed), len(raw_data)))
+        else:
+            entries.append((vpath, "nullptr", 0, 0))
 
-    out.append("};\n")
+    if entries:
+        out.append("static constexpr EmbeddedVfsEntry kVfsEntries[] = {\n")
+        for vpath, arr_name, comp_size, raw_size in entries:
+            escaped_path = vpath.replace("\\", "\\\\").replace('"', '\\"')
+            out.append(f'    {{"{escaped_path}", {arr_name}, {comp_size}, {raw_size}}},\n')
+        out.append("};\n\n")
+        out.append("std::span<const EmbeddedVfsEntry> GetEmbeddedLlvmMosFiles() noexcept {\n")
+        out.append("    return kVfsEntries;\n")
+        out.append("}\n")
+    else:
+        out.append("std::span<const EmbeddedVfsEntry> GetEmbeddedLlvmMosFiles() noexcept {\n")
+        out.append("    return {};\n")
+        out.append("}\n")
 
     os.makedirs(os.path.dirname(os.path.abspath(output_header)), exist_ok=True)
     with open(output_header, "w", encoding="utf-8") as f:
+        f.write(header)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_cpp)), exist_ok=True)
+    with open(output_cpp, "w", encoding="utf-8") as f:
         f.writelines(out)
 
-    print(f"Generated {output_header} with {len(files_to_process)} embedded files.")
+    print(f"Generated {output_header} and {output_cpp} with {len(entries)} embedded files.")
 
 
 def embed_shaders(vert_file: str, frag_file: str, output_header: str) -> None:
@@ -217,22 +276,28 @@ def embed_icon(input_png: str, output_header: str) -> None:
     with open(input_png, "rb") as f:
         png_bytes = f.read()
 
-    _, _, data = _decode_png_rgba(png_bytes)
+    width, height, data = _decode_png_rgba(png_bytes)
+    compressed = zlib.compress(data, level=9)
 
-    hex_array = ", ".join(f"0x{b:02x}" for b in data)
-    content = (
-        "#pragma once\n"
-        "#include <cstdint>\n\n"
-        "const uint8_t icon_pixels_bin[] = {\n"
-        f"    {hex_array}\n"
-        "};\n\n"
-        f"const uint32_t icon_pixels_bin_len = {len(data)};\n"
-    )
+    out = [
+        "#pragma once\n",
+        "#include <cstdint>\n\n",
+        f"inline constexpr uint32_t kIconWidth = {width};\n",
+        f"inline constexpr uint32_t kIconHeight = {height};\n",
+        f"inline constexpr uint32_t kIconRawSize = {len(data)};\n",
+        "inline constexpr uint8_t kIconCompressedData[] = {\n",
+    ]
+    chunk_size = 32
+    for i in range(0, len(compressed), chunk_size):
+        chunk = compressed[i : i + chunk_size]
+        hex_str = ", ".join(f"0x{b:02x}" for b in chunk)
+        out.append(f"    {hex_str},\n")
+    out.append("};\n")
 
     with open(output_header, "w", encoding="utf-8") as f:
-        f.write(content)
+        f.writelines(out)
 
-    print(f"Generated {output_header} ({len(data)} bytes)")
+    print(f"Generated {output_header} ({len(compressed)} compressed / {len(data)} raw bytes)")
 
 
 def embed_ico(input_png: str, output_ico: str) -> None:
@@ -311,30 +376,66 @@ def embed_ffmpeg_bundle(lib_specs: list[str], output_cpp: str) -> None:
     print(f"Generated {output_cpp} with {len(entries)} embedded FFmpeg libraries.")
 
 
+def _decode_imgui_base85(encoded: str) -> bytes:
+    if len(encoded) % 5 != 0:
+        sys.exit(f"Invalid ImGui Base85 length ({len(encoded)}), expected multiple of 5.")
+
+    def decode_byte(ch: str) -> int:
+        code = ord(ch)
+        val = code - 36 if code >= ord("\\") else code - 35
+        if not (0 <= val < 85):
+            sys.exit(f"Invalid ImGui Base85 character: {ch!r}")
+        return val
+
+    decoded = bytearray((len(encoded) // 5) * 4)
+    dst = 0
+    for src in range(0, len(encoded), 5):
+        tmp = (
+            decode_byte(encoded[src])
+            + 85
+            * (
+                decode_byte(encoded[src + 1])
+                + 85
+                * (
+                    decode_byte(encoded[src + 2])
+                    + 85 * (decode_byte(encoded[src + 3]) + 85 * decode_byte(encoded[src + 4]))
+                )
+            )
+        )
+        if tmp > 0xFFFFFFFF:
+            sys.exit(f"ImGui Base85 uint32 overflow at offset {src}.")
+        struct.pack_into("<I", decoded, dst, tmp)
+        dst += 4
+    return bytes(decoded)
+
+
 def embed_cascadia(input_file: str, output_file: str) -> None:
     with open(input_file, "r", encoding="utf-8") as f:
-        data = "".join(line.strip() for line in f)
+        encoded = "".join(line.strip() for line in f)
 
-    data = data.replace("??", r"?\?")
+    data = _decode_imgui_base85(encoded)
 
-    chunk_size = 140
+    chunk_size = 32
     out = [
         '#include "Frontend/GUI/Style/CascadiaMono.h"\n\n',
-        "static const char kCascadiaMonoCompressedBase85[] =\n",
+        "#include <cstdint>\n",
+        "#include <span>\n\n",
+        "static const uint8_t kCascadiaMonoCompressedTTF[] = {\n",
     ]
     for i in range(0, len(data), chunk_size):
         chunk = data[i : i + chunk_size]
-        out.append(f'    "{chunk}"\n')
-    out.append(";\n\n")
-    out.append("const char* GetCascadiaMonoCompressedBase85() noexcept {\n")
-    out.append("    return kCascadiaMonoCompressedBase85;\n")
+        hex_str = ", ".join(f"0x{b:02x}" for b in chunk)
+        out.append(f"    {hex_str},\n")
+    out.append("};\n\n")
+    out.append("std::span<const uint8_t> GetCascadiaMonoCompressedTTF() noexcept {\n")
+    out.append("    return kCascadiaMonoCompressedTTF;\n")
     out.append("}\n")
 
     os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
     with open(output_file, "w", encoding="utf-8") as f:
         f.writelines(out)
 
-    print(f"Generated {output_file} ({len(data)} base85 characters)")
+    print(f"Generated {output_file} ({len(data)} decoded bytes from {len(encoded)} base85 chars)")
 
 
 def embed_sid_wavetables(input_file: str, output_file: str) -> None:
@@ -427,6 +528,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Embed build resources into C++ headers.")
     parser.add_argument("--mode", required=True, choices=["binary", "vfs", "shaders", "icon", "ico", "cascadia", "sid_wavetables", "metainfo", "ffmpeg_bundle"])
     parser.add_argument("--output", required=True, help="Output header path")
+    parser.add_argument("--output-cpp", default=None, help="Output source path (binary / vfs modes)")
     parser.add_argument("--input", help="Input file path (binary / icon / ico modes)")
     parser.add_argument("--var", help="C++ variable name (binary mode)")
     parser.add_argument("--llvm-mos-root", default="", help="LLVM-MOS root directory (vfs mode)")
@@ -441,9 +543,11 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.mode == "binary":
-        embed_binary(args.input, args.var, args.output)
+        output_cpp = args.output_cpp or (os.path.splitext(args.output)[0] + ".cpp")
+        embed_binary(args.input, args.var, args.output, output_cpp)
     elif args.mode == "vfs":
-        embed_vfs(args.llvm_mos_root, args.linker_dir, args.libs_dir, args.output, args.microdos_libs_dir)
+        output_cpp = args.output_cpp or (os.path.splitext(args.output)[0] + ".cpp")
+        embed_vfs(args.llvm_mos_root, args.linker_dir, args.libs_dir, args.output, output_cpp, args.microdos_libs_dir)
     elif args.mode == "shaders":
         embed_shaders(args.vert, args.frag, args.output)
     elif args.mode == "icon":

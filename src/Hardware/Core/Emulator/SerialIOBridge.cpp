@@ -13,7 +13,7 @@ void SerialIOBridge::Clear() {
     head = 0;
     tail = 0;
     count = 0;
-    hasInput.store(false, std::memory_order_relaxed);
+    pendingFlags.fetch_and(static_cast<uint8_t>(~static_cast<unsigned>(kFlagHasInput)), std::memory_order_relaxed);
     baudDelay = 0;
 }
 
@@ -27,7 +27,7 @@ void SerialIOBridge::InjectKey(char key) {
         inputBuffer[tail] = key;
         tail = (tail + 1U) & (BUFFER_SIZE - 1U);
         ++count;
-        hasInput.store(true, std::memory_order_relaxed);
+        pendingFlags.fetch_or(kFlagHasInput, std::memory_order_relaxed);
     }
 }
 
@@ -56,13 +56,14 @@ void SerialIOBridge::InjectText(std::string_view text) {
     }
 
     if (count > 0) {
-        hasInput.store(true, std::memory_order_relaxed);
+        pendingFlags.fetch_or(kFlagHasInput, std::memory_order_relaxed);
     }
 }
 
 void SerialIOBridge::ProcessSerialInput(Hardware::ACIA& acia, int targetIps, std::atomic<bool>& pendingInterruptAny, Hardware::ESP8266* esp8266) {
-    const bool hasKeyInput = hasInput.load(std::memory_order_relaxed);
-    const bool hasEspInput = aciaEspBridge.load(std::memory_order_relaxed) && (esp8266 != nullptr) && esp8266->HasRxData();
+    const uint8_t flags = pendingFlags.load(std::memory_order_relaxed);
+    const bool hasKeyInput = (flags & kFlagHasInput) != 0U;
+    const bool hasEspInput = ((flags & kFlagEspBridge) != 0U) && (esp8266 != nullptr) && esp8266->HasRxData();
     if (!hasKeyInput && !hasEspInput) {
         return;
     }
@@ -82,7 +83,7 @@ void SerialIOBridge::ProcessSerialInput(Hardware::ACIA& acia, int targetIps, std
             gotByte = true;
         }
         if (count == 0) {
-            hasInput.store(false, std::memory_order_relaxed);
+            pendingFlags.fetch_and(static_cast<uint8_t>(~static_cast<unsigned>(kFlagHasInput)), std::memory_order_relaxed);
         }
     } else if (hasEspInput) {
         if (esp8266->TryPopRxByte(chr)) {
@@ -125,7 +126,7 @@ void SerialIOBridge::ProcessSerialInput(Hardware::ACIA& acia, int targetIps, std
 }
 
 void SerialIOBridge::ForwardOutputIfBridged(char c, Hardware::ESP8266& esp8266) {
-    if (!aciaEspBridge.load(std::memory_order_relaxed)) {
+    if (!IsACIAESPBridge()) {
         return;
     }
     esp8266.RecordTraffic(Hardware::TrafficDirection::TX, Hardware::TrafficChannel::ATCommand, -1,
@@ -165,7 +166,11 @@ bool SerialIOBridge::DeserializeBuffer(std::istream& inStream) {
     if (qSize > toRead) {
         inStream.ignore(static_cast<std::streamsize>(qSize - toRead));
     }
-    hasInput.store(count > 0, std::memory_order_relaxed);
+    if (count > 0) {
+        pendingFlags.fetch_or(kFlagHasInput, std::memory_order_relaxed);
+    } else {
+        pendingFlags.fetch_and(static_cast<uint8_t>(~static_cast<unsigned>(kFlagHasInput)), std::memory_order_relaxed);
+    }
     return static_cast<bool>(inStream);
 }
 

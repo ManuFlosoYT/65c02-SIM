@@ -11,10 +11,9 @@
 #include <span>
 #include <string>
 
-#ifndef TARGET_WASM
 #include "Hardware/Audio/AudioRecorder.h"
-#endif
 #include "Hardware/Audio/SIDResampler.h"
+#include "Hardware/Core/Seqlock.h"
 
 namespace Hardware {
 
@@ -48,31 +47,37 @@ class SIDAudioSink {
 
     void UpdateAudioState(bool soundEnabled, bool emulationPaused);
     void ClearAudioStream();
-    void ClearSampleBuffer() noexcept { sampleCount = 0; }
+    void ClearSampleBuffer() noexcept {
+        sampleCount = 0;
+        visualizerStagingCount = 0;
+    }
     void OnResumePlayback(bool soundEnabled);
 
     [[nodiscard]] int GetSampleRate() const { return sampleRate; }
 
    private:
     static constexpr size_t SAMPLE_BUFFER_CAPACITY = 512;
+    static constexpr size_t VISUALIZER_STAGING_CAPACITY = 64;
+
+    void FlushVisualizerStaging() noexcept;
 
     SDL_AudioStream* audioStream = nullptr;
     int sampleRate = 48000;
 
     std::array<int16_t, SAMPLE_BUFFER_CAPACITY> sampleBuffer{};
     uint16_t sampleCount = 0;
+    std::array<float, VISUALIZER_STAGING_CAPACITY> visualizerStaging{};
+    uint8_t visualizerStagingCount = 0;
 
     mutable std::mutex sinkControlMutex;
-#ifndef TARGET_WASM
     std::unique_ptr<AudioRecorder> recorder;
-#endif
     std::string pendingFilename;
     std::function<void(const int16_t*, int)> audioCallback;
     std::atomic<bool> hasRecorderFlag{false};
     std::atomic<bool> isRecordingFlag{false};
     std::atomic<bool> hasAudioCallbackFlag{false};
 
-    alignas(64) std::atomic<uint32_t> visualizerSeq{0};
+    Seqlock visualizerLock;
     mutable std::array<std::atomic<float>, AUDIO_SNAPSHOT_SIZE> visualizerBuffer{};
     std::atomic<size_t> visualizerWriteIndex{0};
 };

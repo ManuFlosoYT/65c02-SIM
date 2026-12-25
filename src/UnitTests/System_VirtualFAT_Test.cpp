@@ -1,4 +1,5 @@
 #include "Hardware/Storage/SDCard.h"
+#include "Hardware/Storage/VirtualFAT16Synchronizer.h"
 #include "Hardware/Storage/VirtualFATPlatform.h"
 #include <gtest/gtest.h>
 #include <array>
@@ -260,5 +261,42 @@ TEST(System_VirtualFAT_Test, RestrictedDeletion_WhenSentinelMissing) {
 
     sd.Unmount();
     std::filesystem::remove_all(tempDir);
+}
+
+TEST(System_VirtualFAT_Test, SparseDiskImageReadWriteZeroPagesAndDirtyTracking) {
+    Hardware::SparseDiskImage disk;
+    EXPECT_TRUE(disk.Empty());
+    EXPECT_EQ(disk.GetAllocatedPageCount(), 0U);
+    EXPECT_TRUE(disk.GetDirtyPages().none());
+
+    std::array<uint8_t, 512> zeros{};
+    std::array<uint8_t, 512> readBuf{};
+    readBuf.fill(0xAA);
+    disk.ReadSector(5, readBuf);
+    EXPECT_EQ(readBuf, zeros);
+
+    // Writing all zeros to an unallocated page must not allocate or dirty it
+    disk.WriteSector(5, zeros);
+    disk.WriteBytes(Hardware::SparseDiskImage::kPageSize * 2U, zeros);
+    EXPECT_EQ(disk.GetAllocatedPageCount(), 0U);
+    EXPECT_TRUE(disk.GetDirtyPages().none());
+
+    std::array<uint8_t, 512> data{};
+    data[0] = 0x55;
+    data[511] = 0xAA;
+    disk.WriteSector(9, data);
+    EXPECT_EQ(disk.GetAllocatedPageCount(), 1U);
+    EXPECT_TRUE(disk.GetDirtyPages().test(9U / Hardware::SparseDiskImage::kSectorsPerPage));
+
+    readBuf.fill(0);
+    disk.ReadSector(9, readBuf);
+    EXPECT_EQ(readBuf, data);
+
+    disk.ClearDirty();
+    EXPECT_TRUE(disk.GetDirtyPages().none());
+
+    disk.Clear();
+    EXPECT_TRUE(disk.Empty());
+    EXPECT_EQ(disk.GetAllocatedPageCount(), 0U);
 }
 

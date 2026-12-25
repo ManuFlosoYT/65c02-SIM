@@ -18,16 +18,28 @@ if(WIN32)
     target_sources(65c02_core PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Storage/VirtualFATPlatform_Win32.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Comm/ESP8266/ATPingPlatform_Win32.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Core/HardwarePlatform_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Core/Emulator/BinaryFileWatcher_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Audio/AudioRecorder_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Comm/ESP8266/ATHttpClient_Default.cpp"
     )
 elseif(EMSCRIPTEN)
     target_sources(65c02_core PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Storage/VirtualFATPlatform_Posix.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Comm/ESP8266/ATPingPlatform_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Core/HardwarePlatform_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Core/Emulator/BinaryFileWatcher_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Audio/AudioRecorder_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Comm/ESP8266/ATHttpClient_Wasm.cpp"
     )
 else()
     target_sources(65c02_core PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Storage/VirtualFATPlatform_Posix.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Comm/ESP8266/ATPingPlatform_Posix.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Core/HardwarePlatform_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Core/Emulator/BinaryFileWatcher_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Audio/AudioRecorder_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Hardware/Comm/ESP8266/ATHttpClient_Default.cpp"
     )
 endif()
 add_dependencies(65c02_core sid_wavetables)

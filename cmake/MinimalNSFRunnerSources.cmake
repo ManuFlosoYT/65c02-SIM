@@ -2,9 +2,15 @@ set(MINIMAL_NSF_RUNNER_SOURCES
     src/Hardware/Audio/NSFRunner_main.cpp
     src/Frontend/CliArgsParser.cpp
     src/Hardware/Audio/NSFRunner.cpp
+    src/Hardware/Audio/NSF/NSFImageParser.cpp
+    src/Hardware/Audio/NSF/SimulatedNESAPU.cpp
+    src/Hardware/Audio/NSF/NSFBusDevice.cpp
+    src/Hardware/Audio/NSF/NSFLoopDetector.cpp
+    src/Hardware/Audio/NSF/NSFTraceWriter.cpp
     src/Hardware/CPU/CPU.cpp
     src/Hardware/CPU/Instructions/ControlFlow.cpp
     src/Hardware/Core/Bus.cpp
+    src/Hardware/Core/BusAddressMapper.cpp
     src/Hardware/Core/BusTelemetry.cpp
     src/Hardware/Core/SubroutineProfiler.cpp
     src/Hardware/Core/PageCrossTracker.cpp

@@ -207,39 +207,44 @@ void NetworkSnifferPanel::Draw(DebuggerContext& ctx) {
             ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 55.0F);
             ImGui::TableHeadersRow();
 
-            for (size_t idx : cachedFilteredIndices_) {
-                const auto& pkt = packets[idx];
-                ImGui::TableNextRow();
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(cachedFilteredIndices_.size()));
+            while (clipper.Step()) {
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                    const size_t idx = cachedFilteredIndices_[static_cast<size_t>(row)];
+                    const auto& pkt = packets[idx];
+                    ImGui::TableNextRow();
 
-                ImGui::TableNextColumn();
-                const std::string idStr = std::format("{}", idx + 1);
-                const bool isSelected = (selectedPacketIndex_ == static_cast<int>(idx));
-                if (ImGui::Selectable(idStr.c_str(), isSelected,
-                                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
-                    selectedPacketIndex_ = static_cast<int>(idx);
+                    ImGui::TableNextColumn();
+                    const std::string idStr = std::format("{}", idx + 1);
+                    const bool isSelected = (selectedPacketIndex_ == static_cast<int>(idx));
+                    if (ImGui::Selectable(idStr.c_str(), isSelected,
+                                          ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+                        selectedPacketIndex_ = static_cast<int>(idx);
+                    }
+
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%llu", static_cast<unsigned long long>(pkt.timestampMs % 1000000));
+
+                    ImGui::TableNextColumn();
+                    DrawDirectionBadge(pkt.direction);
+
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(ChannelToString(pkt.channel));
+
+                    ImGui::TableNextColumn();
+                    if (pkt.linkId >= 0) {
+                        ImGui::Text("%d", pkt.linkId);
+                    } else {
+                        ImGui::TextDisabled("-");
+                    }
+
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(pkt.tag.c_str());
+
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%zu B", pkt.payload.size());
                 }
-
-                ImGui::TableNextColumn();
-                ImGui::Text("%llu", static_cast<unsigned long long>(pkt.timestampMs % 1000000));
-
-                ImGui::TableNextColumn();
-                DrawDirectionBadge(pkt.direction);
-
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(ChannelToString(pkt.channel));
-
-                ImGui::TableNextColumn();
-                if (pkt.linkId >= 0) {
-                    ImGui::Text("%d", pkt.linkId);
-                } else {
-                    ImGui::TextDisabled("-");
-                }
-
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(pkt.tag.c_str());
-
-                ImGui::TableNextColumn();
-                ImGui::Text("%zu B", pkt.payload.size());
             }
 
             if (autoScroll_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) {
@@ -279,8 +284,12 @@ void NetworkSnifferPanel::Draw(DebuggerContext& ctx) {
                     } else {
                         RefreshHexDump(selectedPacketIndex_, sel.payload);
                         ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
-                        for (const auto& line : cachedHexLines_) {
-                            ImGui::TextUnformatted(line.c_str());
+                        ImGuiListClipper hexClipper;
+                        hexClipper.Begin(static_cast<int>(cachedHexLines_.size()));
+                        while (hexClipper.Step()) {
+                            for (int row = hexClipper.DisplayStart; row < hexClipper.DisplayEnd; ++row) {
+                                ImGui::TextUnformatted(cachedHexLines_[static_cast<size_t>(row)].c_str());
+                            }
                         }
                         ImGui::PopStyleColor();
                     }

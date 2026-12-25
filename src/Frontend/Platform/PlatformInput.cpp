@@ -7,7 +7,7 @@
 namespace Frontend::Platform {
 
 void StartTextInput() noexcept {
-    if (SDL_Window* win = SDL_GetKeyboardFocus(); win != nullptr) {
+    if (SDL_Window* win = SDL_GetKeyboardFocus(); win != nullptr && !SDL_TextInputActive(win)) {
         SDL_StartTextInput(win);
     }
 }

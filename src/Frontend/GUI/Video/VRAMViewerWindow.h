@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "Frontend/Control/CRTParams.h"
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
 
 namespace Backend {
@@ -45,6 +46,13 @@ private:
     Backend::IEmulatorBackend* latestBackend_ = nullptr;
     bool rasterBeamEnabled_ = false;
     bool anyCrtFilters_ = false;
+    Control::CRTParams lastCrtParams_{};
+    bool hasLastCrtParams_ = false;
+    int lastCrtW_ = 0;
+    int lastCrtH_ = 0;
+    int phosphorCooldownFrames_ = 0;
+    int targetCrtW_ = 800;
+    int targetCrtH_ = 600;
 
     int selectedPixelX_ = -1;
     int selectedPixelY_ = -1;

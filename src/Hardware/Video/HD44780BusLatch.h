@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "Hardware/Core/ISerializable.h"
+
 namespace Hardware {
 
 using Byte = uint8_t;
@@ -67,6 +69,27 @@ struct HD44780BusLatch {
         }
 
         return {};
+    }
+
+    bool SaveState(std::ostream& out) const {
+        ISerializable::Serialize(out, last_portb);
+        ISerializable::Serialize(out, four_bit_mode);
+        ISerializable::Serialize(out, waiting_low_nibble);
+        ISerializable::Serialize(out, current_high_nibble);
+        ISerializable::Serialize(out, last_portb);  // Legacy duplicate byte preserves savestate layout
+        ISerializable::Serialize(out, is_init);
+        return out.good();
+    }
+
+    bool LoadState(std::istream& inputStream) {
+        Byte portbDataDiscard = 0;
+        ISerializable::Deserialize(inputStream, portbDataDiscard);
+        ISerializable::Deserialize(inputStream, four_bit_mode);
+        ISerializable::Deserialize(inputStream, waiting_low_nibble);
+        ISerializable::Deserialize(inputStream, current_high_nibble);
+        ISerializable::Deserialize(inputStream, last_portb);
+        ISerializable::Deserialize(inputStream, is_init);
+        return inputStream.good();
     }
 };
 

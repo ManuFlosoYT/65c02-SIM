@@ -5,6 +5,8 @@
 #include <bit>
 #include <cstdint>
 
+#include "Hardware/Core/ISerializable.h"
+
 namespace Hardware {
 
 enum class PS2LinkState : uint8_t {
@@ -282,6 +284,51 @@ struct PS2MouseController {
     [[nodiscard]] constexpr uint8_t GetLastRxByte() const noexcept { return lastRxByte; }
     [[nodiscard]] constexpr uint8_t GetLastHostTxByte() const noexcept { return lastHostTxByte; }
     [[nodiscard]] constexpr uint8_t GetPacketIndex() const noexcept { return packetIndex; }
+
+    bool SaveState(std::ostream& out) const {
+        ISerializable::Serialize(out, fpgaClkOut);
+        ISerializable::Serialize(out, fpgaDataOut);
+        ISerializable::Serialize(out, mouseClkOut);
+        ISerializable::Serialize(out, mouseDataOut);
+        ISerializable::Serialize(out, prevPs2Clk);
+        auto linkStateVal = static_cast<uint8_t>(linkState);
+        ISerializable::Serialize(out, linkStateVal);
+        ISerializable::Serialize(out, stateCounter);
+        ISerializable::Serialize(out, shiftReg);
+        ISerializable::Serialize(out, bitIndex);
+        ISerializable::Serialize(out, lastRxByte);
+        ISerializable::Serialize(out, lastHostTxByte);
+        ISerializable::Serialize(out, packet);
+        ISerializable::Serialize(out, packetIndex);
+        ISerializable::Serialize(out, posX);
+        ISerializable::Serialize(out, posY);
+        ISerializable::Serialize(out, buttons);
+        ISerializable::Serialize(out, mouseDirtyFlag);
+        return out.good();
+    }
+
+    bool LoadState(std::istream& inputStream) {
+        ISerializable::Deserialize(inputStream, fpgaClkOut);
+        ISerializable::Deserialize(inputStream, fpgaDataOut);
+        ISerializable::Deserialize(inputStream, mouseClkOut);
+        ISerializable::Deserialize(inputStream, mouseDataOut);
+        ISerializable::Deserialize(inputStream, prevPs2Clk);
+        uint8_t linkStateVal = 0U;
+        ISerializable::Deserialize(inputStream, linkStateVal);
+        linkState = static_cast<PS2LinkState>(linkStateVal);
+        ISerializable::Deserialize(inputStream, stateCounter);
+        ISerializable::Deserialize(inputStream, shiftReg);
+        ISerializable::Deserialize(inputStream, bitIndex);
+        ISerializable::Deserialize(inputStream, lastRxByte);
+        ISerializable::Deserialize(inputStream, lastHostTxByte);
+        ISerializable::Deserialize(inputStream, packet);
+        ISerializable::Deserialize(inputStream, packetIndex);
+        ISerializable::Deserialize(inputStream, posX);
+        ISerializable::Deserialize(inputStream, posY);
+        ISerializable::Deserialize(inputStream, buttons);
+        ISerializable::Deserialize(inputStream, mouseDirtyFlag);
+        return inputStream.good();
+    }
 };
 
 }  // namespace Hardware

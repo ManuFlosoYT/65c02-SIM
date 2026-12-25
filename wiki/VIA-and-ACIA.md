@@ -2,10 +2,12 @@
 
 **Source Files:**
 - VIA Core: [`src/Hardware/Comm/VIA.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIA.h) / [`src/Hardware/Comm/VIA.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIA.cpp)
+- VIA Control Lines: [`src/Hardware/Comm/VIAControlLines.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIAControlLines.h)
 - VIA Timers: [`src/Hardware/Comm/VIATimer1.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIATimer1.h), [`src/Hardware/Comm/VIATimer2.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIATimer2.h)
 - VIA Shift Register: [`src/Hardware/Comm/VIAShiftRegister.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIAShiftRegister.h)
 - ACIA Core: [`src/Hardware/Comm/ACIA.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ACIA.h) / [`src/Hardware/Comm/ACIA.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ACIA.cpp)
 - ACIA Framing & Timing: [`src/Hardware/Comm/ACIAFrameConfig.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/ACIAFrameConfig.h)
+- Memory Map Constants: [`src/Hardware/Core/MemoryMap.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/MemoryMap.h) (decoupled from `Bus.h`)
 - Test Suites: [`src/UnitTests/VIA_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/VIA_Test.cpp), [`src/UnitTests/ACIA_Test.cpp`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/ACIA_Test.cpp)
 
 ---
@@ -117,11 +119,12 @@ Bit:    7       6       5       4       3       2       1       0
 1. **Timer 1 (`VIATimer1`):** A 16-bit down-counter with automatic latch reload. In continuous mode (`ACR[6] = 1`), underflowing from `0x0000` to `0xFFFF` reloads `t1l` on the next clock cycle without CPU intervention. If `ACR[7] = 1`, line PB7 toggles on every underflow, generating high-precision hardware square waves.
 2. **Timer 2 (`VIATimer2`):** In timed mode, acts as a one-shot countdown timer. In pulse-counting mode (`ACR[5] = 1`), clock ticks are ignored and the counter decrements only when `via.SetInputB()` detects a falling edge on bit 6 (`PB6`).
 3. **Shift Register (`VIAShiftRegister`):** Shifts 8 bits on pin **CB2**, clocked internally by Timer 2 or $\Phi_2$, or externally via clock pulses on **CB1**. When all 8 bits have shifted, bit 2 of `IFR` is asserted.
+4. **Control Lines (`VIAControlLines`):** [`VIAControlLines.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIAControlLines.h) encapsulates `CA1`/`CA2`/`CB1`/`CB2` input/output state, `PCR` edge/handshake transitions (`OnCA1`, `OnCA2`, `OnCB1`, `OnCB2`, `OnPortARead`/`Write`, `OnPortBRead`/`Write`, `ApplyPCR`), returning compact `EdgeResult` and `AccessResult` values. Both `VIA` and `ACIA` dispatch register offsets via private `enum class Register : Byte` definitions and depend only on `IBusDevice.h` / `MemoryMap.h` (fully decoupled from `Bus.h`).
 
 To minimize per-cycle bus and clocking overhead:
 - **Single Cache-Line Hot Packing:** `timer1`, `timer2`, `shiftRegister`, `anyActive`, `slowFlags`, `t2Step`, and scalar port/control registers are packed into Cache Line 0 ahead of `port_b_callback` (with unused Port A/control/IRQ `std::function` callbacks removed).
-- **Consolidated `slowFlags` & Cached `t2Step`:** Handshake pulse states and shift-register activity are folded into a single `slowFlags` byte (`SLOW_CA2_PULSE`, `SLOW_CB1_PULSE`, `SLOW_CB2_PULSE`, `SLOW_SR_ACTIVE`), while `t2Step` (`1` in timed mode, `0` in pulse-counting mode) lets `Clock()` decrement `timer2.t2c` branchlessly without inspecting `ACR` every cycle.
-- **Fast-Advance `Clock(uint32_t cycles)` & Inline `UpdateIRQ()`:** When `!anyActive`, `Clock(uint32_t)` advances both 16-bit counters in $O(1)$ without looping; when timers are active and `slowFlags == 0`, it jumps directly to the next `t1c`/`t2c` underflow event rather than stepping cycle by cycle. `UpdateIRQ()` is inlined in [`VIA.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIA.h) to update `IFR[7]` without function-call overhead.
+- **Consolidated `slowFlags` & Cached `t2Step`:** Handshake pulse states and shift-register activity are folded into a single `slowFlags` byte (`SLOW_CA2_PULSE`, `SLOW_CB1_PULSE`, `SLOW_CB2_PULSE`, `SLOW_SR_ACTIVE`), while `t2Step` (`1` in timed mode, `0` in pulse-counting mode) lets `Clock()` decrement `timer2.t2c` branchlessly without inspecting `ACR` every cycle. `SLOW_SR_ACTIVE` is set only for $\Phi_2$ shift modes (2 and 6); Timer 2-driven shift modes (1, 4, and 5) are clocked directly on Timer 2 underflow.
+- **Lazy Cycle Accumulation & Fast-Advance `Clock(uint32_t cycles)`:** `VIA` accumulates elapsed ticks lazily in `pendingCycles` until reaching `cyclesUntilEvent` (queryable via `GetSafeSkipCycles()`), flushing cleanly on MMIO accesses and supporting non-mutating `ReadDirect()` and `SaveState() const`. When `!anyActive`, `Clock(uint32_t)` advances both 16-bit counters in $O(1)$ without looping; when timers are active and `slowFlags == 0`, it jumps directly to the next `t1c`/`t2c` underflow event rather than stepping cycle by cycle. `UpdateIRQ()` is inlined in [`VIA.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIA.h) to update `IFR[7]` without function-call overhead.
 
 ---
 
@@ -217,9 +220,10 @@ $$\text{shiftRegisterTicks} = \frac{\text{Instructions Per Second (IPS)} \times 
 The byte is held in the internal shift register until the delay expires, at which point `outputCallback` delivers the character to the GUI **Console Window**, accurately matching real UART transmission speed!
 
 To avoid per-cycle and per-byte division overhead in the emulation loop:
-- **Cached `active` Idle Fast Path:** Hot timing/status scalars (`shiftRegisterTicks`, `cachedFrameTicks`, `cachedIps`, `active`, `isShifting`, `echoPending`, and registers) are packed in Cache Line 0 before `outputCallback`. `Clock()` checks `!active` (`isShifting || echoPending || txPending`) and returns immediately when the transmitter is idle.
+- **Cached `active` Idle Fast Path & `GetSafeSkipCycles()`:** Hot timing/status scalars (`shiftRegisterTicks`, `cachedFrameTicks`, `cachedIps`, `active`, `isShifting`, `echoPending`, and registers) are packed in Cache Line 0 before `outputCallback`. `Clock()` checks `!active` (`isShifting || echoPending || txPending`) and returns immediately when the transmitter is idle; `ACIA::GetSafeSkipCycles()` reports safe bulk-skip distance to the scheduler, maintaining the invariant `!isShifting => shiftRegisterTicks = 0`.
 - **Cached `cachedFrameTicks`:** `ClockSlow()` caches the 64-bit `(ips * GetFrameBits()) / baud` result in `cachedFrameTicks` (keyed by `cachedIps`), invalidating it only on `ACIA_STATUS` reset, `ACIA_CMD` / `ACIA_CTRL` writes, `LoadState()`, or IPS changes.
 - **Batched `Clock(uint32_t cycles, int ips)`:** Multi-cycle CPU steps subtract `cycles` directly from `shiftRegisterTicks` when `cycles < shiftRegisterTicks`, eliminating cycle-by-cycle countdown loops during active serial transfers.
+- **Typed `Register` Enum & `Bus.h` Decoupling:** `ACIA::Read()` / `ReadDirect()` / `Write()` dispatch on `enum class Register : Byte { Data, Status, Cmd, Ctrl }`, and `ACIA` includes only `IBusDevice.h` / `ACIAFrameConfig.h` with zero dependency on `Bus.h`.
 
 ### 3.6 Host Serial Bridge Subsystem (`SerialIOBridge`)
 

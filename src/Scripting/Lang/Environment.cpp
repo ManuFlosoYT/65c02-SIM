@@ -2,13 +2,9 @@
 
 namespace System::Hardware::Scripting::Lang {
 
-Environment::Environment(std::shared_ptr<Environment> enclosing)
-    : enclosingShared(std::move(enclosing)), enclosing(enclosingShared.get()) {}
+Environment::Environment(Environment* enclosing) noexcept : enclosing(enclosing) {}
 
-Environment::Environment(Environment* enclosing) : enclosing(enclosing) {}
-
-void Environment::reset(Environment* newEnclosing) {
-    enclosingShared.reset();
+void Environment::reset(Environment* newEnclosing) noexcept {
     enclosing = newEnclosing;
     values.clear();
 }
@@ -23,7 +19,7 @@ void Environment::define(std::string_view name, Value value) {
     values.emplace_back(std::string(name), std::move(value));
 }
 
-Value Environment::get(const Token& name) {
+Value Environment::get(const Token& name) const {
     for (const auto& [k, v] : values) {
         if (k == name.lexeme) {
             return v;

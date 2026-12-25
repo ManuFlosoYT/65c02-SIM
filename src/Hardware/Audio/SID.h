@@ -70,12 +70,20 @@ class SID final : public IBusDevice {
             return;
         }
         const uint64_t rate = cpuClockRateInt.load(std::memory_order_relaxed);
+        if (rate == static_cast<uint64_t>(SID_NATIVE_RATE)) [[likely]] {
+            ClockBatch(1U);
+            return;
+        }
         uint64_t acc = sidCycleAccumulator + static_cast<uint64_t>(SID_NATIVE_RATE);
+        uint32_t ticks = 0U;
         while (acc >= rate) {
             acc -= rate;
-            ClockSlow();
+            ++ticks;
         }
         sidCycleAccumulator = acc;
+        if (ticks != 0U) {
+            ClockBatch(ticks);
+        }
     }
 
     void Clock(uint32_t cycles) {
@@ -83,12 +91,20 @@ class SID final : public IBusDevice {
             return;
         }
         const uint64_t rate = cpuClockRateInt.load(std::memory_order_relaxed);
+        if (rate == static_cast<uint64_t>(SID_NATIVE_RATE)) [[likely]] {
+            ClockBatch(cycles);
+            return;
+        }
         uint64_t acc = sidCycleAccumulator + (static_cast<uint64_t>(SID_NATIVE_RATE) * cycles);
-        while (acc >= rate) {
-            acc -= rate;
-            ClockSlow();
+        uint32_t ticks = 0U;
+        if (acc >= rate) {
+            ticks = static_cast<uint32_t>(acc / rate);
+            acc %= rate;
         }
         sidCycleAccumulator = acc;
+        if (ticks != 0U) {
+            ClockBatch(ticks);
+        }
     }
 
     [[nodiscard]] bool IsDormant() const { return isDormant.load(std::memory_order_relaxed); }
@@ -119,37 +135,40 @@ class SID final : public IBusDevice {
         Byte data = 0;
     };
 
-    // Hot CL 0 scalars
+    static constexpr uint8_t CTRL_UI_WRITE = 1U << 0U;
+    static constexpr uint8_t CTRL_RESAMPLER_CLEAR = 1U << 1U;
+    static constexpr uint8_t CTRL_MODEL_SYNC = 1U << 2U;
+    static constexpr uint8_t CTRL_DORMANT_CHECK = 1U << 3U;
+
+    // Hot CL 0 scalars (vptr + hot fields <= 64 B)
     uint64_t clockCounter = 0;
     uint64_t sidCycleAccumulator = 0;
     uint64_t nextTrackerFrameClock = 16666;
-    uint64_t dormantClockAnchor = 0;
     std::atomic<uint64_t> cpuClockRateInt{1000000};
-    std::atomic<uint64_t> trackerFramePeriod{16666};
-    std::atomic<uint64_t> twoFramesClocks{33333};
     std::atomic<bool> isDormant{true};
     std::atomic<bool> soundEnabled{false};
     std::atomic<bool> emulationPaused{true};
     std::atomic<SIDModel> model{SIDModel::MOS8580};
     std::atomic<bool> profilingEnabled{false};
     std::atomic<uint8_t> effectiveVoiceMask{0x07};
+    std::atomic<uint8_t> pendingControlFlags{0};
+    uint8_t gateDirtyMask = 0;
     std::uint8_t volumeRegister{0};
     std::uint8_t filterFiltMask{0};
-
-    // Hot CL 1+ synthesis state
-    std::uint8_t filterMode = 0;
+    std::uint8_t filterMode{0};
     uint8_t voice3OscOutput = 0;
     uint8_t voice3EnvOutput = 0;
-    std::atomic<bool> pendingResamplerClear{false};
-    std::atomic<bool> pendingDormantCheck{false};
-    std::atomic<bool> pendingModelSync{false};
 
+    // Hot CL 1+ synthesis state
     std::array<Oscillator, MAX_SID_VOICES> voices{};
     SIDFilter filter;
     SIDResampler resampler;
 
     // Cold section isolated from 1 MHz synthesis cache lines
-    alignas(64) std::array<std::uint8_t, 0x20> registers{};
+    alignas(64) uint64_t dormantClockAnchor = 0;
+    std::atomic<uint64_t> trackerFramePeriod{16666};
+    std::atomic<uint64_t> twoFramesClocks{33333};
+    std::array<std::uint8_t, 0x20> registers{};
     std::array<ADSRBugMonitor, MAX_SID_VOICES> adsrBugMonitors{};
     SPSCQueue<UIWriteCommand, 64> uiWriteQueue;
     std::atomic<uint8_t> voiceMuteMask{0};
@@ -159,17 +178,17 @@ class SID final : public IBusDevice {
     mutable std::mutex sidMutex;
     SIDProfilingStats profilingStats;
 
-    template <bool Profiled>
-    void ClockInternal();
+    void ClockBatch(uint32_t sidTicks);
     template <bool Profiled, SIDModel Model>
-    void ClockModel();
+    void ClockBatchImpl(uint32_t sidTicks);
+    template <bool Profiled, SIDModel Model>
+    void ClockModel(bool sndEnabled, uint8_t voiceMask, uint8_t filtMask, uint8_t fMode);
+    void ProcessPendingControlFlags() noexcept;
     void ProcessPendingUIWrites() noexcept;
     void UpdateEffectiveVoiceMask() noexcept;
     void UpdateAudioState();
-    void ClockSlow();
     void UpdateDormantState();
     void SyncDormantEnvelopes();
-    void ClockProfiled();
     void UpdateFilterCoefficients();
     void FlushAvailableOutput();
 };

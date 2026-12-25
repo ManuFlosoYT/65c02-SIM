@@ -1,8 +1,8 @@
-#ifndef TARGET_WASM
 #include "Hardware/Audio/AudioRecorder.h"
 #include "Hardware/Core/Logger.h"
 
 #include <algorithm>
+#include <bit>
 #include <iostream>
 #include <span>
 
@@ -65,24 +65,27 @@ bool AudioRecorder::Start(const std::string& filename, int sampleRate) {
     header.blockAlign = align;
     header.bitsPerSample = bits;
 
-    outFile.write(reinterpret_cast<const char*>(&header), sizeof(header));
+    outFile.write(std::bit_cast<const char*>(&header), sizeof(header));
     if (!outFile) {
         outFile.close();
         return false;
     }
 
-    running = true;
+    writeIdx.store(0U, std::memory_order_relaxed);
+    readIdx.store(0U, std::memory_order_relaxed);
+    consumerWaiting.store(false, std::memory_order_relaxed);
+    running.store(true, std::memory_order_release);
     worker = std::thread(&AudioRecorder::WorkerThread, this);
     return true;
 }
 
 void AudioRecorder::Stop() {
-    if (!running) {
+    if (!running.load(std::memory_order_relaxed)) {
         return;
     }
 
-    running = false;
-    wakeUpCount.fetch_add(1, std::memory_order_release);
+    running.store(false, std::memory_order_release);
+    wakeUpCount.fetch_add(1U, std::memory_order_seq_cst);
     wakeUpCount.notify_all();
 
     if (worker.joinable()) {
@@ -92,15 +95,15 @@ void AudioRecorder::Stop() {
     if (outFile.is_open()) {
         const uint32_t fileSize = totalDataBytes + 36;
         outFile.seekp(4);
-        outFile.write(reinterpret_cast<const char*>(&fileSize), sizeof(fileSize));
+        outFile.write(std::bit_cast<const char*>(&fileSize), sizeof(fileSize));
         outFile.seekp(40);
-        outFile.write(reinterpret_cast<const char*>(&totalDataBytes), sizeof(totalDataBytes));
+        outFile.write(std::bit_cast<const char*>(&totalDataBytes), sizeof(totalDataBytes));
         outFile.close();
     }
 
-    AudioChunk chunk;
-    while (audioQueue.pop(chunk)) {
-    }
+    writeIdx.store(0U, std::memory_order_relaxed);
+    readIdx.store(0U, std::memory_order_relaxed);
+    consumerWaiting.store(false, std::memory_order_relaxed);
 }
 
 void AudioRecorder::PushAudio(std::span<const int16_t> samples) {
@@ -111,41 +114,54 @@ void AudioRecorder::PushAudio(std::span<const int16_t> samples) {
     bool pushedAny = false;
     size_t offset = 0;
     while (offset < samples.size()) {
-        AudioChunk chunk;
+        const size_t w = writeIdx.load(std::memory_order_relaxed);
+        const size_t nextW = (w + 1U) & (QUEUE_CAPACITY - 1U);
+        if (nextW == readIdx.load(std::memory_order_acquire)) [[unlikely]] {
+            break;
+        }
+        AudioChunk& chunk = audioQueue[w];
         const size_t n = std::min(samples.size() - offset, AudioChunk::CAPACITY);
         std::copy_n(samples.data() + offset, n, chunk.data.data());
         chunk.count = static_cast<uint16_t>(n);
-        if (!audioQueue.push(chunk)) {
-            break;
-        }
+        writeIdx.store(nextW, std::memory_order_release);
         pushedAny = true;
         offset += n;
     }
     if (pushedAny) {
-        wakeUpCount.fetch_add(1, std::memory_order_seq_cst);
-        wakeUpCount.notify_one();
+        wakeUpCount.fetch_add(1U, std::memory_order_seq_cst);
+        if (consumerWaiting.load(std::memory_order_seq_cst)) {
+            wakeUpCount.notify_one();
+        }
     }
 }
 
 void AudioRecorder::WorkerThread() {
-    AudioChunk chunk;
     for (;;) {
-        const uint32_t val = wakeUpCount.load(std::memory_order_seq_cst);
-        if (audioQueue.pop(chunk)) {
-            if (chunk.count > 0 && outFile.is_open()) {
+        const size_t r = readIdx.load(std::memory_order_relaxed);
+        const size_t w = writeIdx.load(std::memory_order_acquire);
+        if (r != w) {
+            const AudioChunk& chunk = audioQueue[r & (QUEUE_CAPACITY - 1U)];
+            if (chunk.count > 0U && outFile.is_open()) {
                 const auto bytes = static_cast<std::streamsize>(chunk.count * sizeof(int16_t));
-                outFile.write(reinterpret_cast<const char*>(chunk.data.data()), bytes);
+                outFile.write(std::bit_cast<const char*>(chunk.data.data()), bytes);
                 totalDataBytes += static_cast<uint32_t>(bytes);
             }
+            readIdx.store((r + 1U) & (QUEUE_CAPACITY - 1U), std::memory_order_release);
             continue;
         }
         if (!running.load(std::memory_order_acquire)) {
             break;
         }
+        const uint32_t val = wakeUpCount.load(std::memory_order_seq_cst);
+        consumerWaiting.store(true, std::memory_order_seq_cst);
+        if (readIdx.load(std::memory_order_relaxed) != writeIdx.load(std::memory_order_acquire) ||
+            !running.load(std::memory_order_acquire)) {
+            consumerWaiting.store(false, std::memory_order_relaxed);
+            continue;
+        }
         wakeUpCount.wait(val, std::memory_order_acquire);
+        consumerWaiting.store(false, std::memory_order_relaxed);
     }
 }
 
 }  // namespace Hardware
-#endif
-

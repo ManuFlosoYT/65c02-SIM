@@ -4,9 +4,11 @@
 #include <atomic>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <span>
 
 #include "Hardware/Core/IBusDevice.h"
+#include "Hardware/Core/TripleBuffer.h"
 #include "Hardware/Video/RasterTimingGenerator.h"
 
 namespace Hardware {
@@ -51,7 +53,7 @@ class GPU : public IBusDevice {
 
     void PublishFrameIfDirty() noexcept;
     [[nodiscard]] const VRAMBuffer& AcquireLatestFrame() const noexcept;
-    [[nodiscard]] uint32_t GetVRAMVersion() const noexcept { return vramVersion.load(std::memory_order_acquire); }
+    [[nodiscard]] uint32_t GetVRAMVersion() const noexcept { return frameBuffer ? frameBuffer->GetVersion() : 1U; }
     [[nodiscard]] BeamSnapshot GetBeamSnapshot() const noexcept;
 
     [[nodiscard]] bool ConsumeVRAMDirty() const noexcept;
@@ -75,19 +77,12 @@ class GPU : public IBusDevice {
 
     RasterTimingGenerator rasterTiming;
     mutable bool vramDirtyLocal = true;
-
-    alignas(64) mutable std::atomic<uint8_t> readySlot{1};
-    std::atomic<uint32_t> vramVersion{1};
-    std::atomic<uint32_t> beamSnapshot{0};
-
-    alignas(64) uint8_t backSlot = 2;
-
-    alignas(64) mutable uint8_t frontSlot = 0;
-    mutable uint32_t lastAcquiredVersion = 0;
     mutable uint32_t lastConsumedVersion = 0;
 
+    alignas(64) std::atomic<uint32_t> beamSnapshot{0};
+
     alignas(64) VRAMBuffer vram{};
-    alignas(64) mutable std::array<VRAMBuffer, 3> tripleBuffers{};
+    std::unique_ptr<TripleBuffer<VRAMBuffer>> frameBuffer;
 };
 
 }  // namespace Hardware

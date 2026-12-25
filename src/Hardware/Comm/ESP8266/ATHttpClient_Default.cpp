@@ -1,25 +1,23 @@
 #include "Hardware/Comm/ESP8266/ATHttpClient.h"
-#include "Hardware/Comm/ESP8266/ESP8266.h"
+#include "Hardware/Comm/ESP8266/ATSocketManager.h"
+#include "Hardware/Comm/ESP8266/IESPModemSink.h"
 
 #include <algorithm>
 #include <chrono>
 #include <sstream>
 #include <thread>
 
-#ifndef TARGET_WASM
 #include <httplib.h>
-#endif
 
 namespace Hardware {
 
-ATHttpClient::ATHttpClient(ESP8266& espRef) : esp(espRef) {}
+ATHttpClient::ATHttpClient(IESPModemSink& espRef) : esp(espRef) {}
 
 ATHttpClient::~ATHttpClient() {
     Reset();
 }
 
 void ATHttpClient::Reset() {
-#ifndef TARGET_WASM
     cancelRequested.store(true, std::memory_order_release);
     if (httpClientThread.joinable()) {
         httpClientThread.join();
@@ -28,10 +26,12 @@ void ATHttpClient::Reset() {
         httpsThread.join();
     }
     cancelRequested.store(false, std::memory_order_release);
-#endif
 }
 
-#ifndef TARGET_WASM
+bool ATHttpClient::SupportsTLS() noexcept {
+    return true;
+}
+
 bool ATHttpClient::ParseUrlComponents(const std::string& url, std::string& scheme, std::string& host, int& port,
                                       std::string& path) {
     size_t schemeEnd = url.find("://");
@@ -159,11 +159,25 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
         }
 
         if (res) {
-            std::string responseData = "HTTP/1.1 " + std::to_string(res->status) + " " + res->reason + "\r\n";
+            size_t estSize = 32U + res->reason.size() + res->body.size();
             for (const auto& [k, v] : res->headers) {
-                responseData += k + ": " + v + "\r\n";
+                estSize += k.size() + v.size() + 4U;
             }
-            responseData += "\r\n" + res->body;
+            std::string responseData;
+            responseData.reserve(estSize);
+            responseData.append("HTTP/1.1 ");
+            responseData.append(std::to_string(res->status));
+            responseData.push_back(' ');
+            responseData.append(res->reason);
+            responseData.append("\r\n");
+            for (const auto& [k, v] : res->headers) {
+                responseData.append(k);
+                responseData.append(": ");
+                responseData.append(v);
+                responseData.append("\r\n");
+            }
+            responseData.append("\r\n");
+            responseData.append(res->body);
 
             if (!esp.IsSnifferPaused()) {
                 esp.RecordTraffic(TrafficDirection::NetRX, TrafficChannel::TLS_HTTP, linkId,
@@ -174,15 +188,17 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
             for (size_t offset = 0; offset < responseData.size(); offset += kChunkSize) {
                 size_t len = std::min(kChunkSize, responseData.size() - offset);
                 while (!cancelRequested.load(std::memory_order_acquire) && esp.IsRxBufferFull() &&
-                       esp.GetNetworkLoop().IsConnectionActive(linkId)) {
+                       socketManager && socketManager->IsConnectionActive(linkId)) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
                 if (cancelRequested.load(std::memory_order_acquire) ||
-                    !esp.GetNetworkLoop().IsConnectionActive(linkId)) {
+                    !socketManager || !socketManager->IsConnectionActive(linkId)) {
                     break;
                 }
                 esp.EnqueueIPD(linkId, responseData.data() + offset, len);
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                if (esp.IsRxBufferFull()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
             }
         } else {
             std::string errStr = "HTTPS error: " + httplib::to_string(res.error());
@@ -199,8 +215,9 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
         std::string failResp = "HTTP/1.1 500 Internal Server Error\r\n\r\n" + errStr;
         esp.EnqueueIPD(linkId, failResp.data(), failResp.size());
     }
-    if (!cancelRequested.load(std::memory_order_acquire) && esp.GetNetworkLoop().IsConnectionActive(linkId)) {
-        esp.GetNetworkLoop().DisconnectLink(linkId);
+    if (!cancelRequested.load(std::memory_order_acquire) && socketManager &&
+        socketManager->IsConnectionActive(linkId)) {
+        socketManager->DisconnectLink(linkId);
         esp.EnqueueLinkClosedResponse(linkId);
     }
 }
@@ -310,6 +327,5 @@ void ATHttpClient::PerformHttpClientRequest(int opt, int contentType, std::strin
         esp.EnqueueResponse("\r\nERROR\r\n");
     }
 }
-#endif
 
 }  // namespace Hardware

@@ -1,8 +1,10 @@
 #include "Frontend/Compiler/CompilerVFS.h"
 #include "Frontend/Compiler/ToolchainLocator.h"
+#include <miniz.h>
 #include <bit>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <vector>
 #include "Hardware/Core/Logger.h"
 #include "embedded_llvm_mos.h"
@@ -13,11 +15,11 @@ std::string CompilerVFS::tempDir;
 std::string CompilerVFS::compilerPath;
 bool CompilerVFS::initialized = false;
 
-static void WriteFile(const std::string& path, const std::vector<uint8_t>& data) {
+static void WriteFile(const std::string& path, std::span<const uint8_t> data) {
     fs::path tempPath(path);
     fs::create_directories(tempPath.parent_path());
     std::ofstream out(path, std::ios::binary);
-    if (out) {
+    if (out && !data.empty()) {
         out.write(std::bit_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     }
 }
@@ -35,8 +37,21 @@ void CompilerVFS::Initialize() {
 
     Core::Logger::Info("[CompilerVFS] Initializing at {} with compiler: {}", tempDir, compilerPath);
 
-    for (const auto& [vpath, data] : embedded_llvm_mos_files) {
-        WriteFile((tempRoot / vpath).string(), data);
+    std::vector<uint8_t> scratch;
+    for (const auto& entry : GetEmbeddedLlvmMosFiles()) {
+        if (entry.rawSize == 0) {
+            WriteFile((tempRoot / entry.path).string(), {});
+            continue;
+        }
+        scratch.resize(entry.rawSize);
+        auto dstLen = static_cast<mz_ulong>(entry.rawSize);
+        const int rc = mz_uncompress(
+            scratch.data(), &dstLen, entry.data, static_cast<mz_ulong>(entry.compressedSize));
+        if (rc != MZ_OK || dstLen != entry.rawSize) {
+            Core::Logger::Error("[CompilerVFS] Failed to decompress {} (rc={})", entry.path, rc);
+            continue;
+        }
+        WriteFile((tempRoot / entry.path).string(), {scratch.data(), entry.rawSize});
     }
 }
 

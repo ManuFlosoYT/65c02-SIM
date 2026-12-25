@@ -1,5 +1,6 @@
 #include "Hardware/Core/CartridgeZipIO.h"
 #include "Hardware/Core/CartridgeManifestParser.h"
+#include "Hardware/Core/HardwarePlatform.h"
 
 #include <miniz.h>
 
@@ -188,20 +189,8 @@ bool CartridgeZipIO::ExtractDbgData(void* zip_archive_ptr, Cartridge& outCartrid
 
     if (!outCartridge.dbgFileName.empty()) {
         if (ExtractEntryToVector(zip_archive, outCartridge.dbgFileName.c_str(), outCartridge.dbgData)) {
-            std::string tempDbgPath;
-#ifdef TARGET_WASM
-            tempDbgPath = "/tmp/" + outCartridge.dbgFileName;
-#else
-            std::string prefix = "cart";
-            if (!outCartridge.sourceZipPath.empty()) {
-                std::string stem = std::filesystem::path(outCartridge.sourceZipPath).stem().string();
-                if (!stem.empty()) {
-                    prefix = stem;
-                }
-            }
-            tempDbgPath = std::filesystem::temp_directory_path().string() + "/65c02sim_" + prefix + "_" +
-                          outCartridge.dbgFileName;
-#endif
+            const std::string tempDbgPath =
+                Hardware::Platform::MakeTempDbgPath(outCartridge.sourceZipPath, outCartridge.dbgFileName);
             gsl::owner<FILE*> dbgFile = fopen(tempDbgPath.c_str(), "wb");
             if (dbgFile != nullptr) {
                 if (fwrite(outCartridge.dbgData.data(), 1, outCartridge.dbgData.size(), dbgFile) ==
@@ -223,13 +212,7 @@ bool CartridgeZipIO::ExtractSDCard(void* zip_archive_ptr, Cartridge& outCartridg
         return true;
     }
 
-    std::string tempPath;
-#ifdef TARGET_WASM
-    tempPath = "/tmp/sdcard.img";
-#else
-    tempPath = std::filesystem::temp_directory_path().string() + "/65c02sim_" +
-               std::filesystem::path(outCartridge.sourceZipPath).filename().string() + ".sdcard.img";
-#endif
+    const std::string tempPath = Hardware::Platform::MakeTempSDCardPath(outCartridge.sourceZipPath);
     // Stream directly to disk to avoid buffering multi-MB SD images in RAM.
     if (mz_zip_reader_extract_to_file(zip_archive, sdIndex, tempPath.c_str(), 0) == MZ_FALSE) {
         errorMsg = "Failed to extract temporary SD card file";

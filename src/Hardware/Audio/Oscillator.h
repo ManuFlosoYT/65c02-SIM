@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <iosfwd>
+#include <span>
 
 #include "Hardware/Audio/ADSREnvelope.h"
 #include "Hardware/Audio/ADSRBugMonitor.h"
@@ -24,6 +25,31 @@ struct Oscillator {
 
     [[nodiscard]] uint64_t GetADSRDelayBugClock() const noexcept {
         return adsrBugMonitor != nullptr ? adsrBugMonitor->GetADSRDelayBugClock() : 0ULL;
+    }
+
+    constexpr void Reset() noexcept {
+        accumulator = 0;
+        frequency = 0;
+        pulseWidth = 0;
+        control = 0;
+        noiseShift = 0x7FFFF8;
+        cachedNoiseOutput = ExtractNoiseOutput(0x7FFFF8);
+        env.Reset();
+        oscOutput = 0;
+    }
+
+    [[nodiscard]] constexpr bool IsSilent() const noexcept {
+        return frequency == 0 && (control & 0x01U) == 0 && env.IsSilent();
+    }
+
+    inline bool ApplyVoiceRegisters(std::span<const uint8_t, 7> voiceRegs, std::size_t localReg) noexcept {
+        frequency = static_cast<uint32_t>(voiceRegs[0]) | (static_cast<uint32_t>(voiceRegs[1]) << 8U);
+        pulseWidth = static_cast<uint16_t>(voiceRegs[2]) |
+                     (static_cast<uint16_t>(voiceRegs[3] & 0x0FU) << 8U);
+        control = voiceRegs[4];
+        env.SetTargetRates(voiceRegs[5], voiceRegs[6]);
+        return (localReg == 5U || localReg == 6U) && voiceRegs[5] == 0U && voiceRegs[6] == 0U &&
+               (control & 0x01U) == 0U;
     }
 
     static constexpr uint16_t ExtractNoiseOutput(uint32_t shift) noexcept {
@@ -151,7 +177,7 @@ struct Oscillator {
         oscOutput = out;
     }
 
-    bool SaveState(std::ostream& out) const;
+    bool SaveState(std::ostream& out, uint64_t dormantElapsed = 0) const;
     bool LoadState(std::istream& inStream);
 };
 

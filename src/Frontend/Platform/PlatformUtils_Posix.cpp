@@ -24,12 +24,15 @@ bool OpenURL(std::string_view url) {
 }
 
 std::filesystem::path GetExecutableDirectory() {
-    std::error_code ec;
-    auto exePath = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec && !exePath.empty()) {
-        return exePath.parent_path();
-    }
-    return std::filesystem::current_path();
+    static const std::filesystem::path cached = []() {
+        std::error_code ec;
+        auto exePath = std::filesystem::read_symlink("/proc/self/exe", ec);
+        if (!ec && !exePath.empty()) {
+            return exePath.parent_path();
+        }
+        return std::filesystem::current_path();
+    }();
+    return cached;
 }
 
 static bool IsDirectoryWritable(const std::filesystem::path& dir) {
@@ -58,11 +61,14 @@ static std::filesystem::path ResolveXdgAppDirectory(const char* xdgEnvVar, const
 }
 
 std::filesystem::path GetAppConfigDirectory() {
-    return ResolveXdgAppDirectory("XDG_CONFIG_HOME", ".config");
+    static const std::filesystem::path cached = ResolveXdgAppDirectory("XDG_CONFIG_HOME", ".config");
+    return cached;
 }
 
 std::filesystem::path GetAppDataDirectory() {
-    return ResolveXdgAppDirectory("XDG_DATA_HOME", std::filesystem::path(".local") / "share");
+    static const std::filesystem::path cached =
+        ResolveXdgAppDirectory("XDG_DATA_HOME", std::filesystem::path(".local") / "share");
+    return cached;
 }
 
 std::filesystem::path GetTempFilePath(std::string_view filename) {
@@ -174,7 +180,7 @@ bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage)
     ctx.outErrorMessage = &outErrorMessage;
     t_posixCrashContext = &ctx;
 
-    if (sigsetjmp(ctx.jumpBuf, 1) != 0) {
+    if (sigsetjmp(ctx.jumpBuf, 0) != 0) {
         t_posixCrashContext = ctx.prev;
         return false;
     }
@@ -203,6 +209,8 @@ void EnsurePlatformDependencies() {
         std::filesystem::current_path(dataDir, ec);
     }
 }
+
+void EnsureVideoEncoderDependencies() {}
 
 void ShowSoftKeyboard() {}
 void HideSoftKeyboard() {}

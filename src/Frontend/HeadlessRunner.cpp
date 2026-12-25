@@ -105,11 +105,7 @@ int HeadlessRunner::RunEmulation(const Args& args, int sidSampleRate) {
 
     if (args.runCycles > 0) {
         backend->Resume();
-        for (int i = 0; i < args.runCycles; ++i) {
-            if (backend->IsHalted() || backend->Step() != 0) {
-                break;
-            }
-        }
+        (void)backend->StepBatch(args.runCycles);
         if (!backend->IsPaused()) {
             backend->Pause();
         }

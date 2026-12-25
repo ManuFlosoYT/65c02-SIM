@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <format>
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -60,9 +62,27 @@ SIDPatchParams MakeResolvedVariant(SIDPatchParams params, bool isDrum, int susNi
     return params;
 }
 
-void RebuildFlatTables(const SoundBankStorage& storage, FlatSoundBankTables& tables) {
+std::string_view InternName(std::string_view name) {
+    static std::deque<std::string> pool;
+    for (const auto& existing : pool) {
+        if (existing == name) {
+            return existing;
+        }
+    }
+    pool.emplace_back(name);
+    return pool.back();
+}
+
+void RebuildFlatTables(SoundBankStorage& storage, FlatSoundBankTables& tables) {
+    for (auto& preset : storage.melodicPresets) {
+        preset.baseParams.name = InternName(preset.name);
+    }
+    for (auto& kit : storage.percussionKits) {
+        kit.baseParams.name = InternName(kit.name);
+    }
+
     SIDPatchParams fallbackParams;
-    fallbackParams.name = "Default Pulse";
+    fallbackParams.name = InternName("Default Pulse");
     fallbackParams.waveMask = SID_WAVE_PULSE;
     fallbackParams.attackDecay = 0x09;
     fallbackParams.sustainReleaseBase = 0x05;
@@ -311,7 +331,7 @@ std::string MIDISoundBank::GetProgramName(int program) {
     const FlatSoundBankTables& tables = GetFlatTables();
     if (program >= 0 && program < MAX_MELODIC_PROGRAMS &&
         tables.hasMelodicPreset[static_cast<std::size_t>(program)]) {
-        return tables.melodic[static_cast<std::size_t>(program)][0][0].name;
+        return std::string{tables.melodic[static_cast<std::size_t>(program)][0][0].name};
     }
     return "Program " + std::to_string(program);
 }
@@ -321,7 +341,7 @@ std::string MIDISoundBank::GetPercussionNoteName(int note) {
     const FlatSoundBankTables& tables = GetFlatTables();
     const std::size_t noteIdx = (note >= 0 && note < MAX_DRUM_NOTES) ? static_cast<std::size_t>(note)
                                                                      : static_cast<std::size_t>(MAX_DRUM_NOTES);
-    return tables.drum[noteIdx][0].name;
+    return std::string{tables.drum[noteIdx][0].name};
 }
 
 std::string MIDISoundBank::FormatWaveformMask(std::uint8_t waveMask) {

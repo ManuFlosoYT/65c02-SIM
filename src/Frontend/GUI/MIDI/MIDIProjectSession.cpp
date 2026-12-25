@@ -19,6 +19,7 @@ void MIDIProjectSession::PushUndoState() {
 double MIDIProjectSession::RecomputeAllocation(Hardware::SIDModel chipModel) {
     ++projectRevision_;
     MIDIFile::ComputeVoicePreviewAllocation(project_, chipModel);
+    EnsureSortedNotesCached();
     const double totalBeats = std::max(16.0, std::ceil(project_.GetTotalDurationBeats() / 4.0) * 4.0);
     if (onLoopRegionChanged_) {
         onLoopRegionChanged_(0.0, totalBeats);
@@ -279,17 +280,90 @@ MIDITrackRole MIDIProjectSession::GetEffectiveTrackRole(std::size_t trackIdx) co
     return cachedChannelRoles_.trackRoles.at(trackIdx);
 }
 
+bool MIDIProjectSession::IsSortedNotesCacheValid() const noexcept {
+    if (cachedSortedNotes_.revision != projectRevision_ ||
+        cachedSortedNotes_.trackCount != project_.tracks.size() ||
+        cachedSortedNotes_.nextNoteId != project_.nextNoteId ||
+        cachedSortedNotes_.tracks.size() != project_.tracks.size()) {
+        return false;
+    }
+    for (std::size_t idx = 0; idx < project_.tracks.size(); ++idx) {
+        if (cachedSortedNotes_.tracks.at(idx).indices.size() != project_.tracks.at(idx).notes.size()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void MIDIProjectSession::EnsureSortedNotesCached() const {
+    if (IsSortedNotesCacheValid()) {
+        return;
+    }
+    cachedSortedNotes_.tracks.resize(project_.tracks.size());
+    for (std::size_t tIdx = 0; tIdx < project_.tracks.size(); ++tIdx) {
+        const auto& notes = project_.tracks.at(tIdx).notes;
+        auto& sorted = cachedSortedNotes_.tracks.at(tIdx);
+        sorted.indices.resize(notes.size());
+        for (std::size_t nIdx = 0; nIdx < notes.size(); ++nIdx) {
+            sorted.indices.at(nIdx) = nIdx;
+        }
+        std::sort(sorted.indices.begin(), sorted.indices.end(), [&notes](std::size_t a, std::size_t b) {
+            return notes.at(a).startBeat < notes.at(b).startBeat;
+        });
+        sorted.prefixMaxEndBeat.resize(notes.size());
+        double maxEnd = -1.0;
+        for (std::size_t pos = 0; pos < sorted.indices.size(); ++pos) {
+            const auto& note = notes.at(sorted.indices.at(pos));
+            maxEnd = std::max(maxEnd, note.startBeat + note.durationBeats);
+            sorted.prefixMaxEndBeat.at(pos) = maxEnd;
+        }
+    }
+    cachedSortedNotes_.revision = projectRevision_;
+    cachedSortedNotes_.trackCount = project_.tracks.size();
+    cachedSortedNotes_.nextNoteId = project_.nextNoteId;
+}
+
+const SortedTrackNotes& MIDIProjectSession::GetSortedTrackNotes(std::size_t trackIdx) const {
+    static const SortedTrackNotes empty{};
+    if (trackIdx >= project_.tracks.size()) {
+        return empty;
+    }
+    EnsureSortedNotesCached();
+    return cachedSortedNotes_.tracks.at(trackIdx);
+}
+
 PlayheadVoiceStats MIDIProjectSession::GetPlayheadVoiceStats(double playheadBeats) const noexcept {
     PlayheadVoiceStats stats;
-    for (const auto& trk : project_.tracks) {
+    const bool useCache = IsSortedNotesCacheValid();
+    for (std::size_t tIdx = 0; tIdx < project_.tracks.size(); ++tIdx) {
+        const auto& trk = project_.tracks.at(tIdx);
         if (trk.muted) {
             continue;
         }
-        for (const auto& note : trk.notes) {
-            if (playheadBeats >= note.startBeat && playheadBeats < (note.startBeat + note.durationBeats)) {
-                ++stats.activeVoices;
-                if (note.assignedSidVoice < 0) {
-                    ++stats.culledVoices;
+        if (useCache) {
+            const auto& sorted = cachedSortedNotes_.tracks.at(tIdx);
+            const auto startIt =
+                std::upper_bound(sorted.prefixMaxEndBeat.begin(), sorted.prefixMaxEndBeat.end(), playheadBeats);
+            for (auto pos = static_cast<std::size_t>(startIt - sorted.prefixMaxEndBeat.begin());
+                 pos < sorted.indices.size(); ++pos) {
+                const auto& note = trk.notes.at(sorted.indices.at(pos));
+                if (note.startBeat > playheadBeats) {
+                    break;
+                }
+                if (playheadBeats < (note.startBeat + note.durationBeats)) {
+                    ++stats.activeVoices;
+                    if (note.assignedSidVoice < 0) {
+                        ++stats.culledVoices;
+                    }
+                }
+            }
+        } else {
+            for (const auto& note : trk.notes) {
+                if (playheadBeats >= note.startBeat && playheadBeats < (note.startBeat + note.durationBeats)) {
+                    ++stats.activeVoices;
+                    if (note.assignedSidVoice < 0) {
+                        ++stats.culledVoices;
+                    }
                 }
             }
         }

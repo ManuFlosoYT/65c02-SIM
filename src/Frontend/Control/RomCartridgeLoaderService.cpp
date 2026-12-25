@@ -14,7 +14,7 @@ std::expected<void, std::string> LoadBinaryRom(Backend::IEmulatorBackend& backen
                                                ROMState& rom,
                                                const std::string& path,
                                                const std::vector<uint8_t>& data) {
-    backend.Pause();
+    backend.WaitUntilSafeToMutate();
     std::string errorMsg;
     bool success = false;
     if (!data.empty()) {
@@ -44,7 +44,7 @@ std::expected<void, std::string> LoadCartridge(Backend::IEmulatorBackend& backen
                                                RenderState& render,
                                                const std::string& path,
                                                const std::vector<uint8_t>& data) {
-    backend.Pause();
+    backend.WaitUntilSafeToMutate();
     std::string errorMsg;
     Core::Cartridge cart;
     const bool loaded = !data.empty()

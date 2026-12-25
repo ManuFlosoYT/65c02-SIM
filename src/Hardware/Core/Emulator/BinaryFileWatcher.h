@@ -4,13 +4,14 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 
 namespace Core {
 
-class Emulator;
-
 class BinaryFileWatcher {
-public:
+   public:
+    using TimePoint = std::chrono::high_resolution_clock::time_point;
+
     BinaryFileWatcher() = default;
 
     void SetEnabled(bool enabled) noexcept { autoReloadRequested.store(enabled, std::memory_order_relaxed); }
@@ -24,14 +25,11 @@ public:
             static_cast<std::filesystem::file_time_type::rep>(lastBinModificationTime.load(std::memory_order_relaxed))}};
     }
 
-    void CheckAutoReload(Emulator& emulator);
-    void CheckAutoReload(Emulator& emulator, std::chrono::high_resolution_clock::time_point& lastWatchCheck);
-    void CheckAutoReload(Emulator& emulator, std::chrono::high_resolution_clock::time_point& lastWatchCheck,
-                         std::chrono::high_resolution_clock::time_point now);
+    [[nodiscard]] bool PollModified(std::string_view binPath, TimePoint& watchCheck) noexcept;
+    [[nodiscard]] bool PollModified(std::string_view binPath, TimePoint& watchCheck, TimePoint now) noexcept;
 
-private:
+   private:
     std::atomic<int64_t> lastBinModificationTime{0};
-    std::chrono::high_resolution_clock::time_point lastWatchCheck{std::chrono::high_resolution_clock::now()};
     std::atomic<bool> autoReloadRequested{true};
 };
 

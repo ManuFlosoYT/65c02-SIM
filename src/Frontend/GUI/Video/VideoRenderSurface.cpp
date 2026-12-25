@@ -20,9 +20,6 @@ void VideoRenderSurface::EnsureVRAMTexture(int width, int height) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, emptyPixels.data());
         glBindTexture(GL_TEXTURE_2D, 0);
     }
-    if (!crtFilter_.IsInitialized()) {
-        crtFilter_.Init(1440, 1080);
-    }
 }
 
 void VideoRenderSurface::UploadVRAMRGB(int width, int height, std::span<const uint8_t> rgbPixels) {
@@ -32,14 +29,23 @@ void VideoRenderSurface::UploadVRAMRGB(int width, int height, std::span<const ui
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+void VideoRenderSurface::ReleaseCRT() noexcept {
+    if (crtFilter_.IsInitialized()) {
+        crtFilter_.Destroy();
+    }
+    if (lastDisplayTex_ != vramTexture_) {
+        lastDisplayTex_ = 0;
+        lastDisplayW_ = 0;
+        lastDisplayH_ = 0;
+    }
+}
+
 void VideoRenderSurface::ReleaseVRAMAndCRT() noexcept {
     if (vramTexture_ != 0U) {
         glDeleteTextures(1, &vramTexture_);
         vramTexture_ = 0;
     }
-    if (crtFilter_.IsInitialized()) {
-        crtFilter_.Destroy();
-    }
+    ReleaseCRT();
     lastDisplayTex_ = 0;
     lastDisplayW_ = 0;
     lastDisplayH_ = 0;
@@ -87,8 +93,7 @@ void VideoRenderSurface::EnsureSIDCaptureTarget(int width, int height) {
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFBO));
 }
 
-void VideoRenderSurface::Destroy() noexcept {
-    ReleaseVRAMAndCRT();
+void VideoRenderSurface::ReleaseSIDCaptureTarget() noexcept {
     if (sidTexture_ != 0U) {
         glDeleteTextures(1, &sidTexture_);
         sidTexture_ = 0;
@@ -97,6 +102,11 @@ void VideoRenderSurface::Destroy() noexcept {
         glDeleteFramebuffers(1, &sidFBO_);
         sidFBO_ = 0;
     }
+}
+
+void VideoRenderSurface::Destroy() noexcept {
+    ReleaseVRAMAndCRT();
+    ReleaseSIDCaptureTarget();
 }
 
 Control::VideoFrameSource VideoRenderSurface::GetFrameSource() const noexcept {

@@ -22,6 +22,7 @@ public:
 
     void EnsureVRAMTexture(int width, int height);
     void UploadVRAMRGB(int width, int height, std::span<const uint8_t> rgbPixels);
+    void ReleaseCRT() noexcept;
     void ReleaseVRAMAndCRT() noexcept;
 
     GLuint ApplyCRT(int width, int height, const Control::CRTParams& params, float time);
@@ -29,6 +30,7 @@ public:
     void SetDisplayAsRawVRAM(int width, int height) noexcept;
 
     void EnsureSIDCaptureTarget(int width, int height);
+    void ReleaseSIDCaptureTarget() noexcept;
     void Destroy() noexcept;
 
     [[nodiscard]] GLuint VramTexture() const noexcept { return vramTexture_; }

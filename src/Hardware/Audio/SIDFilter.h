@@ -1,43 +1,26 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
+#include <iosfwd>
 #include <numbers>
+
+#include "Hardware/Core/BinarySerializer.h"
 
 namespace Hardware {
 
 enum class SIDModel : uint8_t { MOS6581, MOS8580 };
 
-inline constexpr std::size_t TANH_LUT_SIZE = 1024;
 inline constexpr float TANH_MAX = 4.5F;
-inline constexpr float TANH_SCALE = static_cast<float>(TANH_LUT_SIZE - 1U) / TANH_MAX;
-
-inline constexpr std::array<float, TANH_LUT_SIZE> TANH_LUT = []() consteval {
-    std::array<float, TANH_LUT_SIZE> lut{};
-    for (std::size_t i = 0; i < TANH_LUT_SIZE; ++i) {
-        const double x = (static_cast<double>(i) * static_cast<double>(TANH_MAX)) /
-                         static_cast<double>(TANH_LUT_SIZE - 1U);
-        const double x2 = x * x;
-        lut[i] = static_cast<float>(
-            x * (135135.0 + (x2 * (17325.0 + (x2 * (378.0 + x2))))) /
-            (135135.0 + (x2 * (62370.0 + (x2 * (3150.0 + (x2 * 28.0)))))));
-    }
-    return lut;
-}();
 
 [[nodiscard]] inline float FastTanh(float x) noexcept {
-    const float ax = std::abs(x);
-    const float fidx = ax * TANH_SCALE;
-    if (!(fidx < static_cast<float>(TANH_LUT_SIZE - 1U))) {
-        return std::copysign(1.0F, x);
-    }
-    const auto idx = static_cast<std::size_t>(fidx);
-    const float frac = fidx - static_cast<float>(idx);
-    const float lo = TANH_LUT[idx];
-    const float hi = TANH_LUT[idx + 1U];
-    return std::copysign(std::fma(frac, hi - lo, lo), x);
+    // Padé [9/8] rational approximant: max error vs std::tanh on [-4.5, 4.5] is < 3.2e-7 in float32.
+    const float xc = std::clamp(x, -TANH_MAX, TANH_MAX);
+    const float x2 = xc * xc;
+    const float num = xc * (34459425.0F + (x2 * (4729725.0F + (x2 * (135135.0F + (x2 * (990.0F + x2)))))));
+    const float den = 34459425.0F + (x2 * (16216200.0F + (x2 * (945945.0F + (x2 * (13860.0F + (45.0F * x2)))))));
+    return num / den;
 }
 
 struct SIDFilter {
@@ -72,7 +55,39 @@ struct SIDFilter {
     }
 
     [[nodiscard]] inline bool IsSilent() const noexcept {
-        return filterLow == 0.0F && filterBand == 0.0F && dcBlockerState == 0.0 && dcBlockerPrevIn == 0.0;
+        return filterLow == 0.0F && filterBand == 0.0F && dcBlockerState == 0.0;
+    }
+
+    constexpr void ClearDcBlocker() noexcept {
+        dcBlockerState = 0.0;
+        dcBlockerPrevIn = 0.0;
+    }
+
+    constexpr void MarkDirty() noexcept {
+        filterCoefficientsDirty = true;
+    }
+
+    bool SaveState(std::ostream& out) const {
+        const auto tmpLow = static_cast<double>(filterLow);
+        const auto tmpBand = static_cast<double>(filterBand);
+        BinarySerializer::Serialize(out, tmpLow);
+        BinarySerializer::Serialize(out, tmpBand);
+        BinarySerializer::Serialize(out, dcBlockerState);
+        BinarySerializer::Serialize(out, dcBlockerPrevIn);
+        return out.good();
+    }
+
+    bool LoadState(std::istream& inStream) {
+        double tmpLow = 0.0;
+        double tmpBand = 0.0;
+        BinarySerializer::Deserialize(inStream, tmpLow);
+        BinarySerializer::Deserialize(inStream, tmpBand);
+        filterLow = static_cast<float>(tmpLow);
+        filterBand = static_cast<float>(tmpBand);
+        BinarySerializer::Deserialize(inStream, dcBlockerState);
+        BinarySerializer::Deserialize(inStream, dcBlockerPrevIn);
+        filterCoefficientsDirty = true;
+        return inStream.good();
     }
 
     inline void UpdateVolumeAndMode(uint8_t reg18, SIDModel model) noexcept {
@@ -145,16 +160,15 @@ struct SIDFilter {
 
         constexpr double pole = (Model == SIDModel::MOS6581) ? 0.99995 : 0.9999;
         double filteredMix = static_cast<double>(mix) - dcBlockerPrevIn + (pole * dcBlockerState);
-        if (std::abs(filteredMix) < 1e-15 && voicesSilent) {
+        if (voicesSilent && std::abs(filteredMix) < 1e-15) [[unlikely]] {
             filteredMix = 0.0;
             filterLow = 0.0F;
             filterBand = 0.0F;
             dcBlockerState = 0.0;
-            dcBlockerPrevIn = 0.0;
         } else {
             dcBlockerState = filteredMix;
-            dcBlockerPrevIn = static_cast<double>(mix);
         }
+        dcBlockerPrevIn = static_cast<double>(mix);
         return filteredMix;
     }
 };

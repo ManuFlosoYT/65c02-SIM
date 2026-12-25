@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -74,14 +75,8 @@ struct DbgSeg {
     std::string type;
 };
 
-class DbgFormatParser;
-class DwarfNmParser;
-
 class SymbolTable {
 public:
-    friend class DbgFormatParser;
-    friend class DwarfNmParser;
-
     using ElfLoader = std::function<bool(SymbolTable& table, const std::string& elfPath)>;
     static void SetElfLoader(ElfLoader loader);
 
@@ -97,6 +92,22 @@ public:
     bool LoadFromELF(const std::string& elfPath);
     bool LoadFromDebugInfo(const std::string& debugLineOutput, const std::string& nmOutput);
 
+    void AddFile(DbgFile file);
+    void AddSeg(DbgSeg seg);
+    void AddSpan(DbgSpan span);
+    void AddSym(DbgSym sym);
+    void AddLine(DbgLine line);
+    void IndexAddressSymbol(uint16_t address, unsigned int symId, bool overwrite = true);
+    void IndexSymbolName(const std::string& name, unsigned int symId, bool overwrite = true);
+    void IndexAddressLine(uint16_t address, unsigned int lineId);
+    void RebuildIndicesFromParsed();
+    void MarkLoaded(bool isLoaded);
+
+    [[nodiscard]] const DbgSeg* GetSegment(unsigned int segId) const;
+    [[nodiscard]] const DbgSpan* GetSpan(unsigned int spanId) const;
+    [[nodiscard]] std::size_t GetFileCount() const { return files.size(); }
+    [[nodiscard]] std::size_t GetLineCount() const { return lines.size(); }
+
     const DbgSym* GetSymbolAtAddress(uint16_t address) const;
     
     const DbgLine* GetLineForAddress(uint16_t address) const;
@@ -107,7 +118,7 @@ public:
 
     bool IsLoaded() const { return loaded; }
     std::size_t GetSymbolCount() const { return syms.size(); }
-    std::size_t GetLabelCount() const { return addrToSymId.size(); }
+    std::size_t GetLabelCount() const { return labelCount; }
 
 private:
     struct StringHash {
@@ -118,22 +129,21 @@ private:
     };
 
     static constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
-    void BuildAddrSymTable() const;
-    void BuildAddrLineTable() const;
 
     static ElfLoader s_elfLoader;
     bool loaded = false;
 
     std::unordered_map<unsigned int, DbgFile> files;
-    std::unordered_map<unsigned int, DbgSym> syms;
+    std::deque<DbgSym> syms;
     std::unordered_map<unsigned int, DbgSpan> spans;
-    std::unordered_map<unsigned int, DbgLine> lines;
+    std::deque<DbgLine> lines;
     std::unordered_map<unsigned int, DbgSeg> segs;
+    std::unordered_map<unsigned int, uint32_t> symIdToIndex;
+    std::unordered_map<unsigned int, uint32_t> lineIdToIndex;
     mutable SourceCodeCache sourceCache;
 
-    std::unordered_map<uint16_t, unsigned int> addrToSymId; 
-    std::unordered_map<uint16_t, unsigned int> addrToLineId;
-    std::unordered_map<std::string, unsigned int, StringHash, std::equal_to<>> nameToSymId;
+    std::unordered_map<std::string, uint32_t, StringHash, std::equal_to<>> nameToSymIndex;
+    std::size_t labelCount = 0;
 
     mutable std::mutex cacheMutex;
     mutable std::atomic<bool> addrSymReady{false};

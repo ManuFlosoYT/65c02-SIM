@@ -10,28 +10,40 @@
 **65c02-SIM** embeds a proprietary, lightweight scripting language engineered specifically for cycle-accurate CPU test automation, regression testing, and tool-assisted execution.
 
 > [!IMPORTANT]
-> All scripting in 65c02-SIM is powered by a **native C++23 lexer, recursive-descent parser, and AST tree-walking interpreter**. It has zero external dependencies, executes cooperatively alongside the CPU emulation thread, and can be run both within the graphical interface and headlessly in CI/CD pipelines.
+> All scripting in 65c02-SIM is powered by a **native C++23 lexer, recursive-descent parser, and AST tree-walking interpreter** structured in two GRASP layers: a pure host-agnostic language layer (`src/Scripting/Lang/`) and an emulator adapter layer (`src/Scripting/` and `src/Scripting/Bindings/`). It has zero external dependencies, executes cooperatively alongside the CPU emulation thread, and can be run both within the graphical interface and headlessly in CI/CD pipelines.
 
 ```
 [Script Source Code (.sim / .script)]
                  │
                  ▼
-     [Lang::Lexer (Token Stream)]
-                 │
-                 ▼
-    [Lang::Parser (AST Construction)]
-                 │
-                 ▼
-  [Lang::Interpreter (Tree-Walk Engine)]
-                 │
-  ┌──────────────┴──────────────┐
-  │                             │
-  ▼                             ▼
-[Environment (Scope & Vars)]   [EmulatorScriptBindings ("emu.*")]
-                                ├── Core Emulation (Step, Pause, Reset)
-                                ├── Bus Memory Access (Read, Write, Direct)
-                                ├── CPU Register Mutators (A, X, Y, PC, SP)
-                                └── Hardware Peripherals (GPU, SD, Breakpoints)
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Pure Language Layer (src/Scripting/Lang/)                                  │
+│                                                                            │
+│   Lexer ──► Parser ──► AST          ScriptCompiler (compile / validate)    │
+│                           │                                                │
+│                           ▼                                                │
+│             BasicInterpreter<HostContext>                                  │
+│               ├── Value / ValueOperations                                  │
+│               ├── ScopeStack / Environment                                 │
+│               ├── BuiltinRegistry                                          │
+│               ├── ChangeTracker                                            │
+│               └── HostContext concept (resolveVariable, indexed read)      │
+└───────────────────────────────────────┬────────────────────────────────────┘
+                                        │ instantiated & wired by
+                                        ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Emulator Adapter Layer (src/Scripting/)                                    │
+│                                                                            │
+│   ScriptEngine (Controller)                                                │
+│     ├── EmulatorInterpreter : BasicInterpreter<EmulatorScriptContext>      │
+│     │     └── EmulatorScriptContext (implements HostContext for CPU/Bus)   │
+│     ├── ScriptOutputBuffer (thread-safe bounded queue & stdout mirror)     │
+│     └── EmulatorScriptBindings (Facade) ──► src/Scripting/Bindings/        │
+│           ├── ExecutionScriptBindings (pause, resume, reset, step, wait)   │
+│           ├── MemoryScriptBindings    (read/write mem, direct, load_bin)   │
+│           ├── CpuScriptBindings       (A, X, Y, PC, SP, status, IRQ/NMI)   │
+│           └── HardwareScriptBindings  (GPU, SD, cycle-accurate, breakpoints)│
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -217,10 +229,11 @@ Developers writing test automation scripts or transitioning from other emulator 
 
 ### 4.6 ScriptEngine & Cooperative Abortion
 
-The scripting backend ([`Hardware::ScriptEngine`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/ScriptEngine.h)) executes scripts safely without blocking the UI or CPU thread:
-- **`LoadAndRun(path)`**: Reads the source file, triggers lexing and parsing, queues statements into `pendingStmts`, and resumes execution.
-- **`Stop()`**: Signals `abortRequested = true`. Long-running operations (`emu.step()`, `emu.wait_cycles()`, and `while` loops) check this flag cooperatively on every step and throw `RuntimeError("Script aborted")`.
-- **`mirrorToStdout`**: When running headlessly via `--script`, all text passed to `print` statements is forwarded directly to host `std::cout`.
+The scripting controller ([`Hardware::ScriptEngine`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Scripting/ScriptEngine.h)) coordinates compilation, cooperative execution, and output buffering without blocking the UI or CPU thread:
+- **`LoadAndRun(path)`**: Reads the source file, compiles it via `Lang::ScriptCompiler::compileProgram` (`Lexer` + `Parser`), queues statements into `pendingStmts`, clears the atomic `abortFlag`, and resumes execution.
+- **`HasPendingScript()` / `ExecutePendingScript()`**: `HasPendingScript()` performs a lock-free atomic check (`hasPending`) so the emulation loop only acquires `scriptMutex` and runs `EmulatorInterpreter` when a script is queued.
+- **`Stop()`**: Signals the lock-free atomic `abortFlag` (`std::atomic<bool>`). Long-running operations (`emu.step()`, `emu.wait_cycles()`, `emu.wait_instructions()`, and `while` loops) check `abortFlag` cooperatively and abort cleanly.
+- **`ScriptOutputBuffer`**: Thread-safe, bounded (`kMaxOutputLines`) output queue backing `GetOutput()`, `ClearOutput()`, `AppendOutput()`, and `SetMirrorToStdout()` (forwarding `print` output to host logging when running headlessly via `--script`).
 - **Thread Synchronization**: State mutations from the script thread execute cleanly through `emu.WaitUntilSafeToMutate()` to ensure memory integrity.
 
 ---

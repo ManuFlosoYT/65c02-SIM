@@ -24,6 +24,7 @@ if(BUILD_UNIT_TESTS AND TEST_SOURCES AND NOT EMSCRIPTEN)
         "src/UnitTests/MicroDos_FSCommands_Test.cpp"
         "src/UnitTests/Batch_Script_Test.cpp"
         "src/UnitTests/MicroDosBrowser_Test.cpp"
+        "src/UnitTests/Hardware_GRASP_Components_Test.cpp"
         "${CMAKE_SOURCE_DIR}/src/Frontend/GUI/MIDI/MIDIFile.cpp"
         "${CMAKE_SOURCE_DIR}/src/Frontend/GUI/MIDI/MIDISoundBank.cpp"
         "${CMAKE_SOURCE_DIR}/src/Frontend/GUI/MIDI/MIDISoundBankLoader.cpp"

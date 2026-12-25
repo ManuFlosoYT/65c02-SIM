@@ -9,7 +9,7 @@ namespace Console {
 
 namespace {
 constexpr size_t kSerializedCellSize = 13;
-constexpr size_t kSerializedGridBytes = static_cast<size_t>(TERMINAL_ROWS * TERMINAL_COLS) * kSerializedCellSize;
+constexpr size_t kSerializedRowBytes = static_cast<size_t>(TERMINAL_COLS) * kSerializedCellSize;
 }  // namespace
 
 void AppendUtf8(std::string& out, uint32_t cp) {
@@ -59,6 +59,7 @@ void TerminalBuffer::ResetBuffer() {
     currentBg = defaultBg;
     currentAttrs = 0;
     version++;
+    scrollbackVersion++;
 }
 
 std::array<Cell, TERMINAL_ROWS * TERMINAL_COLS>& TerminalBuffer::ActiveScreen() noexcept {
@@ -92,22 +93,26 @@ void TerminalBuffer::ScrollUp() {
     auto& grid = ActiveScreen();
     uint8_t& top = useAltScreen ? altTopRow : screenTopRow;
     if (!useAltScreen) {
-        std::string line;
-        line.reserve(TERMINAL_COLS);
+        std::string& dst = (scrollbackCount < CONSOLE_MAX_LINES)
+                               ? scrollbackLines[(scrollbackHead + scrollbackCount) % CONSOLE_MAX_LINES]
+                               : scrollbackLines[scrollbackHead];
+        dst.clear();
+        if (dst.capacity() < TERMINAL_COLS) {
+            dst.reserve(TERMINAL_COLS);
+        }
         const size_t topOffset = static_cast<size_t>(top) * TERMINAL_COLS;
         for (int col = 0; col < TERMINAL_COLS; ++col) {
-            AppendUtf8(line, grid[topOffset + static_cast<size_t>(col)].codepoint);
+            AppendUtf8(dst, grid[topOffset + static_cast<size_t>(col)].codepoint);
         }
-        while (!line.empty() && line.back() == ' ') {
-            line.pop_back();
+        while (!dst.empty() && dst.back() == ' ') {
+            dst.pop_back();
         }
         if (scrollbackCount < CONSOLE_MAX_LINES) {
-            scrollbackLines[(scrollbackHead + scrollbackCount) % CONSOLE_MAX_LINES] = std::move(line);
             scrollbackCount++;
         } else {
-            scrollbackLines[scrollbackHead] = std::move(line);
             scrollbackHead = (scrollbackHead + 1) % CONSOLE_MAX_LINES;
         }
+        scrollbackVersion++;
     }
     top = static_cast<uint8_t>((top + 1) % TERMINAL_ROWS);
     const size_t bottomOffset = PhysicalRow(TERMINAL_ROWS - 1, top) * TERMINAL_COLS;
@@ -223,10 +228,10 @@ bool TerminalBuffer::SaveState(std::ostream& out) const {
         Hardware::ISerializable::Serialize(out, GetScrollbackLine(i));
     }
 
-    std::vector<char> gridBuf(kSerializedGridBytes);
-    auto serializeGrid = [&out, &gridBuf](const std::array<Cell, TERMINAL_ROWS * TERMINAL_COLS>& grid, uint8_t topRow) {
-        char* dst = gridBuf.data();
+    std::array<char, kSerializedRowBytes> rowBuf{};
+    auto serializeGrid = [&out, &rowBuf](const std::array<Cell, TERMINAL_ROWS * TERMINAL_COLS>& grid, uint8_t topRow) {
         for (int r = 0; r < TERMINAL_ROWS; ++r) {
+            char* dst = rowBuf.data();
             const size_t rowOff = PhysicalRow(r, topRow) * TERMINAL_COLS;
             for (int c = 0; c < TERMINAL_COLS; ++c) {
                 const Cell& cell = grid[rowOff + static_cast<size_t>(c)];
@@ -236,8 +241,8 @@ bool TerminalBuffer::SaveState(std::ostream& out) const {
                 dst[12] = static_cast<char>(cell.attributes);
                 dst += kSerializedCellSize;
             }
+            out.write(rowBuf.data(), static_cast<std::streamsize>(rowBuf.size()));
         }
-        out.write(gridBuf.data(), static_cast<std::streamsize>(gridBuf.size()));
     };
 
     serializeGrid(screen, screenTopRow);
@@ -279,19 +284,23 @@ bool TerminalBuffer::LoadState(std::istream& inputStream) {
         }
     }
 
-    std::vector<char> gridBuf(kSerializedGridBytes);
-    auto deserializeGrid = [&inputStream, &gridBuf](std::array<Cell, TERMINAL_ROWS * TERMINAL_COLS>& grid) -> bool {
-        inputStream.read(gridBuf.data(), static_cast<std::streamsize>(gridBuf.size()));
-        if (!inputStream.good()) {
-            return false;
-        }
-        const char* src = gridBuf.data();
-        for (Cell& cell : grid) {
-            std::memcpy(&cell.codepoint, src, sizeof(cell.codepoint));
-            std::memcpy(&cell.fg, src + 4, sizeof(cell.fg));
-            std::memcpy(&cell.bg, src + 8, sizeof(cell.bg));
-            cell.attributes = static_cast<uint8_t>(src[12]);
-            src += kSerializedCellSize;
+    std::array<char, kSerializedRowBytes> rowBuf{};
+    auto deserializeGrid = [&inputStream, &rowBuf](std::array<Cell, TERMINAL_ROWS * TERMINAL_COLS>& grid) -> bool {
+        for (int r = 0; r < TERMINAL_ROWS; ++r) {
+            inputStream.read(rowBuf.data(), static_cast<std::streamsize>(rowBuf.size()));
+            if (!inputStream.good()) {
+                return false;
+            }
+            const char* src = rowBuf.data();
+            const size_t rowOff = static_cast<size_t>(r) * TERMINAL_COLS;
+            for (int c = 0; c < TERMINAL_COLS; ++c) {
+                Cell& cell = grid[rowOff + static_cast<size_t>(c)];
+                std::memcpy(&cell.codepoint, src, sizeof(cell.codepoint));
+                std::memcpy(&cell.fg, src + 4, sizeof(cell.fg));
+                std::memcpy(&cell.bg, src + 8, sizeof(cell.bg));
+                cell.attributes = static_cast<uint8_t>(src[12]);
+                src += kSerializedCellSize;
+            }
         }
         return true;
     };
@@ -303,6 +312,7 @@ bool TerminalBuffer::LoadState(std::istream& inputStream) {
     screenTopRow = 0;
     altTopRow = 0;
     version++;
+    scrollbackVersion++;
 
     return inputStream.good();
 }

@@ -5,7 +5,33 @@
 
 namespace Control {
 
+SourceCodeCache::SourceCodeCache(const SourceCodeCache& other) {
+    std::lock_guard<std::mutex> lock(other.mutex_);
+    fileLines = other.fileLines;
+}
+
+SourceCodeCache& SourceCodeCache::operator=(const SourceCodeCache& other) {
+    if (this == &other) {
+        return *this;
+    }
+    std::scoped_lock lock(mutex_, other.mutex_);
+    fileLines = other.fileLines;
+    return *this;
+}
+
+SourceCodeCache::SourceCodeCache(SourceCodeCache&& other) noexcept
+    : fileLines(std::move(other.fileLines)) {}
+
+SourceCodeCache& SourceCodeCache::operator=(SourceCodeCache&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+    fileLines = std::move(other.fileLines);
+    return *this;
+}
+
 void SourceCodeCache::Clear() {
+    std::lock_guard<std::mutex> lock(mutex_);
     fileLines.clear();
 }
 
@@ -14,6 +40,7 @@ const std::string& SourceCodeCache::GetSourceLine(const SymbolTable& table, unsi
     if (line == 0) {
         return emptyLine;
     }
+    std::lock_guard<std::mutex> lock(mutex_);
     auto it = fileLines.find(fileId);
     if (it == fileLines.end()) {
         const auto* file = table.GetFile(fileId);

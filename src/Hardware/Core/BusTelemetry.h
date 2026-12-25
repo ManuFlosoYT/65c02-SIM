@@ -2,7 +2,10 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 
 #include "Hardware/Core/IBusDevice.h"
 
@@ -20,119 +23,174 @@ enum CDLFlags : uint8_t {
 };
 
 struct BusTelemetry {
-    bool profilingEnabled = false;
-    std::array<uint32_t, BUS_SIZE> profilerCounts{};
-    std::array<uint32_t, BUS_SIZE> profilerReadCounts{};
-    std::array<uint32_t, BUS_SIZE> profilerWriteCounts{};
-    std::array<uint8_t, BUS_SIZE> cdlMap{};
+    struct ProfilerData {
+        alignas(64) std::array<uint32_t, BUS_SIZE> counts{};
+        alignas(64) std::array<uint8_t, 64> pad1{};
+        std::array<uint32_t, BUS_SIZE> readCounts{};
+        alignas(64) std::array<uint8_t, 64> pad2{};
+        std::array<uint32_t, BUS_SIZE> writeCounts{};
+    };
 
-    bool heatmapEnabled = false;
-    std::atomic<bool> heatmapDirty{false};
-    std::array<std::atomic<uint8_t>, BUS_SIZE> readHeat{};
-    std::array<std::atomic<uint8_t>, BUS_SIZE> writeHeat{};
+    struct HeatmapData {
+        std::array<std::atomic<uint8_t>, BUS_SIZE> readHeat{};
+        std::array<std::atomic<uint8_t>, BUS_SIZE> writeHeat{};
+    };
 
     inline void LogRead(Word address) noexcept {
-        if (profilingEnabled) [[unlikely]] {
-            profilerCounts[address]++;
-            profilerReadCounts[address]++;
+        if (profilingEnabled.load(std::memory_order_acquire)) [[unlikely]] {
+            profilerData->counts[address]++;
+            profilerData->readCounts[address]++;
         }
-        if (heatmapEnabled) [[unlikely]] {
-            readHeat[address].store(255, std::memory_order_relaxed);
-            heatmapDirty.store(true, std::memory_order_relaxed);
+        if (heatmapEnabled.load(std::memory_order_acquire)) [[unlikely]] {
+            heatmapData->readHeat[address].store(255, std::memory_order_relaxed);
+            MarkHeatPageDirty(address);
         }
     }
 
     inline void LogWrite(Word address) noexcept {
-        if (profilingEnabled) [[unlikely]] {
-            profilerCounts[address]++;
-            profilerWriteCounts[address]++;
+        if (profilingEnabled.load(std::memory_order_acquire)) [[unlikely]] {
+            profilerData->counts[address]++;
+            profilerData->writeCounts[address]++;
         }
-        if (heatmapEnabled) [[unlikely]] {
-            writeHeat[address].store(255, std::memory_order_relaxed);
-            heatmapDirty.store(true, std::memory_order_relaxed);
+        if (heatmapEnabled.load(std::memory_order_acquire)) [[unlikely]] {
+            heatmapData->writeHeat[address].store(255, std::memory_order_relaxed);
+            MarkHeatPageDirty(address);
         }
     }
 
     inline void LogCDL(Word address, uint8_t flags) {
-        cdlMap[address] |= flags;
+        if (cdlMap == nullptr) [[unlikely]] {
+            EnsureCDLMap();
+        }
+        auto& map = *cdlMap;
+        if ((map[address] & flags) != flags) [[unlikely]] {
+            map[address] |= flags;
+        }
     }
 
-    [[nodiscard]] inline uint8_t GetCDL(Word address) const {
-        return cdlMap[address];
+    [[nodiscard]] inline uint8_t GetCDL(Word address) const noexcept {
+        if (cdlMap == nullptr) {
+            return CDL_NONE;
+        }
+        return (*cdlMap)[address];
     }
 
-    inline void ClearCDL() {
-        cdlMap.fill(CDL_NONE);
+    inline void ClearCDL() noexcept {
+        if (cdlMap == nullptr) {
+            return;
+        }
+        cdlMap->fill(CDL_NONE);
     }
 
     [[nodiscard]] inline const std::array<uint8_t, BUS_SIZE>& GetCDLMap() const {
-        return cdlMap;
+        if (cdlMap == nullptr) {
+            static const std::array<uint8_t, BUS_SIZE> kEmptyCdl{};
+            return kEmptyCdl;
+        }
+        return *cdlMap;
     }
 
     [[nodiscard]] inline std::array<uint8_t, BUS_SIZE>& GetCDLMap() {
-        return cdlMap;
+        return *EnsureCDLMap();
     }
 
-    inline void SetProfilingEnabled(bool enabled) {
-        profilingEnabled = enabled;
+    void SetProfilingEnabled(bool enabled);
+
+    [[nodiscard]] inline bool IsProfilingEnabled() const noexcept {
+        return profilingEnabled.load(std::memory_order_acquire);
     }
 
-    [[nodiscard]] inline bool IsProfilingEnabled() const {
-        return profilingEnabled;
-    }
-
-    inline void ClearProfiler() {
-        profilerCounts.fill(0);
-        profilerReadCounts.fill(0);
-        profilerWriteCounts.fill(0);
+    inline void ClearProfiler() noexcept {
+        if (profilerData == nullptr) {
+            return;
+        }
+        profilerData->counts.fill(0);
+        profilerData->readCounts.fill(0);
+        profilerData->writeCounts.fill(0);
     }
 
     inline uint32_t* GetProfilerCounts() {
-        return profilerCounts.data();
+        return EnsureProfilerData()->counts.data();
     }
 
     inline uint32_t* GetProfilerReadCounts() {
-        return profilerReadCounts.data();
+        return EnsureProfilerData()->readCounts.data();
     }
 
     inline uint32_t* GetProfilerWriteCounts() {
-        return profilerWriteCounts.data();
+        return EnsureProfilerData()->writeCounts.data();
     }
 
-    inline void SetHeatmapEnabled(bool enabled) {
-        heatmapEnabled = enabled;
-        if (!enabled) {
-            ClearHeatmap();
+    void SetHeatmapEnabled(bool enabled);
+
+    [[nodiscard]] inline bool IsHeatmapEnabled() const noexcept {
+        return heatmapEnabled.load(std::memory_order_acquire);
+    }
+
+    inline void ClearHeatmap() noexcept {
+        if (heatmapData == nullptr) {
+            return;
         }
-    }
-
-    [[nodiscard]] inline bool IsHeatmapEnabled() const {
-        return heatmapEnabled;
-    }
-
-    inline void ClearHeatmap() {
-        for (auto& r : readHeat) {
+        for (auto& dirtyWord : dirtyHeatPages) {
+            dirtyWord.store(0, std::memory_order_relaxed);
+        }
+        for (auto& r : heatmapData->readHeat) {
             r.store(0, std::memory_order_relaxed);
         }
-        for (auto& w : writeHeat) {
+        for (auto& w : heatmapData->writeHeat) {
             w.store(0, std::memory_order_relaxed);
         }
-        heatmapDirty.store(false, std::memory_order_relaxed);
+        heatmapDirty.store(false, std::memory_order_release);
     }
 
     void DecayHeatmap(uint8_t amount) noexcept;
 
     [[nodiscard]] inline uint8_t GetReadHeat(Word address) const noexcept {
-        return readHeat[address].load(std::memory_order_relaxed);
+        if (!heatmapEnabled.load(std::memory_order_acquire) || heatmapData == nullptr) {
+            return 0;
+        }
+        return heatmapData->readHeat[address].load(std::memory_order_relaxed);
     }
 
     [[nodiscard]] inline uint8_t GetWriteHeat(Word address) const noexcept {
-        return writeHeat[address].load(std::memory_order_relaxed);
+        if (!heatmapEnabled.load(std::memory_order_acquire) || heatmapData == nullptr) {
+            return 0;
+        }
+        return heatmapData->writeHeat[address].load(std::memory_order_relaxed);
     }
 
     [[nodiscard]] inline bool HasActiveHooks() const noexcept {
-        return profilingEnabled || heatmapEnabled;
+        return profilingEnabled.load(std::memory_order_acquire) ||
+               heatmapEnabled.load(std::memory_order_acquire);
     }
+
+   private:
+    inline void MarkHeatPageDirty(Word address) noexcept {
+        const size_t page = static_cast<size_t>(address) >> 8U;
+        const size_t wordIdx = page >> 6U;
+        const uint64_t bit = uint64_t{1} << (page & 63U);
+        auto& dirtyWord = dirtyHeatPages[wordIdx];
+        if ((dirtyWord.load(std::memory_order_relaxed) & bit) == 0U) [[unlikely]] {
+            dirtyWord.fetch_or(bit, std::memory_order_release);
+        }
+        if (!heatmapDirty.load(std::memory_order_relaxed)) [[unlikely]] {
+            heatmapDirty.store(true, std::memory_order_release);
+        }
+    }
+
+    ProfilerData* EnsureProfilerData();
+    HeatmapData* EnsureHeatmapData();
+    std::array<uint8_t, BUS_SIZE>* EnsureCDLMap();
+
+    alignas(64) std::atomic<bool> profilingEnabled{false};
+    std::atomic<bool> heatmapEnabled{false};
+    std::atomic<bool> heatmapDirty{false};
+    alignas(64) std::array<std::atomic<uint64_t>, 4> dirtyHeatPages{};
+
+    std::unique_ptr<ProfilerData> profilerData;
+    std::unique_ptr<HeatmapData> heatmapData;
+    std::unique_ptr<std::array<uint8_t, BUS_SIZE>> cdlMap;
+    std::mutex allocMutex;
 };
 
 }  // namespace Hardware

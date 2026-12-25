@@ -1,5 +1,6 @@
 #include "Frontend/FFmpegEncoder.h"
 #include "Frontend/FFmpegRuntime.h"
+#include "Frontend/Platform/PlatformUtils.h"
 #include "Hardware/Core/Logger.h"
 #include <cstring>
 #include <algorithm>
@@ -15,6 +16,7 @@ bool FFmpegEncoder::IsAvailable() noexcept {
 }
 
 bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
+    Frontend::Platform::EnsureVideoEncoderDependencies();
     if (!Frontend::FFmpegRuntime::EnsureLoaded()) {
         return false;
     }
@@ -107,9 +109,17 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
     if (audioCodecCtx != nullptr) {
         audioFrame = av.av_frame_alloc();
         if (audioFrame != nullptr) {
+            int frameSize = audioCodecCtx->frame_size;
+            if (frameSize == 0) {
+                frameSize = 4608;
+            }
+            audioFrame->nb_samples = frameSize;
             audioFrame->format = audioCodecCtx->sample_fmt;
             av.av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecCtx->ch_layout);
             audioFrame->sample_rate = audioCodecCtx->sample_rate;
+            if (av.av_frame_get_buffer(audioFrame, 0) < 0) {
+                av.av_frame_free(&audioFrame);
+            }
         }
     }
 
@@ -317,12 +327,9 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
     }
 
     while (av.av_audio_fifo_size(audioFifo) >= frameSize) {
-        av.av_frame_unref(audioFrame);
-        audioFrame->nb_samples = frameSize;
-        audioFrame->format = audioCodecCtx->sample_fmt;
-        audioFrame->sample_rate = audioCodecCtx->sample_rate;
-        av.av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecCtx->ch_layout);
-        av.av_frame_get_buffer(audioFrame, 0);
+        if (av.av_frame_make_writable(audioFrame) < 0) {
+            break;
+        }
 
         void* audioDst = audioFrame->data[0];
         av.av_audio_fifo_read(audioFifo, &audioDst, frameSize);

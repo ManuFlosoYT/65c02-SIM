@@ -1,20 +1,21 @@
 #include "Hardware/Core/Bus.h"
-#include "Hardware/Core/Logger.h"
-
-#include <format>
-#include <iostream>
-#include <stdexcept>
 
 namespace Hardware {
 
 Bus::Bus() { Init(); }
 
 void Bus::Init() {
-    deviceMap.fill({nullptr, 0});
     pageReadMap.fill(nullptr);
     pageWriteMap.fill(nullptr);
-    hasWriteHooks = false;
     watchpointTarget = nullptr;
+    uint8_t mask = 0;
+    if (telemetry.IsProfilingEnabled()) {
+        mask |= kHookProfiling;
+    }
+    if (telemetry.IsHeatmapEnabled()) {
+        mask |= kHookHeatmap;
+    }
+    activeHooksMask.store(mask, std::memory_order_release);
     ClearCDL();
     ClearHeatmap();
     RebuildDeviceMap();
@@ -26,56 +27,11 @@ void Bus::ClearDevices() {
 }
 
 bool Bus::SaveState(std::ostream& out) const {
-    auto deviceCount = static_cast<uint32_t>(registeredDevices.size());
-    ISerializable::Serialize(out, deviceCount);
-
-    for (const auto& reg : registeredDevices) {
-        ISerializable::Serialize(out, reg.startAddress);
-        ISerializable::Serialize(out, reg.endAddress);
-        ISerializable::Serialize(out, reg.enabled);
-        ISerializable::Serialize(out, reg.ignoreCollision);
-
-        ISerializable::Serialize(out, reg.device->GetName());
-    }
-    return out.good();
+    return BusAddressMapper::SaveLayout(out, registeredDevices);
 }
 
 bool Bus::LoadState(std::istream& inStream) {
-    uint32_t deviceCount = 0;
-    ISerializable::Deserialize(inStream, deviceCount);
-
-    for (uint32_t i = 0; i < deviceCount; ++i) {
-        Word startAddress = 0;
-        Word endAddress = 0;
-        bool enabled = false;
-        bool ignoreCollision = false;
-        ISerializable::Deserialize(inStream, startAddress);
-        ISerializable::Deserialize(inStream, endAddress);
-        ISerializable::Deserialize(inStream, enabled);
-        ISerializable::Deserialize(inStream, ignoreCollision);
-
-        std::string name;
-        ISerializable::Deserialize(inStream, name);
-
-        if (i < registeredDevices.size()) {
-            const auto& reg = registeredDevices.at(i);
-            if (reg.device->GetName() != name || reg.startAddress != startAddress || reg.endAddress != endAddress) {
-                Core::Logger::Error("Memory map mismatch! Savestate: {} [0x{:x}-0x{:x}], Current: {} [0x{:x}-0x{:x}]",
-                                    name, startAddress, endAddress, reg.device->GetName(), reg.startAddress, reg.endAddress);
-                return false;
-            }
-            registeredDevices.at(i).enabled = enabled;
-            registeredDevices.at(i).ignoreCollision = ignoreCollision;
-        } else {
-            Core::Logger::Error("Memory map mismatch! Savestate has more devices ({}) than current configuration ({})",
-                                deviceCount, registeredDevices.size());
-            return false;
-        }
-    }
-
-    if (deviceCount != registeredDevices.size()) {
-        Core::Logger::Error("Memory map count mismatch! Savestate: {}, Current: {}",
-                            deviceCount, registeredDevices.size());
+    if (!BusAddressMapper::LoadLayout(inStream, registeredDevices)) {
         return false;
     }
 
@@ -84,9 +40,12 @@ bool Bus::LoadState(std::istream& inStream) {
     return inStream.good();
 }
 
-void Bus::RegisterDevice(Word startAddress, Word endAddress, IBusDevice* device, bool enabled, bool ignoreCollision) {
+void Bus::RegisterDevice(Word startAddress, Word endAddress, IBusDevice* device, bool enabled, bool ignoreCollision,
+                         bool rebuild) {
     registeredDevices.push_back({device, startAddress, endAddress, enabled, ignoreCollision, false});
-    RebuildDeviceMap();
+    if (rebuild) {
+        RebuildDeviceMap();
+    }
 }
 
 void Bus::RegisterVirtualDevice(IBusDevice* device, bool enabled) {
@@ -96,82 +55,23 @@ void Bus::RegisterVirtualDevice(IBusDevice* device, bool enabled) {
 const std::vector<DeviceRegistration>& Bus::GetRegisteredDevices() const { return registeredDevices; }
 std::vector<DeviceRegistration>& Bus::GetRegisteredDevices() { return registeredDevices; }
 
-void Bus::RebuildDeviceMap() {
-    deviceMap.fill({nullptr, 0});
-
-    for (const auto& reg : registeredDevices) {
-        if (reg.isVirtual) { continue; }
-        if (reg.enabled && !reg.ignoreCollision) {
-            for (int i = reg.startAddress; i <= (int)reg.endAddress; ++i) {
-                if (deviceMap[i].device != nullptr) {
-                    throw std::runtime_error(
-                        "Memory collision detected during "
-                        "RebuildDeviceMap for: " +
-                        reg.device->GetName());
-                }
-                deviceMap[i].device = reg.device;
-                deviceMap[i].offset = i - reg.startAddress;
-            }
-        }
+Byte Bus::ReadSlow(Word address) {
+    const BusSlot slot = deviceTable.Resolve(address);
+    if (slot.device != nullptr) {
+        return slot.device->Read(slot.offset);
     }
-
-    for (const auto& reg : registeredDevices) {
-        if (reg.isVirtual) { continue; }
-        if (reg.enabled && reg.ignoreCollision) {
-            for (int i = reg.startAddress; i <= (int)reg.endAddress; ++i) {
-                deviceMap[i].device = reg.device;
-                deviceMap[i].offset = i - reg.startAddress;
-            }
-        }
-    }
-
-    UpdateCache();
+    return 0;
 }
 
-void Bus::UpdateCache() {
-    for (int page = 0; page < 256; ++page) {
-        pageReadMap[page] = nullptr;
-        pageWriteMap[page] = nullptr;
-
-        bool pageIsUniform = true;
-        IBusDevice* firstDevice = deviceMap[page << 8].device;
-        if (firstDevice == nullptr || firstDevice->GetRawMemory() == nullptr) {
-            pageIsUniform = false;
-        } else {
-            Word expectedOffset = deviceMap[page << 8].offset;
-            for (int i = 0; i < 256; ++i) {
-                Word addr = (page << 8) | i;
-                if (deviceMap[addr].device != firstDevice) {
-                    pageIsUniform = false;
-                    break;
-                }
-                if (deviceMap[addr].offset != expectedOffset + i) {
-                    pageIsUniform = false;
-                    break;
-                }
-            }
-        }
-
-        if (pageIsUniform) {
-            Byte* rawPtr = firstDevice->GetRawMemory();
-            size_t devSize = firstDevice->GetRawMemorySize();
-            auto baseOffset = static_cast<size_t>(deviceMap[page << 8].offset);
-
-            if (baseOffset >= devSize || (devSize - baseOffset) < 256) {
-                throw std::runtime_error(std::format(
-                    "Invalid memory mapping for device {}: page 0x{:02X} exceeds raw memory size (offset=0x{:04X}, size=0x{:04X})",
-                    firstDevice->GetName(), page, baseOffset, devSize));
-            }
-
-            Byte* memoryBase = rawPtr + baseOffset;
-
-            pageReadMap[page] = memoryBase;
-
-            if (!firstDevice->IsReadOnly()) {
-                pageWriteMap[page] = memoryBase;
-            }
-        }
+void Bus::WriteSlow(Word address, Byte data) {
+    const BusSlot slot = deviceTable.Resolve(address);
+    if (slot.device != nullptr) {
+        slot.device->Write(slot.offset, data);
     }
+}
+
+void Bus::RebuildDeviceMap() {
+    BusAddressMapper::RebuildMaps(registeredDevices, deviceTable, pageReadMap, pageWriteMap);
 }
 
 }  // namespace Hardware

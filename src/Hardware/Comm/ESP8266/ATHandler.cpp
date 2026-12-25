@@ -1,13 +1,13 @@
 #include "Hardware/Comm/ESP8266/ATHandler.h"
 #include "Hardware/Comm/ESP8266/NetworkLoop.h"
-#include "Hardware/Comm/ESP8266/ESP8266.h"
+#include "Hardware/Comm/ESP8266/IESPModemSink.h"
 
 #include <algorithm>
 #include <cctype>
 
 namespace Hardware {
 
-ATHandler::ATHandler(ESP8266* espPtr)
+ATHandler::ATHandler(IESPModemSink* espPtr)
     : esp(espPtr) {
     Reset();
 }
@@ -15,7 +15,11 @@ ATHandler::ATHandler(ESP8266* espPtr)
 void ATHandler::Reset() {
     currentState = ATState::Idle;
     commandBuffer.clear();
-    cipsendBuffer.clear();
+    if (cipsendBuffer.capacity() > kCipsendShrinkThreshold) {
+        std::string().swap(cipsendBuffer);
+    } else {
+        cipsendBuffer.clear();
+    }
     cipsendLinkId = 0;
     cipsendLength = 0;
     cipsendReceived = 0;
@@ -56,6 +60,10 @@ void ATHandler::SetCommandBuffer(const std::string& buf) { commandBuffer = buf; 
 
 void ATHandler::SetResponseCallback(std::function<void(const std::string&)> cb) {
     responseCallback = std::move(cb);
+}
+
+void ATHandler::SetResetCallback(std::function<void()> cb) {
+    resetCallback = std::move(cb);
 }
 
 const std::string& ATHandler::GetLastResponse() const { return lastResponse; }
@@ -112,19 +120,23 @@ void ATHandler::HandleWrite(Byte data) {
             }
             EnqueueResponse("\r\nSEND OK\r\n");
             currentState = ATState::Idle;
-            cipsendBuffer.clear();
+            if (cipsendBuffer.capacity() > kCipsendShrinkThreshold) {
+                std::string().swap(cipsendBuffer);
+            } else {
+                cipsendBuffer.clear();
+            }
         }
     } else {
         if (data == '\n') {
             ProcessCurrentCommandBuffer();
-        } else if (data != '\r') {
+        } else if (data != '\r' && commandBuffer.size() < kMaxCommandBufferSize) {
             commandBuffer += static_cast<char>(data);
         }
     }
 }
 
 void ATHandler::ProcessCommand(const std::string& cmd) {
-    commandBuffer = cmd;
+    commandBuffer.assign(cmd, 0, std::min(cmd.size(), kMaxCommandBufferSize));
     while (!commandBuffer.empty() && (commandBuffer.back() == '\r' || commandBuffer.back() == '\n')) {
         commandBuffer.pop_back();
     }
@@ -191,8 +203,8 @@ void ATHandler::DispatchATCommand(std::string_view upper, std::string_view origi
     } else if (upper.starts_with("AT+PING")) {
         HandlePing(original);
     } else if (upper == "AT+RST") {
-        if (esp) {
-            esp->Reset();
+        if (resetCallback) {
+            resetCallback();
         } else {
             Reset();
         }
@@ -328,11 +340,7 @@ void ATHandler::PerformConnection(int linkId, std::string_view type, std::string
         }
         networkLoop->ConnectUDP(linkId, host, port, localPort, mode);
     } else if (type == "SSL" || type == "HTTPS") {
-#ifndef TARGET_WASM
         networkLoop->ConnectSSL(linkId, host, port);
-#else
-        EnqueueResponse("\r\nSSL/HTTPS not supported in WASM\r\nERROR\r\n");
-#endif
     } else {
         EnqueueResponse("\r\nERROR\r\n");
     }
@@ -359,7 +367,7 @@ void ATHandler::HandleCIPSEND(std::string_view cmd) {
         cipsendLength = ParseIntParam(params, ppos);
     }
 
-    if (cipsendLength <= 0) {
+    if (cipsendLength <= 0 || cipsendLength > kMaxCipsendLength) {
         EnqueueResponse("\r\nERROR\r\n");
         return;
     }
@@ -544,15 +552,11 @@ void ATHandler::HandleHTTPCLIENT(std::string_view cmd) {
     }
     (void)dataType;
 
-#ifndef TARGET_WASM
     if (networkLoop) {
         networkLoop->StartHttpClientRequest(opt, contentType, url, host, path, postData);
     } else {
         EnqueueResponse("\r\nERROR\r\n");
     }
-#else
-    EnqueueResponse("\r\nHTTPCLIENT not supported in WASM\r\nERROR\r\n");
-#endif
 }
 
 }  // namespace Hardware

@@ -25,7 +25,7 @@ public:
     GLPboFrameGrabber& operator=(GLPboFrameGrabber&&) = delete;
 
     void Initialize(int rawW, int rawH, int processedW, int processedH, bool recordRaw, bool recordProcessed);
-    bool Capture(uint32_t texRaw, uint32_t texProcessed, VideoFrameData& outFrame);
+    bool Capture(uint32_t texRaw, uint32_t texProcessed, int processedW, int processedH, VideoFrameData& outFrame);
     void Cleanup();
 
 private:
@@ -43,7 +43,6 @@ private:
     int rawHeight = 0;
     int processedWidth = 0;
     int processedHeight = 0;
-    uint32_t lastProcessedTex = 0;
     bool shouldRecordRaw = true;
     bool shouldRecordProcessed = true;
 };

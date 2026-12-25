@@ -57,6 +57,10 @@ void ApplyCartridgeConfig(Backend::IEmulatorBackend& backend,
     if (!cart.dbgFilePath.empty()) {
         SymbolLoaderService::LoadFromFile(rom, &backend, cart.dbgFilePath);
     }
+
+    auto& storedCart = backend.GetCartridge();
+    storedCart.dbgData.clear();
+    storedCart.dbgData.shrink_to_fit();
 }
 
 }  // namespace Control

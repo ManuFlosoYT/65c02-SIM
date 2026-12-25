@@ -1,75 +1,67 @@
 #pragma once
 
 #include "AST.h"
-#include "Environment.h"
+#include "BuiltinRegistry.h"
+#include "ChangeTracker.h"
+#include "HostContext.h"
+#include "ScopeStack.h"
 #include "Value.h"
-#include "EmulatorScriptContext.h"
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <span>
 #include <string>
-#include <string_view>
 #include <type_traits>
-#include <unordered_map>
+#include <utility>
 #include <vector>
-
-namespace Hardware {
-class CPU;
-class Bus;
-}
 
 namespace System::Hardware::Scripting::Lang {
 
-using BuiltinFunc = std::function<Value(std::span<const Value>)>;
-
-class Interpreter {
+template <HostContext Context = NullHostContext>
+class BasicInterpreter {
 public:
-    Interpreter();
+    BasicInterpreter() = default;
 
     void interpret(const std::vector<std::unique_ptr<Stmt>>& statements);
-    void defineBuiltin(std::string name, BuiltinFunc func);
+
+    void defineBuiltin(std::string name, BuiltinFunc func) {
+        builtins_.define(std::move(name), std::move(func));
+    }
 
     template <typename F>
         requires (!std::is_invocable_r_v<Value, F&, std::span<const Value>> &&
                   std::is_invocable_r_v<Value, F&, const std::vector<Value>&>)
     void defineBuiltin(std::string name, F func) {
-        defineBuiltin(std::move(name), BuiltinFunc(
-            [f = std::move(func)](std::span<const Value> args) -> Value {
-                std::vector<Value> vec(args.begin(), args.end());
-                return f(vec);
-            }));
+        builtins_.define(std::move(name), std::move(func));
     }
 
+    [[nodiscard]] BuiltinRegistry& builtinRegistry() noexcept { return builtins_; }
+    [[nodiscard]] const BuiltinRegistry& builtinRegistry() const noexcept { return builtins_; }
+
     void setPrintHandler(std::function<void(const std::string&)> handler) {
-        printHandler = std::move(handler);
+        printHandler_ = std::move(handler);
     }
-    void setAbortCheck(std::function<bool()> check) {
-        abortCheck = std::move(check);
+
+    void setAbortFlag(const std::atomic<bool>* flag) noexcept {
+        abortFlag_ = flag;
     }
 
     Value evaluate(Expr* expr);
-    void clearChangedValues() {
-        changedPrevValues_.clear();
-    }
-    void setContext(const ::Hardware::CPU* cpu, const ::Hardware::Bus* bus) {
-        context.SetContext(cpu, bus);
-    }
-    void setContext(EmulatorScriptContext ctx) {
-        context = std::move(ctx);
-    }
-    const EmulatorScriptContext& getContext() const {
-        return context;
+
+    void clearChangedValues() noexcept {
+        changeTracker_.clear();
     }
 
-    static bool isTruthy(const Value& value);
-    static bool isEqual(const Value& a, const Value& b);
-    static std::string stringify(const Value& value);
+    [[nodiscard]] Context& hostContext() noexcept { return hostContext_; }
+    [[nodiscard]] const Context& hostContext() const noexcept { return hostContext_; }
+
+    [[nodiscard]] static bool isTruthy(const Value& value) { return Lang::isTruthy(value); }
+    [[nodiscard]] static bool isEqual(const Value& a, const Value& b) { return Lang::isEqual(a, b); }
+    [[nodiscard]] static std::string stringify(const Value& value) { return Lang::stringify(value); }
 
 private:
-    std::function<void(const std::string&)> printHandler;
-    std::function<bool()> abortCheck;
+    [[nodiscard]] bool isAborted() const noexcept;
     void execute(Stmt* stmt);
-    void executeBlock(const std::vector<std::unique_ptr<Stmt>>& statements, Environment* environment);
 
     Value visitBinaryExpr(BinaryExpr* expr);
     Value visitUnaryExpr(UnaryExpr* expr);
@@ -90,21 +82,17 @@ private:
     void visitBreakStmt(BreakStmt* stmt);
     void visitContinueStmt(ContinueStmt* stmt);
 
-    static void checkNumberOperand(const Token& op, const Value& operand);
-    static void checkNumberOperands(const Token& op, const Value& left, const Value& right);
-
-    EmulatorScriptContext context;
-
-    std::shared_ptr<Environment> globals;
-    Environment* environment;
-    std::vector<std::unique_ptr<Environment>> envPool;
-    std::unordered_map<std::string, BuiltinFunc> builtins;
-    // Views into builtins keys/values (std::unordered_map guarantees node pointer stability).
-    std::unordered_map<std::string_view, const BuiltinFunc*> emuBuiltins;
-
-    bool breakOut = false;
-    bool continueLoop = false;
-    std::unordered_map<const ChangedExpr*, Value> changedPrevValues_;
+    Context hostContext_{};
+    ScopeStack scopes_;
+    BuiltinRegistry builtins_;
+    ChangeTracker changeTracker_;
+    std::function<void(const std::string&)> printHandler_;
+    const std::atomic<bool>* abortFlag_ = nullptr;
+    bool breakOut_ = false;
+    bool continueLoop_ = false;
 };
+
+extern template class BasicInterpreter<NullHostContext>;
+using Interpreter = BasicInterpreter<NullHostContext>;
 
 } // namespace System::Hardware::Scripting::Lang

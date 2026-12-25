@@ -2,19 +2,21 @@
 
 namespace Core {
 
-class Emulator;
 struct DeviceConfig;
+struct HardwareRig;
+class EmulationEngine;
+class SavestateManager;
 
 class SystemConfigurator {
-public:
-    static void SetupHardware(Emulator& emulator);
-    static bool RegisterCartridgeLayout(Emulator& emulator);
-    static void RegisterDefaultLayout(Emulator& emulator);
-    static void RegisterCartridgeDevice(Emulator& emulator, const DeviceConfig& dev, bool& sdCustomMapped);
-    static void ResetHardwareDevices(Emulator& emulator);
-    static void LoadCartridgeVRAMIfPresent(Emulator& emulator);
-    static void MountSDCardIfPresent(Emulator& emulator);
+   public:
+    static void SetupHardware(HardwareRig& rig, EmulationEngine* engine = nullptr,
+                              SavestateManager* savestateManager = nullptr);
+    static bool RegisterCartridgeLayout(HardwareRig& rig);
+    static void RegisterDefaultLayout(HardwareRig& rig);
+    static void RegisterCartridgeDevice(HardwareRig& rig, const DeviceConfig& dev, bool& sdCustomMapped);
+    static void ResetHardwareDevices(HardwareRig& rig);
+    static void LoadCartridgeVRAMIfPresent(HardwareRig& rig);
+    static void MountSDCardIfPresent(HardwareRig& rig);
 };
 
-} // namespace Core
-
+}  // namespace Core
