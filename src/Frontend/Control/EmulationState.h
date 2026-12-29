@@ -69,6 +69,8 @@ struct EmulationState {
     bool sidPhaseTrigger = true;
     bool sidADSRWarning = false;
     bool vramPixelInspector = false;
+    bool ignoreMissingSdk = false;
+    bool ignoreOutdatedSdk = false;
     bool isRecordingVideo = false;
     std::string recordingVideoPath;
     RecordingSettings recordingSettings;
@@ -81,7 +83,9 @@ struct EmulationState {
                ramPowerOnPattern == other.ramPowerOnPattern &&
                sidPhaseTrigger == other.sidPhaseTrigger &&
                sidADSRWarning == other.sidADSRWarning &&
-               vramPixelInspector == other.vramPixelInspector;
+               vramPixelInspector == other.vramPixelInspector &&
+               ignoreMissingSdk == other.ignoreMissingSdk &&
+               ignoreOutdatedSdk == other.ignoreOutdatedSdk;
     }
 };
 

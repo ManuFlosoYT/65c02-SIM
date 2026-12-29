@@ -33,6 +33,85 @@ std::filesystem::path GetExecutableDirectory() {
     return cached;
 }
 
+std::filesystem::path GetExecutablePath() {
+    static const std::filesystem::path cached = []() -> std::filesystem::path {
+        std::wstring buffer(MAX_PATH, L'\0');
+        while (true) {
+            const DWORD len = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+            if (len == 0) {
+                return {};
+            }
+            if (len < buffer.size()) {
+                buffer.resize(len);
+                return std::filesystem::path(buffer);
+            }
+            buffer.resize(buffer.size() * 2);
+        }
+    }();
+    return cached;
+}
+
+bool CanSelfUpdate() noexcept {
+    try {
+        const auto exePath = GetExecutablePath();
+        if (exePath.empty()) {
+            return false;
+        }
+        const auto probePath =
+            exePath.parent_path() /
+            std::format(L".sim_65c02_write_probe_{}_{}", GetCurrentProcessId(), GetTickCount64());
+        HANDLE hFile = CreateFileW(probePath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                   FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        CloseHandle(hFile);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool ReplaceExecutableAndRestart(const std::filesystem::path& downloadedBinaryPath, std::string& outError) {
+    if (!CanSelfUpdate()) {
+        outError = "Self-update is not permitted for this installation.";
+        return false;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(downloadedBinaryPath, ec) || ec) {
+        outError = "Downloaded update binary does not exist.";
+        return false;
+    }
+
+    const auto exePath = GetExecutablePath();
+    const std::wstring exeW = exePath.wstring();
+    const std::wstring oldW = exeW + L".old";
+    const std::wstring newW = downloadedBinaryPath.wstring();
+
+    if (!MoveFileExW(exeW.c_str(), oldW.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        outError = std::format("Failed to back up current executable (Win32 error {}).", GetLastError());
+        return false;
+    }
+    if (!MoveFileExW(newW.c_str(), exeW.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+        const DWORD err = GetLastError();
+        MoveFileExW(oldW.c_str(), exeW.c_str(), MOVEFILE_REPLACE_EXISTING);
+        outError = std::format("Failed to replace executable (Win32 error {}).", err);
+        return false;
+    }
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exeW.c_str(), nullptr, nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+        outError = std::format("Failed to restart updated executable (Win32 error {}).", GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return true;
+}
+
 std::filesystem::path GetAppConfigDirectory() {
     static const std::filesystem::path cached = GetExecutableDirectory();
     return cached;
@@ -148,7 +227,12 @@ bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage)
     return true;
 }
 
-void EnsurePlatformDependencies() {}
+void EnsurePlatformDependencies() {
+    if (const auto exePath = GetExecutablePath(); !exePath.empty()) {
+        const std::wstring oldPath = exePath.wstring() + L".old";
+        DeleteFileW(oldPath.c_str());
+    }
+}
 
 void EnsureVideoEncoderDependencies() {
     const wchar_t* localAppData = _wgetenv(L"LOCALAPPDATA");

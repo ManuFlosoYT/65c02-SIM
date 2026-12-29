@@ -6,6 +6,6 @@ struct UpdateState;
 
 namespace GUI {
 
-void DrawUpdatePopup(Control::UpdateState& update);
+void DrawUpdatePopup(Control::UpdateState& update, bool& requestExit);
 
 }  // namespace GUI

@@ -9,6 +9,10 @@ namespace Frontend::Platform {
 
 bool OpenURL(std::string_view url);
 std::filesystem::path GetExecutableDirectory();
+[[nodiscard]] std::filesystem::path GetExecutablePath();
+[[nodiscard]] bool CanSelfUpdate() noexcept;
+[[nodiscard]] bool ReplaceExecutableAndRestart(const std::filesystem::path& downloadedBinaryPath,
+                                               std::string& outError);
 std::filesystem::path GetAppConfigDirectory();
 std::filesystem::path GetAppDataDirectory();
 std::filesystem::path GetTempFilePath(std::string_view filename);

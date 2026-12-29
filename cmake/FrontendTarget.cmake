@@ -12,6 +12,9 @@ target_include_directories(imgui_lib PUBLIC
     ${imgui_SOURCE_DIR}/backends
 )
 target_link_libraries(imgui_lib PUBLIC SDL3::SDL3)
+target_compile_options(imgui_lib PRIVATE
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-Os>
+)
 if(UNIX AND NOT EMSCRIPTEN)
     target_link_libraries(imgui_lib PUBLIC ${CMAKE_DL_LIBS})
 endif()
@@ -21,8 +24,16 @@ file(GLOB_RECURSE FRONTEND_SOURCES CONFIGURE_DEPENDS
     "src/Frontend/*.cpp"
     "src/Frontend/*.h"
 )
-list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*_(Win32|Posix|Linux|Wasm|Default|Dynamic|Direct|Stub)\\.cpp$")
+list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*_(Win32|Posix|Linux|Wasm|Default|Dynamic|Direct|Stub|Cli)\\.cpp$")
 list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*FFmpegEncoder\\.cpp$")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(
+        "${imguifiledialog_SOURCE_DIR}/ImGuiFileDialog.cpp"
+        "${imguicolortextedit_SOURCE_DIR}/TextEditor.cpp"
+        PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
+    )
+endif()
+
 if(EMSCRIPTEN)
     list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*/Frontend/Compiler/.*\\.cpp$")
 endif()
@@ -61,7 +72,7 @@ else()
         ${imguifiledialog_SOURCE_DIR}/ImGuiFileDialog.cpp
         ${imguicolortextedit_SOURCE_DIR}/TextEditor.cpp
     )
-    if(HAVE_STATIC_LIBSTDCXX)
+    if(STATIC_LIBSTDCXX AND HAVE_STATIC_LIBSTDCXX)
         target_link_options(SIM_65C02 PRIVATE
             -static-libgcc
             -static-libstdc++
@@ -125,6 +136,8 @@ if(EMSCRIPTEN)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Compiler/CompilerFrontend_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/ConfigWatcher_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKInstaller_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKDownloader_Wasm.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/AppUpdater_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKManager_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformAppRuntime_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformCapabilities_Wasm.cpp"
@@ -148,6 +161,8 @@ else()
     target_sources(SIM_65C02 PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/ConfigWatcher_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKInstaller_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKDownloader_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/AppUpdater_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKManager_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformAppRuntime_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Platform/PlatformCapabilities_Default.cpp"
@@ -185,20 +200,26 @@ if(NOT EMSCRIPTEN)
     )
     add_dependencies(SIM_65C02 embedded_compilers sdk_resource)
     if(ENABLE_FFMPEG)
-        target_sources(SIM_65C02 PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder.cpp"
-        )
-        if(FFMPEG_USE_DYNAMIC_LOADER)
+        if(FFMPEG_USE_CLI_BACKEND)
             target_sources(SIM_65C02 PRIVATE
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegRuntime_Dynamic.cpp"
-                "${EMBEDDED_FFMPEG_LINUX_CPP}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder_Cli.cpp"
             )
-            add_dependencies(SIM_65C02 embedded_ffmpeg_bundle)
-            target_link_libraries(SIM_65C02 PRIVATE ${CMAKE_DL_LIBS})
         else()
             target_sources(SIM_65C02 PRIVATE
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegRuntime_Direct.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder.cpp"
             )
+            if(FFMPEG_USE_DYNAMIC_LOADER)
+                target_sources(SIM_65C02 PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegRuntime_Dynamic.cpp"
+                    "${EMBEDDED_FFMPEG_LINUX_CPP}"
+                )
+                add_dependencies(SIM_65C02 embedded_ffmpeg_bundle)
+                target_link_libraries(SIM_65C02 PRIVATE ${CMAKE_DL_LIBS})
+            else()
+                target_sources(SIM_65C02 PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegRuntime_Direct.cpp"
+                )
+            endif()
         endif()
     else()
         target_sources(SIM_65C02 PRIVATE
@@ -212,6 +233,10 @@ target_compile_definitions(SIM_65C02 PRIVATE
     USE_BOOKMARK 
 )
 target_compile_definitions(SIM_65C02 PRIVATE PROJECT_VERSION="${GIT_VERSION}")
+if(NOT DEFINED SDK_ZIP_EXPECTED_SHA256)
+    set(SDK_ZIP_EXPECTED_SHA256 "")
+endif()
+target_compile_definitions(SIM_65C02 PRIVATE SDK_ZIP_EXPECTED_SHA256="${SDK_ZIP_EXPECTED_SHA256}")
 
 if(SYSTEM_MOS_CLANG)
     target_compile_definitions(SIM_65C02 PRIVATE MOS_CLANG_DEFAULT_PATH="${SYSTEM_MOS_CLANG}")
@@ -225,5 +250,8 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
     install(FILES "${ICON_PNG}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps" RENAME "dev.manufloso.sim_65c02.png")
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/flatpak/dev.manufloso.sim_65c02.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
     install(FILES "${METAINFO_XML_OUT}" DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo")
+    if(NOT EMBED_SDK_ZIP)
+        install(FILES "${SDK_ZIP}" DESTINATION "${CMAKE_INSTALL_DATADIR}/65c02-SIM" OPTIONAL)
+    endif()
 endif()
 

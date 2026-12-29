@@ -8,7 +8,7 @@ This guide provides a comprehensive walkthrough for building the **65c02-SIM** e
 
 - [Overview & Architecture](#overview--architecture)
 - [Prerequisites & Package Setup](#prerequisites--package-setup)
-  - [Linux (Fedora / Ubuntu / Arch / openSUSE)](#linux-fedora--ubuntu--arch--opensuse)
+  - [Linux (Fedora / Ubuntu / Arch / openSUSE / Alpine / Void)](#linux-fedora--ubuntu--arch--opensuse--alpine--void)
   - [Windows Cross-Compilation Prerequisites](#windows-cross-compilation-prerequisites)
   - [WebAssembly Prerequisites](#webassembly-prerequisites)
   - [Optional SDK & Flatpak Tools](#optional-sdk--flatpak-tools)
@@ -51,31 +51,39 @@ The 65c02-SIM build system is modularized using modern **CMake 3.28+** and **C++
 
 ## Prerequisites & Package Setup
 
-65c02-SIM keeps host requirements minimal by using a native OpenGL loader (`GLLoader`, replacing GLAD/Jinja2), a pure-Python PNG/ICO icon pipeline (removing ImageMagick, `rsvg-convert`, and Pillow from the C++ build), static **MbedTLS 3.6.5** (`USE_SYSTEM_OPENSSL=OFF`), and self-contained **BtbN FFmpeg** runtime embedding (`USE_SYSTEM_FFMPEG=OFF`).
+65c02-SIM keeps host requirements minimal by using a native OpenGL loader (`GLLoader`, replacing GLAD/Jinja2) and a pure-Python PNG/ICO icon pipeline (removing ImageMagick, `rsvg-convert`, and Pillow from the C++ build). On Linux, it dynamically links system **OpenSSL** (`USE_SYSTEM_OPENSSL=AUTO`), **FFmpeg** (`USE_SYSTEM_FFMPEG=ON`), **SDL3** (`USE_SYSTEM_SDL3=AUTO`), and **miniz** (`USE_SYSTEM_MINIZ=AUTO`) when available; Windows builds default to static **MbedTLS 3.6.5** and self-contained **BtbN FFmpeg** runtime embedding.
 
-### Linux (Fedora / Ubuntu / Arch / openSUSE)
+### Linux (Fedora / Ubuntu / Arch / openSUSE / Alpine / Void)
 
-Install the minimal toolchain and SDL3 development package for your distribution:
+Install the toolchain, SDL3, OpenSSL, and FFmpeg development packages for your distribution:
 
-- **Fedora (`dnf`):**
+- **Fedora (`dnf`, no RPM Fusion required):**
   ```bash
-  sudo dnf install -y gcc-c++ libstdc++-static cmake ninja-build mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  sudo dnf install -y gcc-c++ cmake ninja-build mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel openssl-devel libavcodec-free-devel libavformat-free-devel libswscale-free-devel libavutil-free-devel
   ```
 - **Ubuntu / Debian (`apt`):**
   ```bash
   sudo apt update
-  sudo apt install -y g++ cmake ninja-build mold ccache git tar xz-utils python3 pkg-config libsdl3-dev
+  sudo apt install -y g++ cmake ninja-build mold ccache git tar xz-utils python3 pkg-config libsdl3-dev libssl-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev
   ```
 - **Arch Linux (`pacman`):**
   ```bash
-  sudo pacman -S --needed gcc cmake ninja mold ccache git tar xz python pkgconf sdl3
+  sudo pacman -S --needed gcc cmake ninja mold ccache git tar xz python pkgconf sdl3 openssl ffmpeg
   ```
 - **openSUSE (`zypper`):**
   ```bash
-  sudo zypper install -y gcc-c++ libstdc++-devel-static cmake ninja mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  sudo zypper install -y gcc-c++ cmake ninja mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel libopenssl-devel 'pkgconfig(libavcodec)' 'pkgconfig(libavformat)' 'pkgconfig(libswscale)' 'pkgconfig(libavutil)'
+  ```
+- **Alpine (`apk`):**
+  ```bash
+  sudo apk add g++ cmake ninja mold ccache git tar xz python3 pkgconf sdl3-dev openssl-dev ffmpeg-dev
+  ```
+- **Void Linux (`xbps-install`):**
+  ```bash
+  sudo xbps-install -Sy gcc cmake ninja mold ccache git tar xz python3 pkg-config SDL3-devel openssl-devel ffmpeg6-devel
   ```
 
-> **Note:** On Fedora and openSUSE, `libstdc++-static` / `libstdc++-devel-static` enables static `libstdc++` linking in Release builds via `cmake/CompilerOptions.cmake` when present (`HAVE_STATIC_LIBSTDCXX`). If `libsdl3-dev` / `SDL3-devel` is unavailable or `USE_SYSTEM_SDL3=OFF` is used, CMake fetches and builds SDL3 from source via `FetchContent` (which requires X11/Wayland/audio development headers).
+> **Note:** On **Ubuntu 24.04 / Debian 12** where `libsdl3-dev` is unavailable in the default repositories, omit `libsdl3-dev`: CMake (`USE_SYSTEM_SDL3=AUTO`) automatically falls back to building SDL3 via `FetchContent` (requiring X11/Wayland/audio development headers). Fedora's `ffmpeg-free` packages work out of the box with no RPM Fusion repository required. Static `libstdc++` linking is disabled by default on Linux (`STATIC_LIBSTDCXX=OFF`) and reserved for the generic CI release binary.
 
 ### Windows Cross-Compilation Prerequisites
 
@@ -138,7 +146,7 @@ The repository includes a unified entry point, `./build.sh`, which delegates to 
 ### Modular Script Architecture (`src/build/`)
 
 - **`src/build/common.sh`**: Shared CLI argument parsing, build directory resolution, `ccache` / `Ninja` / `mold` auto-detection, and common logging helpers.
-- **`src/build/deps_check.sh`**: Interactive cross-distro dependency checker supporting `dnf`, `apt`, `pacman`, and `zypper`. When required tools or libraries are missing, it offers automatic installation (re-invoking with root privileges or printing copy-pasteable install commands with an interactive retry loop) and writes a `missing_dependencies.txt` fallback file if automated installation cannot proceed.
+- **`src/build/deps_check.sh`**: Interactive cross-distro dependency checker supporting `apt-get`, `dnf`, `pacman`, `zypper`, `apk`, and `xbps-install`. Checks toolchain, SDL3 (with automatic `FetchContent` fallback guidance on Ubuntu/Debian releases lacking `libsdl3-dev`), OpenSSL, and FFmpeg development packages. When required tools or libraries are missing, it offers automatic installation (re-invoking with root privileges or printing copy-pasteable install commands with an interactive retry loop) and writes a `missing_dependencies.txt` fallback file if automated installation cannot proceed.
 - **`src/build/target_linux.sh`**: Configures and compiles native Linux Release/Debug builds and executes `ctest`.
 - **`src/build/target_win.sh`**: Configures and compiles 64-bit Windows cross-builds via `cmake/mingw-toolchain.cmake` and runs `unit_tests.exe` under `wine` when present.
 - **`src/build/target_web.sh`**: Bootstraps `emsdk_local/` if needed, runs `emcmake`, copies `coi-serviceworker.js`, and builds `output/web/roms/roms.json` using Python 3's standard-library `json` module.
@@ -196,7 +204,8 @@ During Linux builds, `src/build/target_linux.sh`:
 1. Detects `ccache` and configures it with a 15 GB cache ceiling (`CCACHE_SLOPPINESS="pch_defines,time_macros"`).
 2. Detects `Ninja` as the high-speed build generator.
 3. Enforces the `mold` linker for sub-second linking.
-4. Compiles `65c02_core`, `imgui_lib`, and `SIM_65C02`. When `USE_SYSTEM_FFMPEG=OFF` (default), CMake fetches prebuilt BtbN Linux FFmpeg shared libraries and embeds them into the executable (`FFmpegRuntime_Dynamic`) alongside static MbedTLS 3.6.5 (`USE_SYSTEM_OPENSSL=OFF`), producing a single self-contained `output/SIM_65C02` binary.
+4. Compiles `65c02_core`, `imgui_lib`, and `SIM_65C02`, linking dynamically against system SDL3, OpenSSL, FFmpeg (`USE_SYSTEM_FFMPEG=ON` via `pkg-config`), and `miniz` when detected (reducing the executable size dramatically compared to embedded runtime builds). Pass `-DUSE_SYSTEM_FFMPEG=CLI` to shell out to a system `ffmpeg` binary via POSIX pipes, or `-DUSE_SYSTEM_FFMPEG=OFF` to embed prebuilt BtbN FFmpeg shared libraries (`FFmpegRuntime_Dynamic`).
+   - **FFmpeg Codec Cascade:** Video recording selects the first available encoder at runtime — **MP4**: `libx264` -> `libopenh264` -> `H.264` -> `MPEG-4`; **MKV**: additionally tries `libvpx-vp9`, `libvpx`, and `libsvtav1` — working out of the box on `org.freedesktop.Platform//26.08` and Fedora `ffmpeg-free` without requiring `codecs-extra` or `libx264`.
 5. Executes the complete Google Test suite via `ctest --test-dir <build_dir> -j $(nproc) --output-on-failure`.
 6. Copies the finished binary to `output/SIM_65C02`.
 
@@ -308,7 +317,7 @@ To make the built-in IDE, cartridge generator, and media recording tools work wi
 - **mtools (`4.0.50`):** Configured with `--disable-floppyd --without-x` for FAT16 SD image manipulation (`mmd`, `mcopy`), with `x-checker-data` tracking upstream releases.
 - **Python 3 Modules:** Defined in `flatpak/python3-modules.yml` (`mido==1.3.3` and `pillow==11.1.0` for `SDK.zip` generation tools), installed under `/app` and exposed via `PYTHONPATH=/app/lib/python3.14/site-packages`. (`Jinja2` and `packaging` were removed along with GLAD.)
 
-Because `flatpak-builder` executes module builds offline, `sim_65c02` builds via `buildsystem: cmake-ninja` with `-DBUILD_UNIT_TESTS=OFF`, `-DBUILD_SDK_BUNDLE=ON`, `-DUSE_SYSTEM_SDL3=ON`, `-DUSE_SYSTEM_OPENSSL=ON`, `-DUSE_SYSTEM_FFMPEG=ON`, and `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. Passing `-DBUILD_SDK_BUNDLE=ON` builds `SDK.zip` directly from the in-tree `sdk/`, `tools/`, and `assets/` directories during the CMake build. Its third-party `FetchContent` dependencies are declared as manifest sources under `_flatpak_deps/` and discovered automatically by `cmake/Dependencies.cmake` (`FETCHCONTENT_SOURCE_DIR_<DEP>`).
+Because `flatpak-builder` executes module builds offline, `sim_65c02` builds via `buildsystem: cmake-ninja` with `-DBUILD_UNIT_TESTS=OFF`, `-DBUILD_SDK_BUNDLE=ON`, `-DEMBED_SDK_ZIP=OFF`, `-DUSE_SYSTEM_SDL3=ON`, `-DUSE_SYSTEM_OPENSSL=ON`, `-DUSE_SYSTEM_FFMPEG=ON`, and `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. Passing `-DBUILD_SDK_BUNDLE=ON` with `-DEMBED_SDK_ZIP=OFF` builds `SDK.zip` (excluding `assets/screenshots/`) directly from the in-tree `sdk/`, `tools/`, and `assets/` directories and installs it externally to `/app/share/65c02-SIM/SDK.zip`. Its third-party `FetchContent` dependencies are declared as manifest sources under `_flatpak_deps/` and discovered automatically by `cmake/Dependencies.cmake` (`FETCHCONTENT_SOURCE_DIR_<DEP>`). The FFmpeg codec cascade works directly on `org.freedesktop.Platform//26.08` without `codecs-extra` or `libx264`.
 
 ### Flathub Auto-Updates & Metainfo Stamping
 
@@ -368,18 +377,17 @@ Modern C++ features utilized across the codebase include `std::span`, `std::expe
 
 ### Mold Linker Integration
 
-On Linux, `cmake/CompilerOptions.cmake` prefers the **mold** high-speed linker when present and checks for `libstdc++.a` (`HAVE_STATIC_LIBSTDCXX`) before enabling static `libstdc++` linking in `Release`:
+On Linux, `cmake/CompilerOptions.cmake` prefers the **mold** high-speed linker when present and enables Identical Code Folding (`-Wl,--icf=safe`). Static `libstdc++` linking is opt-in via `STATIC_LIBSTDCXX` (`OFF` by default on Linux; `ON` for the generic CI release binary) without `--whole-archive`:
 
 ```cmake
 if(UNIX AND NOT EMSCRIPTEN)
     find_program(MOLD_PATH mold)
     if(MOLD_PATH)
         set(CMAKE_LINKER_TYPE MOLD)
-        add_link_options("-fuse-ld=mold")
+        add_link_options("-fuse-ld=mold" "-Wl,--icf=safe")
     endif()
-    # ... checks -print-file-name=libstdc++.a -> HAVE_STATIC_LIBSTDCXX
-    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND HAVE_STATIC_LIBSTDCXX)
-        add_link_options("-Wl,--whole-archive" "-lstdc++" "-Wl,--no-whole-archive")
+    if(STATIC_LIBSTDCXX)
+        add_link_options("-static-libstdc++" "-static-libgcc")
     endif()
 endif()
 ```
@@ -415,7 +423,8 @@ In `Release` and `RelWithDebInfo` configurations, `cmake/CompilerOptions.cmake` 
   - **Emscripten (Wasm)**: Passes `-flto=full` in `CMAKE_C_FLAGS_RELEASE`, `CMAKE_CXX_FLAGS_RELEASE`, and Release link options.
 - **Common Optimization Flags (`Release` & `RelWithDebInfo`)**: `-O3 -ffunction-sections -fdata-sections -fno-math-errno -fno-trapping-math`, plus `-fno-plt` on Linux ELF (`UNIX AND NOT APPLE AND NOT EMSCRIPTEN`).
 - **Release-Only Flags**: `-DNDEBUG -fomit-frame-pointer` and native linker flags `-Wl,-O3 -Wl,--as-needed -Wl,--gc-sections -s` (`-Wl,--gc-sections` in `RelWithDebInfo`).
-- **Alignment & Visibility**: `-fvisibility=hidden -fvisibility-inlines-hidden` (non-Windows), and `-falign-functions=32 -falign-loops=32 -falign-jumps=32` on GCC (`GNU`, without `-falign-labels=32`).
+- **Alignment & Visibility**: `-fvisibility=hidden -fvisibility-inlines-hidden` (non-Windows). `-falign-functions=32 -falign-loops=32 -falign-jumps=32` is scoped exclusively to `65c02_core` (GCC, without `-falign-labels=32`) so hot emulation loops stay cache-line aligned without inflating frontend code size.
+- **Size Optimization for UI & Third-Party Targets**: `-Os` is applied to `imgui_lib`, `ImGuiFileDialog`, `TextEditor`, and fetched `miniz` to keep binary size small with no emulation-loop cost.
 
 ### Opt-In Architecture & PGO Options
 
@@ -437,27 +446,30 @@ External libraries are fetched and built automatically during the first CMake ru
 
 | Option | Default | Effect |
 |---|---|---|
-| `USE_SYSTEM_SDL3` | `OFF` | Uses system SDL3 (`find_package(SDL3 REQUIRED CONFIG)`) instead of fetching/building SDL3 via `FetchContent`. |
-| `USE_SYSTEM_OPENSSL` | `OFF` | Links system OpenSSL instead of fetching/building static **MbedTLS 3.6.5** for `cpp-httplib` TLS. |
+| `USE_SYSTEM_SDL3` | `AUTO` | Uses system SDL3 when found; otherwise falls back to fetching/building SDL3 via `FetchContent`. |
+| `USE_SYSTEM_OPENSSL` | `AUTO` | Uses system OpenSSL on Unix when found, or **MbedTLS 3.6.5** on Windows / fallback (`cpp-httplib` TLS). |
 | `ENABLE_FFMPEG` | `ON` | Enables video/audio and GIF recording support via FFmpeg. |
-| `USE_SYSTEM_FFMPEG` | `OFF` | Links system FFmpeg via `pkg-config` (e.g., Flatpak) instead of embedding prebuilt BtbN FFmpeg libraries (`FFmpegRuntime_Dynamic`). |
-| `BUILD_SDK_BUNDLE` | `OFF` | Builds `SDK.zip` from `sdk/`, `tools/`, and `assets/` during the CMake build. |
+| `USE_SYSTEM_FFMPEG` | `ON` | `ON`: system FFmpeg via `pkg-config`. `CLI`: system `ffmpeg` binary via POSIX pipes. `AUTO`: system if found, else embedded BtbN runtime. `OFF`: embedded BtbN runtime (`FFmpegRuntime_Dynamic`). |
+| `USE_SYSTEM_MINIZ` | `AUTO` | Uses system `miniz` when available; otherwise fetches `miniz` via `FetchContent` (compiled with `-Os`). |
+| `EMBED_SDK_ZIP` | `OFF` (Linux/Flatpak) / `ON` (Windows) | Embeds `SDK.zip` in `.rodata` when `ON`; when `OFF`, loads it externally (`/app/share/65c02-SIM/SDK.zip` in Flatpak or `./SDK.zip` beside the binary on portable Linux builds). |
+| `STATIC_LIBSTDCXX` | `OFF` (Linux) / `ON` (generic CI) | Links `libstdc++` statically (without `--whole-archive`); enabled for the generic cross-distro Linux release binary. |
+| `BUILD_SDK_BUNDLE` | `OFF` | Builds `SDK.zip` (excluding `assets/screenshots/`) from `sdk/`, `tools/`, and `assets/` during the CMake build. |
 | `BUILD_UNIT_TESTS` | `ON` | Builds the Google Test suite (`unit_tests`). |
 
 | Dependency | Version / Branch | Purpose | Integration Method |
 |---|---|---|---|
-| **SDL3** | `release-3.4.20` | Audio callbacks, window creation, keyboard/mouse events | `FetchContent` (or system when `USE_SYSTEM_SDL3=ON`) |
-| **Dear ImGui** | `v1.93.0` | Dockable GUI panels, memory editor, debugger windows | `FetchContent` static library (`imgui_lib`) |
-| **ImGuiFileDialog** | `v0.6.8` | Cross-platform file picker modal dialogs | `FetchContent` + `patch_imguifiledialog.cmake` (clipper fix) |
-| **ImGuiColorTextEdit**| `ca2f9f1462e3b60e56351bc466acda448c5ea50d` | In-app assembly and script code editor | `FetchContent` + `patch_imguicolortextedit.cmake` |
+| **SDL3** | `release-3.4.20` | Audio callbacks, window creation, keyboard/mouse events | `AUTO`: system package or `FetchContent` fallback |
+| **Dear ImGui** | `v1.93.0` | Dockable GUI panels, memory editor, debugger windows | `FetchContent` static library (`imgui_lib`, `-Os`) |
+| **ImGuiFileDialog** | `v0.6.8` | Cross-platform file picker modal dialogs | `FetchContent` (`-Os`) + `patch_imguifiledialog.cmake` (clipper fix) |
+| **ImGuiColorTextEdit**| `ca2f9f1462e3b60e56351bc466acda448c5ea50d` | In-app assembly and script code editor | `FetchContent` (`-Os`) + `patch_imguicolortextedit.cmake` |
 | **nlohmann/json** | `v3.12.0` | Cartridge manifests, profiler export, configuration JSON | `FetchContent` (header-only archive) |
-| **Miniz** | `3.1.2` | ZIP cartridge decompression and save-state compression | `FetchContent` |
+| **Miniz** | `3.1.2` | ZIP cartridge decompression and save-state compression | `AUTO`: system package or `FetchContent` (`-Os`) |
 | **ASIO** | `asio-1-39-0` | Standalone asynchronous I/O for ESP8266 Wi-Fi emulation | `FetchContent` (`ASIO_STANDALONE`) |
 | **cpp-httplib** | `v0.66.0` | HTTP/HTTPS client for online update checks and web assets | `FetchContent` + MbedTLS / OpenSSL TLS support |
-| **MbedTLS / OpenSSL** | `mbedtls-3.6.5` / System | TLS encryption for HTTP client | Static `FetchContent` MbedTLS (`USE_SYSTEM_OPENSSL=OFF`) or System OpenSSL (`USE_SYSTEM_OPENSSL=ON`) |
+| **MbedTLS / OpenSSL** | `mbedtls-3.6.5` / System | TLS encryption for HTTP client | `AUTO`: System OpenSSL on Unix, static `FetchContent` MbedTLS on Windows / fallback |
 | **Google Test** | `v1.18.0` | Unit testing framework (`GTest::gtest_main`) | `FetchContent` |
 | **LLVM-MOS SDK** | `v23.4.0` | Embedded C compiler toolchain (`mos-clang`) for 6502 | `FetchContent` / System compiler detection |
-| **FFmpeg** | `8.1.3` / BtbN latest | Video/audio recording and GIF export | Embedded BtbN runtime via `FFmpegRuntime_Dynamic` (`USE_SYSTEM_FFMPEG=OFF`, Linux & Windows) or system `pkg-config` (`USE_SYSTEM_FFMPEG=ON`, Flatpak) |
+| **FFmpeg** | `8.1.3` / BtbN latest | Video/audio recording and GIF export | `ON`: system `pkg-config` (default), `CLI`: system `ffmpeg` via POSIX pipes, `AUTO`: system or BtbN, `OFF`: embedded BtbN runtime (`FFmpegRuntime_Dynamic`) |
 
 ---
 
@@ -470,7 +482,7 @@ The build system utilizes a custom Python utility (`cmake/embed_resource.py`), i
 3. **LLVM-MOS Compiler VFS (`embedded_llvm_mos.h`):** On desktop builds, standard library headers, runtime libraries (`sdk/src/Libs`, `sdk/microdos/Libs`), linker scripts (`sdk/linker/link.ld`), and BIOS definitions (`sdk/linker/bios.s`) are embedded into a flat zlib-compressed `EmbeddedVfsEntry` `.rodata` table decompressed lazily via `miniz`, allowing the built-in IDE to compile 6502 C code out-of-the-box without requiring an external toolchain.
 4. **Cascadia Mono Font (`CascadiaMono.cpp`):** Binary compressed TTF data stored zero-copy in `.rodata` and exposed via `GetCascadiaMonoCompressedTTF()` (`std::span<const uint8_t>`), decoded from Base85 to eliminate text-encoding bloat.
 5. **SID Wavetables (`SIDWaveTables.cpp`):** High-precision precalculated wavetables for the MOS 6581/8580 SID sound generator.
-6. **SDK Bundle (`sdk_zip.h`):** Packages `SDK.zip` into `.rodata` exposed zero-copy via `GetSdkZipData()` (`std::span<const uint8_t>`) so users can extract SDK files directly from the UI. When configuring CMake with `-DBUILD_SDK_BUNDLE=ON` (such as in Flatpak builds), CMake builds `SDK.zip` from `sdk/`, `tools/`, and `assets/` during the build if a pre-built archive is not present.
+6. **SDK Bundle (`sdk_zip.h` / external `SDK.zip`):** On Windows (`EMBED_SDK_ZIP=ON`), `SDK.zip` is packaged into `.rodata` exposed zero-copy via `GetSdkZipData()` (`std::span<const uint8_t>`). On Linux and Flatpak (`EMBED_SDK_ZIP=OFF`), `SDK.zip` is externalized (`/app/share/65c02-SIM/SDK.zip` in Flatpak, `./SDK.zip` beside the binary in portable Linux builds), and `assets/screenshots/` is excluded from the archive. When configuring CMake with `-DBUILD_SDK_BUNDLE=ON` (such as in Flatpak builds), CMake builds `SDK.zip` from `sdk/`, `tools/`, and `assets/` (excluding `assets/screenshots/`) if a pre-built archive is not present. At runtime, a unified missing/outdated SDK popup provides SHA-256 verification against `SDK.zip.sha256`, a link to the release download page, one-click auto-download, and ignore once / ignore permanently preferences stored under `[SDK]` in `config.ini`.
 7. **AppStream Metainfo (`dev.manufloso.sim_65c02.metainfo.xml`):** On Linux and Flatpak builds, `cmake/embed_resource.py --mode metainfo` stamps the `<releases>` entry in the generated metainfo XML with the Git tag version and commit date at build time before installation.
 
 The OpenGL frontend also disables unused default framebuffer attachments (`SDL_GL_DEPTH_SIZE = 0`, `SDL_GL_STENCIL_SIZE = 0`) to reduce GPU memory footprint.
@@ -482,12 +494,12 @@ The OpenGL frontend also disables unused default framebuffer attachments (`SDL_G
 Continuous Integration and Release Packaging are managed via **GitHub Actions** (`.github/workflows/release.yml`):
 - **Triggers:** Execution runs on release version tags (`v*`) or via manual trigger (`workflow_dispatch`).
 - **Pipeline Workflow:**
-  1. **Minimal Core (`build-core-nsf`):** Compiles the headless core executable for NSF sound execution.
-  2. **SDK Packaging (`sdk`):** Generates toolchain libraries, includes MicroDOS, MSBasic, and packages `SDK.zip`.
-  3. **Linux Build (`build-linux`):** Runs in a minimal `fedora:latest` container without RPM Fusion (`gcc-c++ libstdc++-static ninja-build mold cmake ccache git tar xz python3 pkgconf-pkg-config SDL3-devel`), embeds BtbN FFmpeg and static MbedTLS automatically, runs unit tests via `ctest`, and outputs a self-contained `output/SIM_65C02`.
+  1. **Minimal Core (`build-core-nsf`):** Runs on `ubuntu:22.04` (`glibc 2.35`) with `g++-14` and CMake >= 3.28 to compile the headless core executable for NSF sound execution.
+  2. **SDK Packaging (`sdk`):** Generates toolchain libraries, includes MicroDOS, MSBasic, and packages `SDK.zip` (excluding `assets/screenshots/`) along with `SDK.zip.sha256`.
+  3. **Linux Build (`build-linux`):** Runs on `ubuntu:22.04` (`glibc 2.35`) with `g++-14` and CMake >= 3.28 to produce a generic cross-distro Linux binary (`-DUSE_SYSTEM_SDL3=OFF -DUSE_SYSTEM_OPENSSL=ON -DUSE_SYSTEM_FFMPEG=CLI -DSTATIC_LIBSTDCXX=ON -DEMBED_SDK_ZIP=OFF`), runs unit tests via `ctest`, and outputs `output/SIM_65C02`.
   4. **Windows Cross-Build & Test (`build-windows`, `test-windows`):** Runs in a minimal `fedora:latest` container without RPM Fusion (`ucrt64-gcc ucrt64-gcc-c++ ucrt64-crt ucrt64-headers ucrt64-binutils ninja-build cmake ccache git tar xz unzip python3`), builds the standalone `SIM_65C02.exe`, and validates `unit_tests.exe` under Wine.
   5. **WebAssembly Deployment (`build-web`):** Installs `cc65 python3-pip zip dosfstools mtools ccache ninja-build` (plus `pillow` and `mido` for SDK tools; no `imagemagick`, `librsvg2-bin`, or `jq`), compiles the Wasm SPA, generates `roms.json` with Python 3 stdlib `json`, and deploys `output/web` to `gh-pages`.
   6. **Flatpak Bundles (`build-flatpak`):** Builds a multi-arch matrix (`x86_64` on `ubuntu-latest` and `aarch64` on `ubuntu-24.04-arm`) inside a privileged `fedora:latest` container with `org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, and `org.flatpak.Builder`. Runs `./build.sh --target flatpak --local-sources` (including `desktop-file-validate`, `appstreamcli validate`, and `flatpak-builder-lint`) and packages `dev.manufloso.sim_65c02-x86_64.flatpak` and `dev.manufloso.sim_65c02-aarch64.flatpak`.
-  7. **GitHub Release (`release`):** Attaches `SIM_65C02` (Linux), `SIM_65C02.exe` (Windows), `dev.manufloso.sim_65c02-x86_64.flatpak` (Flatpak x86_64), `dev.manufloso.sim_65c02-aarch64.flatpak` (Flatpak aarch64), and `SDK.zip` to the GitHub release.
+  7. **GitHub Release (`release`):** Attaches `SIM_65C02` (Linux), `SIM_65C02.exe` (Windows), `dev.manufloso.sim_65c02-x86_64.flatpak` (Flatpak x86_64), `dev.manufloso.sim_65c02-aarch64.flatpak` (Flatpak aarch64), `SDK.zip`, and `SDK.zip.sha256` to the GitHub release.
   8. **Wiki Synchronization (`update-wiki`):** Automatically syncs documentation from `wiki/` on the `master` branch to the live GitHub Wiki repository.
   9. **Flathub Manifest Sync (`update-flathub`):** Runs after `release` on version tags (`refs/tags/`). When the optional `FLATHUB_TOKEN` GitHub Secret is configured, it clones `flathub/dev.manufloso.sim_65c02`, copies `flatpak/dev.manufloso.sim_65c02.yml` and `flatpak/python3-modules.yml` with the tagged `tag` and `commit` SHA stamped on the `65c02-SIM` source, pushes `release/<tag>`, and opens a Pull Request against `master` if none is open; otherwise, it logs a notice and leaves tag tracking to Flathub's `flatpak-external-data-checker`.

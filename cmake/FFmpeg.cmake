@@ -1,10 +1,11 @@
 option(ENABLE_FFMPEG "Enable FFmpeg video/audio recording" ON)
-set(USE_SYSTEM_FFMPEG "OFF" CACHE STRING "FFmpeg provider on Linux: OFF (embedded BtbN), ON (system pkg-config), AUTO")
-set_property(CACHE USE_SYSTEM_FFMPEG PROPERTY STRINGS OFF ON AUTO)
+set(USE_SYSTEM_FFMPEG "ON" CACHE STRING "FFmpeg provider on Linux: ON (system pkg-config), CLI (system ffmpeg binary via pipes), AUTO (system pkg-config or embedded BtbN), OFF (embedded BtbN)")
+set_property(CACHE USE_SYSTEM_FFMPEG PROPERTY STRINGS ON CLI AUTO OFF)
 
 set(FFMPEG_LIBRARIES "")
 set(FFMPEG_INCLUDE_DIRS "")
 set(FFMPEG_USE_DYNAMIC_LOADER OFF)
+set(FFMPEG_USE_CLI_BACKEND OFF)
 set(FFMPEG_EMBEDDED_LINUX_LIBS "")
 
 if(NOT EMSCRIPTEN)
@@ -126,9 +127,23 @@ if(NOT EMSCRIPTEN)
         )
     elseif(UNIX AND NOT APPLE AND ENABLE_FFMPEG)
         set(_USE_SYS_FFMPEG OFF)
-        if(USE_SYSTEM_FFMPEG STREQUAL "ON" OR (USE_SYSTEM_FFMPEG STREQUAL "AUTO" AND FETCHCONTENT_FULLY_DISCONNECTED))
+        if(USE_SYSTEM_FFMPEG STREQUAL "CLI")
+            set(FFMPEG_USE_CLI_BACKEND ON)
+        elseif(USE_SYSTEM_FFMPEG STREQUAL "ON" OR (USE_SYSTEM_FFMPEG STREQUAL "AUTO" AND FETCHCONTENT_FULLY_DISCONNECTED))
             find_package(PkgConfig REQUIRED)
-            pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavformat libswscale libavutil)
+            pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavcodec libavformat libswscale libavutil)
+            if(NOT FFMPEG_FOUND)
+                message(FATAL_ERROR
+                    "System FFmpeg development libraries not found via pkg-config "
+                    "(libavcodec, libavformat, libswscale, libavutil).\n"
+                    "Install them for your distribution:\n"
+                    "  Fedora:        sudo dnf install libavcodec-free-devel libavformat-free-devel libswscale-free-devel libavutil-free-devel\n"
+                    "  Debian/Ubuntu: sudo apt install libavcodec-dev libavformat-dev libswscale-dev libavutil-dev\n"
+                    "  Arch Linux:    sudo pacman -S ffmpeg\n"
+                    "  openSUSE:      sudo zypper install 'pkgconfig(libavcodec)' 'pkgconfig(libavformat)' 'pkgconfig(libswscale)' 'pkgconfig(libavutil)'\n"
+                    "Or reconfigure with -DUSE_SYSTEM_FFMPEG=CLI, -DUSE_SYSTEM_FFMPEG=OFF (embedded BtbN), or -DENABLE_FFMPEG=OFF."
+                )
+            endif()
             set(_USE_SYS_FFMPEG ON)
         elseif(USE_SYSTEM_FFMPEG STREQUAL "AUTO")
             find_package(PkgConfig QUIET)
@@ -142,7 +157,7 @@ if(NOT EMSCRIPTEN)
 
         if(_USE_SYS_FFMPEG)
             set(FFMPEG_LIBRARIES PkgConfig::FFMPEG)
-        else()
+        elseif(NOT FFMPEG_USE_CLI_BACKEND)
             if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
                 if(NOT DEFINED FFMPEG_LINUXARM64_URL)
                     set(FFMPEG_LINUXARM64_URL "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linuxarm64-gpl-shared-9.1.tar.xz")

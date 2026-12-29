@@ -10,6 +10,8 @@ struct BackendErrorState;
 }  // namespace Backend
 
 namespace Control {
+struct CRTParams;
+struct EmulationState;
 struct PopupState;
 struct SDKState;
 struct UpdateState;
@@ -26,6 +28,8 @@ struct ModalContext {
     Control::PopupState& popups;
     Control::UpdateState& update;
     Control::SDKState& sdk;
+    Control::EmulationState& emulation;
+    const Control::CRTParams& crt;
     Control::RomCartridgeController& romCartridge;
     Control::StorageScriptController& storage;
     Control::BackendLifecycleController& lifecycle;

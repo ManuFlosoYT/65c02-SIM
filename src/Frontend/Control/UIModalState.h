@@ -28,15 +28,33 @@ struct DebuggerState {
 struct UpdateState {
     std::atomic<bool> available{false};
     std::string latestVersionTag;
+    std::string expectedFilename;
+    std::string releasePageUrl;
+    std::string downloadUrl;
+    std::string sha256Url;
+    std::string expectedSha256;
+    std::string replaceError;
 
     UpdateState() = default;
     UpdateState(const UpdateState& other)
         : available(other.available.load()),
-          latestVersionTag(other.latestVersionTag) {}
+          latestVersionTag(other.latestVersionTag),
+          expectedFilename(other.expectedFilename),
+          releasePageUrl(other.releasePageUrl),
+          downloadUrl(other.downloadUrl),
+          sha256Url(other.sha256Url),
+          expectedSha256(other.expectedSha256),
+          replaceError(other.replaceError) {}
     UpdateState& operator=(const UpdateState& other) {
         if (this != &other) {
             available.store(other.available.load());
             latestVersionTag = other.latestVersionTag;
+            expectedFilename = other.expectedFilename;
+            releasePageUrl = other.releasePageUrl;
+            downloadUrl = other.downloadUrl;
+            sha256Url = other.sha256Url;
+            expectedSha256 = other.expectedSha256;
+            replaceError = other.replaceError;
         }
         return *this;
     }
@@ -90,6 +108,12 @@ struct PopupState {
     }
 };
 
+enum class SDKPromptMode : std::uint8_t {
+    None = 0,
+    Missing = 1,
+    Outdated = 2
+};
+
 struct SDKState {
     std::vector<std::string> roms;
     std::vector<std::string> midis;
@@ -97,7 +121,17 @@ struct SDKState {
     bool loaded = false;
     bool showPopup = false;
     bool showUpdatePopup = false;
+    bool showIgnoreConfirmPopup = false;
+    bool ignoreMissingPermanently = false;
+    bool ignoreOutdatedPermanently = false;
+    SDKPromptMode promptMode = SDKPromptMode::None;
     std::string extractedVersion;
+    std::string expectedFilename = "SDK.zip";
+    std::string releaseTag;
+    std::string releasePageUrl;
+    std::string downloadUrl;
+    std::string expectedSha256;
+    bool sha256FetchStarted = false;
 };
 
 }  // namespace Control

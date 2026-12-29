@@ -25,6 +25,19 @@ std::filesystem::path GetExecutableDirectory() {
     return std::filesystem::current_path();
 }
 
+std::filesystem::path GetExecutablePath() {
+    return {};
+}
+
+bool CanSelfUpdate() noexcept {
+    return false;
+}
+
+bool ReplaceExecutableAndRestart(const std::filesystem::path& /*downloadedBinaryPath*/, std::string& outError) {
+    outError = "Self-update is not supported in WebAssembly.";
+    return false;
+}
+
 std::filesystem::path GetAppConfigDirectory() {
     return GetExecutableDirectory();
 }

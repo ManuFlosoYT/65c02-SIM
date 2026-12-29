@@ -12,6 +12,11 @@ list(FILTER CORE_SOURCES EXCLUDE REGEX ".*_(Win32|Posix|Linux|Wasm|Default)\\.cp
 
 # Main Core Library
 add_library(65c02_core STATIC ${CORE_SOURCES})
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(65c02_core PRIVATE
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-falign-functions=32;-falign-loops=32;-falign-jumps=32>
+    )
+endif()
 target_sources(65c02_core PRIVATE "${SID_WAVETABLES_CPP}")
 
 if(WIN32)

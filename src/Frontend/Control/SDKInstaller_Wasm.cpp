@@ -13,6 +13,14 @@ bool SDKInstaller::IsInstalled() {
     return false;
 }
 
+std::filesystem::path SDKInstaller::FindLocalSDKArchive() {
+    return {};
+}
+
+bool SDKInstaller::HasLocalSDKArchive() {
+    return false;
+}
+
 void SDKInstaller::ExtractBundledSDK() {}
 void SDKInstaller::DeleteSDK() {}
 void SDKInstaller::WriteManifest() {}
