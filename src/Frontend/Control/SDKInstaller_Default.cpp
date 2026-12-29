@@ -4,6 +4,7 @@
 #include "sdk_zip.h"
 
 #include <miniz.h>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -13,30 +14,10 @@ namespace fs = std::filesystem;
 
 namespace Control {
 
-fs::path SDKInstaller::GetSDKDir() {
-    return Frontend::Platform::GetAppDataDirectory() / "SDK";
-}
+namespace {
 
-bool SDKInstaller::IsInstalled() {
-    std::error_code ec;
-    return fs::exists(GetSDKDir(), ec);
-}
-
-void SDKInstaller::ExtractBundledSDK() {
-    const auto sdkData = GetSdkZipData();
-    if (sdkData.empty()) {
-        return;
-    }
-
-    mz_zip_archive zip_archive;
-    std::memset(&zip_archive, 0, sizeof(zip_archive));
-
-    if (mz_zip_reader_init_mem(&zip_archive, sdkData.data(), sdkData.size(), 0) == 0) {
-        Core::Logger::Error("SDKManager: Failed to initialize ZIP reader from bundled data");
-        return;
-    }
-
-    const fs::path sdkDir = GetSDKDir();
+bool ExtractFromArchive(mz_zip_archive& zip_archive) {
+    const fs::path sdkDir = SDKInstaller::GetSDKDir();
     fs::create_directories(sdkDir);
 
     int extractedCount = 0;
@@ -80,8 +61,68 @@ void SDKInstaller::ExtractBundledSDK() {
     }
 
     Core::Logger::Info("SDKManager: Extracted {} files to SDK/ directory", extractedCount);
+    return extractedCount > 0;
+}
+
+}  // namespace
+
+fs::path SDKInstaller::GetSDKDir() {
+    return Frontend::Platform::GetAppDataDirectory() / "SDK";
+}
+
+bool SDKInstaller::IsInstalled() {
+    std::error_code ec;
+    return fs::exists(GetSDKDir(), ec);
+}
+
+fs::path SDKInstaller::FindLocalSDKArchive() {
+    std::error_code ec;
+    const fs::path exeDir = Frontend::Platform::GetExecutableDirectory();
+    const std::array<fs::path, 4> candidates = {
+        exeDir / "SDK.zip",
+        exeDir.parent_path() / "share" / "65c02-SIM" / "SDK.zip",
+        Frontend::Platform::GetAppDataDirectory() / "SDK.zip",
+        fs::current_path(ec) / "SDK.zip",
+    };
+
+    for (const auto& candidate : candidates) {
+        if (!candidate.empty() && fs::is_regular_file(candidate, ec)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+bool SDKInstaller::HasLocalSDKArchive() {
+    return !GetSdkZipData().empty() || !FindLocalSDKArchive().empty();
+}
+
+void SDKInstaller::ExtractBundledSDK() {
+    mz_zip_archive zip_archive;
+    std::memset(&zip_archive, 0, sizeof(zip_archive));
+
+    const auto sdkData = GetSdkZipData();
+    if (!sdkData.empty()) {
+        if (mz_zip_reader_init_mem(&zip_archive, sdkData.data(), sdkData.size(), 0) == 0) {
+            Core::Logger::Error("SDKManager: Failed to initialize ZIP reader from bundled data");
+            return;
+        }
+    } else if (const fs::path archivePath = FindLocalSDKArchive(); !archivePath.empty()) {
+        if (mz_zip_reader_init_file(&zip_archive, archivePath.string().c_str(), 0) == 0) {
+            Core::Logger::Error("SDKManager: Failed to open local SDK archive {}", archivePath.string());
+            return;
+        }
+        Core::Logger::Info("SDKManager: Extracting local SDK archive from {}", archivePath.string());
+    } else {
+        Core::Logger::Warn("SDKManager: No bundled or local SDK.zip archive available to extract.");
+        return;
+    }
+
+    const bool extracted = ExtractFromArchive(zip_archive);
     mz_zip_reader_end(&zip_archive);
-    WriteManifest();
+    if (extracted) {
+        WriteManifest();
+    }
 }
 
 void SDKInstaller::DeleteSDK() {

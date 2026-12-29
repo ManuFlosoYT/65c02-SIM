@@ -7,7 +7,9 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <array>
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <string>
@@ -37,6 +39,99 @@ std::filesystem::path GetExecutableDirectory() {
 
 static bool IsDirectoryWritable(const std::filesystem::path& dir) {
     return !dir.empty() && access(dir.c_str(), W_OK) == 0;
+}
+
+std::filesystem::path GetExecutablePath() {
+    static const std::filesystem::path cached = []() -> std::filesystem::path {
+        std::error_code ec;
+        auto exePath = std::filesystem::read_symlink("/proc/self/exe", ec);
+        if (!ec && !exePath.empty()) {
+            return exePath;
+        }
+        return {};
+    }();
+    return cached;
+}
+
+bool CanSelfUpdate() noexcept {
+    if (std::getenv("FLATPAK_ID") != nullptr) {
+        return false;
+    }
+    try {
+        const auto exePath = GetExecutablePath();
+        return !exePath.empty() && IsDirectoryWritable(exePath.parent_path());
+    } catch (...) {
+        return false;
+    }
+}
+
+bool ReplaceExecutableAndRestart(const std::filesystem::path& downloadedBinaryPath, std::string& outError) {
+    if (!CanSelfUpdate()) {
+        outError = "Self-update is not permitted for this installation.";
+        return false;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(downloadedBinaryPath, ec) || ec) {
+        outError = "Downloaded update binary does not exist.";
+        return false;
+    }
+
+    constexpr auto kExecPerms = std::filesystem::perms::owner_exec |
+                                std::filesystem::perms::group_exec |
+                                std::filesystem::perms::others_exec;
+    std::filesystem::permissions(downloadedBinaryPath, kExecPerms, std::filesystem::perm_options::add, ec);
+    if (ec) {
+        outError = std::format("Failed to mark downloaded binary as executable: {}", ec.message());
+        return false;
+    }
+
+    const auto exePath = GetExecutablePath();
+    std::filesystem::rename(downloadedBinaryPath, exePath, ec);
+    if (ec) {
+        // Fallback across filesystems (e.g. EXDEV): stage next to target before atomic rename.
+        const auto stagedPath = exePath.parent_path() / (exePath.filename().string() + ".new");
+        std::error_code stageEc;
+        std::filesystem::copy_file(downloadedBinaryPath, stagedPath,
+                                   std::filesystem::copy_options::overwrite_existing, stageEc);
+        if (stageEc) {
+            outError = std::format("Failed to stage update binary: {}", stageEc.message());
+            return false;
+        }
+
+        std::filesystem::permissions(stagedPath, kExecPerms, std::filesystem::perm_options::add, stageEc);
+        if (stageEc) {
+            std::error_code rmEc;
+            std::filesystem::remove(stagedPath, rmEc);
+            outError = std::format("Failed to mark staged binary as executable: {}", stageEc.message());
+            return false;
+        }
+
+        std::filesystem::rename(stagedPath, exePath, stageEc);
+        if (stageEc) {
+            std::error_code rmEc;
+            std::filesystem::remove(stagedPath, rmEc);
+            outError = std::format("Failed to replace executable: {}", stageEc.message());
+            return false;
+        }
+
+        std::error_code rmEc;
+        std::filesystem::remove(downloadedBinaryPath, rmEc);
+    }
+
+    std::string exeStr = exePath.string();
+    const pid_t pid = fork();
+    if (pid < 0) {
+        outError = std::format("Failed to spawn updated executable: {}", std::strerror(errno));
+        return false;
+    }
+    if (pid == 0) {
+        setsid();
+        std::array<char*, 2> argv = {exeStr.data(), nullptr};
+        execv(exeStr.c_str(), argv.data());
+        _exit(127);
+    }
+    return true;
 }
 
 static std::filesystem::path ResolveXdgAppDirectory(const char* xdgEnvVar, const std::filesystem::path& homeSubdir) {

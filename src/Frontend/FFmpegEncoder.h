@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -76,7 +77,11 @@ private:
     bool shouldRecordRaw = true;
     bool shouldRecordProcessed = true;
     bool headerWritten = false;
+    bool isMp4 = false;
     Control::AudioFormat audioFormat = Control::AudioFormat::FLAC;
     std::vector<float> audioFloatScratch;
     std::vector<int16_t> audioS16Scratch;
+
+    struct CliState;
+    std::unique_ptr<CliState> cliState;
 };

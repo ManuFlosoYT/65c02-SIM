@@ -148,7 +148,11 @@ bool ConfigManager::Save(const EmulationState& emulation, const CRTParams& crt) 
     ofs << "hum_bar = " << (crt.humBar ? "true" : "false") << "\n";
     ofs << "# Options: RGB, Green P1, Amber P3, White P4\n";
     ofs << "monitor_type = " << MonitorTypeToString(crt.monitorType) << "\n";
-    ofs << "raster_beam = " << (crt.rasterBeam ? "true" : "false") << "\n";
+    ofs << "raster_beam = " << (crt.rasterBeam ? "true" : "false") << "\n\n";
+
+    ofs << "[SDK]\n";
+    ofs << "ignore_missing_sdk = " << (emulation.ignoreMissingSdk ? "true" : "false") << "\n";
+    ofs << "ignore_outdated_sdk = " << (emulation.ignoreOutdatedSdk ? "true" : "false") << "\n";
 
     ofs.close();
 
@@ -248,6 +252,12 @@ bool ConfigManager::Load(EmulationState& emulation, CRTParams& crt) {
                 crt.monitorType = ParseMonitorType(val, crt.monitorType);
             } else if (key == "raster_beam") {
                 crt.rasterBeam = ParseBool(val, crt.rasterBeam);
+            }
+        } else if (currentSection == "sdk") {
+            if (key == "ignore_missing_sdk") {
+                emulation.ignoreMissingSdk = ParseBool(val, emulation.ignoreMissingSdk);
+            } else if (key == "ignore_outdated_sdk") {
+                emulation.ignoreOutdatedSdk = ParseBool(val, emulation.ignoreOutdatedSdk);
             }
         }
     }

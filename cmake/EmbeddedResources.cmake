@@ -141,6 +141,12 @@ if(NOT EMSCRIPTEN)
     set(SDK_ZIP_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/sdk_zip.cpp")
     set(SDK_EMBED_ARGS --mode binary --input "${SDK_ZIP}" --var "GetSdkZipData")
 
+    if(EXISTS "${SDK_ZIP}")
+        file(SHA256 "${SDK_ZIP}" SDK_ZIP_EXPECTED_SHA256)
+    else()
+        set(SDK_ZIP_EXPECTED_SHA256 "")
+    endif()
+
     if(BUILD_SDK_BUNDLE)
         if(NOT SYSTEM_MOS_CLANG OR NOT MOS_BIN_DIR)
             message(FATAL_ERROR "BUILD_SDK_BUNDLE=ON requires LLVM-MOS compiler (SYSTEM_MOS_CLANG / MOS_BIN_DIR).")
@@ -186,21 +192,43 @@ if(NOT EMSCRIPTEN)
             COMMENT "Building SDK.zip from source via create-sdk.sh"
             VERBATIM
         )
+    endif()
 
-        target_embed_resource(sdk_resource
-            OUTPUT "${SDK_ZIP_H}"
-            OUTPUT_CPP "${SDK_ZIP_CPP}"
-            ARGS ${SDK_EMBED_ARGS}
-            DEPENDS "${SDK_ZIP}"
-            COMMENT "Embedding SDK.zip"
-        )
+    if(EMBED_SDK_ZIP)
+        if(BUILD_SDK_BUNDLE)
+            target_embed_resource(sdk_resource
+                OUTPUT "${SDK_ZIP_H}"
+                OUTPUT_CPP "${SDK_ZIP_CPP}"
+                ARGS ${SDK_EMBED_ARGS}
+                DEPENDS "${SDK_ZIP}"
+                COMMENT "Embedding SDK.zip"
+            )
+        else()
+            target_embed_resource(sdk_resource
+                OUTPUT "${SDK_ZIP_H}"
+                OUTPUT_CPP "${SDK_ZIP_CPP}"
+                ARGS ${SDK_EMBED_ARGS}
+                COMMENT "Embedding SDK.zip (if found)"
+            )
+        endif()
     else()
-        target_embed_resource(sdk_resource
+        get_filename_component(_SDK_GEN_DIR "${SDK_ZIP_H}" DIRECTORY)
+        file(MAKE_DIRECTORY "${_SDK_GEN_DIR}")
+        file(CONFIGURE
             OUTPUT "${SDK_ZIP_H}"
-            OUTPUT_CPP "${SDK_ZIP_CPP}"
-            ARGS ${SDK_EMBED_ARGS}
-            COMMENT "Embedding SDK.zip (if found)"
+            CONTENT "#pragma once\n#include <cstdint>\n#include <span>\nstd::span<const uint8_t> GetSdkZipData() noexcept;\n"
+            @ONLY
         )
+        file(CONFIGURE
+            OUTPUT "${SDK_ZIP_CPP}"
+            CONTENT "#include \"sdk_zip.h\"\nstd::span<const uint8_t> GetSdkZipData() noexcept { return {}; }\n"
+            @ONLY
+        )
+        if(BUILD_SDK_BUNDLE)
+            add_custom_target(sdk_resource DEPENDS "${SDK_ZIP}")
+        else()
+            add_custom_target(sdk_resource)
+        endif()
     endif()
 endif()
 

@@ -2,8 +2,12 @@
 #include "Frontend/FFmpegRuntime.h"
 #include "Frontend/Platform/PlatformUtils.h"
 #include "Hardware/Core/Logger.h"
-#include <cstring>
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <string_view>
+
+struct FFmpegEncoder::CliState {};
 
 FFmpegEncoder::FFmpegEncoder() = default;
 
@@ -27,6 +31,7 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
     this->processedWidth = config.processedWidth;
     this->processedHeight = config.processedHeight;
     this->audioFormat = config.audioFormat;
+    this->isMp4 = (config.format == Control::VideoFormat::MP4);
     this->shouldRecordRaw = config.recordRaw;
     this->shouldRecordProcessed = config.recordProcessed;
     this->nextAudioPts = 0;
@@ -140,15 +145,35 @@ void FFmpegEncoder::SetupSwsContext(SwsContext** ctx, int srcW, int srcH, AVCode
 
 bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outCodecCtx, int texWidth, int texHeight, const std::string& trackName, bool isDefault) {
     const auto& av = Frontend::FFmpegRuntime::GetApi();
-    const AVCodec* codec = av.avcodec_find_encoder_by_name("libx264");
-    if (codec == nullptr) {
-        codec = av.avcodec_find_encoder(AV_CODEC_ID_H264);
+    const AVCodec* codec = nullptr;
+
+    auto tryByName = [&av, &codec](const char* name) {
+        if (codec == nullptr) {
+            codec = av.avcodec_find_encoder_by_name(name);
+        }
+    };
+    auto tryById = [&av, &codec](AVCodecID id) {
+        if (codec == nullptr) {
+            codec = av.avcodec_find_encoder(id);
+        }
+    };
+
+    tryByName("libx264");
+    tryByName("libopenh264");
+    tryById(AV_CODEC_ID_H264);
+    if (!isMp4) {
+        tryByName("libvpx-vp9");
+        tryByName("libvpx");
+        tryByName("libsvtav1");
     }
+    tryById(AV_CODEC_ID_MPEG4);
 
     if (codec == nullptr) {
-        Core::Logger::Error("MediaExporter: H.264 encoder not found");
+        Core::Logger::Error("MediaExporter: No supported video encoder found");
         return false;
     }
+
+    Core::Logger::Info("MediaExporter: Using video encoder '{}'", codec->name != nullptr ? codec->name : "unknown");
 
     *outStream = av.avformat_new_stream(fmtCtx, codec);
     if (*outStream == nullptr) {
@@ -181,9 +206,14 @@ bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outC
     (*outStream)->disposition = isDefault ? AV_DISPOSITION_DEFAULT : 0;
 
     AVDictionary* param = nullptr;
-    av.av_dict_set(&param, "crf", "23", 0);
-    av.av_dict_set(&param, "preset", "ultrafast", 0);
-    av.av_dict_set(&param, "tune", "zerolatency", 0);
+    const bool isX264 = (codec->name != nullptr && std::string_view(codec->name) == "libx264");
+    if (isX264) {
+        av.av_dict_set(&param, "crf", "23", 0);
+        av.av_dict_set(&param, "preset", "ultrafast", 0);
+        av.av_dict_set(&param, "tune", "zerolatency", 0);
+    } else {
+        (*outCodecCtx)->bit_rate = 4'000'000;
+    }
 
     if (av.avcodec_open2(*outCodecCtx, codec, &param) < 0) {
         Core::Logger::Error("MediaExporter: avcodec_open2 failed for {}", trackName);

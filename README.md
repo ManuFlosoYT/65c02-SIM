@@ -31,7 +31,7 @@
 
 ### :running: Run Pre-compiled Binaries
 
-Go to releases and download the latest release (and SDK if needed). [Here](https://github.com/ManuFlosoYT/65c02-SIM/releases)
+Go to releases and download the latest release (Flatpak, generic cross-distro Linux binary, or Windows executable) [here](https://github.com/ManuFlosoYT/65c02-SIM/releases). Linux and Flatpak builds use dynamic system linking for SDL3, OpenSSL, and FFmpeg (dramatically reducing executable size) and keep `SDK.zip` external with a built-in SHA-256-verified auto-download / outdated SDK prompt.
 
 ### :package: SDK
 
@@ -69,23 +69,23 @@ Convert MIDI or NSF files to SID assembly code into the `output/midi` or `output
 
 #### Prerequisites
 
-CMake fetches third-party C++ dependencies (SDL3, ImGui, MbedTLS 3.6.5, FFmpeg runtime, etc.) automatically. Minimal host packages for native Linux builds:
+On Linux, CMake links dynamically against system SDL3, OpenSSL, FFmpeg, and `miniz` when available (reducing executable size dramatically) and fetches any missing third-party dependencies (e.g., ImGui, SDL3 fallback on older distros, or MbedTLS 3.6.5 on Windows) automatically. Minimal host packages for native Linux builds:
 
-- **Fedora (`dnf`):**
+- **Fedora (`dnf`, no RPM Fusion required):**
   ```bash
-  sudo dnf install gcc-c++ libstdc++-static cmake ninja-build mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  sudo dnf install gcc-c++ cmake ninja-build mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel openssl-devel libavcodec-free-devel libavformat-free-devel libswscale-free-devel libavutil-free-devel
   ```
 - **Ubuntu / Debian (`apt`):**
   ```bash
-  sudo apt install g++ cmake ninja-build mold ccache git tar xz-utils python3 pkg-config libsdl3-dev
+  sudo apt install g++ cmake ninja-build mold ccache git tar xz-utils python3 pkg-config libsdl3-dev libssl-dev libavcodec-dev libavformat-dev libswscale-dev libavutil-dev
   ```
 - **Arch Linux (`pacman`):**
   ```bash
-  sudo pacman -S --needed gcc cmake ninja mold ccache git tar xz python pkgconf sdl3
+  sudo pacman -S --needed gcc cmake ninja mold ccache git tar xz python pkgconf sdl3 openssl ffmpeg
   ```
 - **openSUSE (`zypper`):**
   ```bash
-  sudo zypper install gcc-c++ libstdc++-devel-static cmake ninja mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel
+  sudo zypper install gcc-c++ cmake ninja mold ccache git tar xz python3 pkgconf-pkg-config SDL3-devel libopenssl-devel 'pkgconfig(libavcodec)' 'pkgconfig(libavformat)' 'pkgconfig(libswscale)' 'pkgconfig(libavutil)'
   ```
 
 Optional target & SDK dependencies:

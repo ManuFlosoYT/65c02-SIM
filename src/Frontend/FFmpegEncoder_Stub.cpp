@@ -4,6 +4,8 @@
 
 #include "Hardware/Core/Logger.h"
 
+struct FFmpegEncoder::CliState {};
+
 FFmpegEncoder::FFmpegEncoder() = default;
 
 FFmpegEncoder::~FFmpegEncoder() = default;

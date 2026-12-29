@@ -10,6 +10,7 @@
 #include "Frontend/Compiler/CompilerVFS.h"
 #include "Frontend/Control/IDEState.h"
 #include "Frontend/Control/SDKCatalogScanner.h"
+#include "Frontend/Control/SDKDownloader.h"
 #include "Frontend/Control/SDKInstaller.h"
 #include "Frontend/Control/UIModalState.h"
 #include "Hardware/Core/Logger.h"
@@ -67,13 +68,34 @@ void AppendHeadersFromDirs(const std::array<std::filesystem::path, 6>& dirs,
     }
 }
 
+void PrepareSDKPrompt(SDKState& sdk, SDKPromptMode mode) {
+    const auto meta = SDKDownloader::BuildReleaseMetadata(PROJECT_VERSION, SDK_ZIP_EXPECTED_SHA256);
+    sdk.expectedFilename = meta.filename;
+    sdk.releaseTag = meta.tag;
+    sdk.releasePageUrl = meta.releasePageUrl;
+    sdk.downloadUrl = meta.downloadUrl;
+    sdk.expectedSha256 = meta.expectedSha256;
+    sdk.promptMode = mode;
+    sdk.showUpdatePopup = true;
+
+    if (sdk.expectedSha256.empty() && !sdk.sha256FetchStarted) {
+        sdk.sha256FetchStarted = true;
+        SDKDownloader::FetchExpectedSha256Async(meta.sha256Url);
+    }
+}
+
 }  // namespace
 
 void SDKManager::CheckSDKStatus(SDKState& sdk) {
     if (!SDKInstaller::IsInstalled()) {
-        Core::Logger::Info("SDKManager: SDK folder missing. Performing initial extraction...");
-        SDKInstaller::ExtractBundledSDK();
-        SDKCatalogScanner::ScanExtractedSDK(sdk);
+        if (SDKInstaller::HasLocalSDKArchive()) {
+            Core::Logger::Info("SDKManager: SDK folder missing. Performing initial extraction...");
+            SDKInstaller::ExtractBundledSDK();
+            SDKCatalogScanner::ScanExtractedSDK(sdk);
+        } else if (!sdk.ignoreMissingPermanently) {
+            Core::Logger::Info("SDKManager: SDK folder and archive missing. Queuing download prompt...");
+            PrepareSDKPrompt(sdk, SDKPromptMode::Missing);
+        }
         return;
     }
 
@@ -81,11 +103,16 @@ void SDKManager::CheckSDKStatus(SDKState& sdk) {
     const std::string currentVersion = std::string(PROJECT_VERSION);
 
     if (extractedVersion.empty() || extractedVersion != currentVersion) {
-        Core::Logger::Info("SDKManager: SDK version mismatch (Extracted: {}, Current: {}). Queuing update popup...",
-                           extractedVersion.empty() ? "None" : extractedVersion,
-                           currentVersion);
-        sdk.showUpdatePopup = true;
         sdk.extractedVersion = extractedVersion;
+        if (!sdk.ignoreOutdatedPermanently) {
+            Core::Logger::Info("SDKManager: SDK version mismatch (Extracted: {}, Current: {}). Queuing update popup...",
+                               extractedVersion.empty() ? "None" : extractedVersion,
+                               currentVersion);
+            PrepareSDKPrompt(sdk, SDKPromptMode::Outdated);
+        } else {
+            Core::Logger::Info("SDKManager: SDK version mismatch ignored permanently; scanning existing SDK.");
+            SDKCatalogScanner::ScanExtractedSDK(sdk);
+        }
     } else {
         Core::Logger::Info("SDKManager: SDK is up to date (Version: {})", currentVersion);
         SDKCatalogScanner::ScanExtractedSDK(sdk);

@@ -120,6 +120,7 @@ zip -r SDK.zip sdk/ tools/ assets/ "${OUTPUT_DIRS[@]}" \
     -x "tools/sid/__pycache__/*" \
     -x "tools/sid/build/*" \
     -x "sdk/linker/*.o" \
-    -x "sdk/msbasic/tmp/*"
+    -x "sdk/msbasic/tmp/*" \
+    -x "assets/screenshots/*"
 
 echo "SDK Build Complete!"

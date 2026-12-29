@@ -157,6 +157,8 @@ bool FrontendApplication::Initialize(const Args& args) {
 
     state_ = std::make_unique<Control::AppState>();
     Control::ConfigManager::Init(state_->emulation, state_->crt);
+    state_->sdk.ignoreMissingPermanently = state_->emulation.ignoreMissingSdk;
+    state_->sdk.ignoreOutdatedPermanently = state_->emulation.ignoreOutdatedSdk;
     state_->cachedSidSampleRate = Control::kDefaultSidSampleRate;
 
     recording_ = std::make_unique<Control::RecordingController>();
@@ -251,6 +253,8 @@ void FrontendApplication::TickFrame() {
         .popups = state_->popups,
         .update = state_->update,
         .sdk = state_->sdk,
+        .emulation = state_->emulation,
+        .crt = state_->crt,
         .romCartridge = *romCartridge_,
         .storage = *storage_,
         .lifecycle = *lifecycle_,

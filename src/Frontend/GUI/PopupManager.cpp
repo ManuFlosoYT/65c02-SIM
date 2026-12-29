@@ -221,10 +221,10 @@ void DrawModals(ModalContext& ctx) {
     DrawCartridgePopups(ctx.backend, ctx.popups, ctx.romCartridge);
     DrawBackendFrozenPopup(ctx.popups, ctx.romCartridge, ctx.uiScale);
     DrawBackendErrorPopup(ctx.backendError, ctx.lifecycle, ctx.cachedSidSampleRate, ctx.uiScale, ctx.requestExit);
-    DrawUpdatePopup(ctx.update);
     if (Frontend::Platform::SupportsSDKUpdates()) {
-        DrawSDKUpdatePopup(ctx.sdk);
+        DrawSDKUpdatePopup(ctx.sdk, ctx.emulation, ctx.crt);
     }
+    DrawUpdatePopup(ctx.update, ctx.requestExit);
     DrawSDKBrowserPopup(ctx.sdk, ctx.romCartridge);
 }
 

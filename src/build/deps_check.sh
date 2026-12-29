@@ -56,6 +56,14 @@ _has_sdl3_or_display_headers() {
     return 1
 }
 
+_has_openssl_headers() {
+    command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl >/dev/null 2>&1
+}
+
+_has_ffmpeg_headers() {
+    command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libavcodec libavformat libswscale libavutil >/dev/null 2>&1
+}
+
 check_target_dependencies() {
     local target="${1:-linux}"
     local minimal_core="${2:-false}"
@@ -90,6 +98,12 @@ check_target_dependencies() {
                 command -v pkg-config >/dev/null 2>&1 || _append_unique_dep "pkg_config"
                 if ! _has_sdl3_or_display_headers; then
                     _append_unique_dep "sdl3"
+                fi
+                if ! _has_openssl_headers; then
+                    _append_unique_dep "openssl"
+                fi
+                if ! _has_ffmpeg_headers; then
+                    _append_unique_dep "ffmpeg"
                 fi
                 ;;
             win)
@@ -133,6 +147,8 @@ _map_dep_for_pkg_manager() {
         dnf:git) echo "git" ;;
         dnf:pkg_config) echo "pkgconf-pkg-config" ;;
         dnf:sdl3) echo "SDL3-devel" ;;
+        dnf:openssl) echo "openssl-devel" ;;
+        dnf:ffmpeg) echo "libavcodec-free-devel libavformat-free-devel libswscale-free-devel libavutil-free-devel" ;;
         dnf:mingw) echo "ucrt64-gcc-c++ ucrt64-binutils" ;;
         dnf:flatpak) echo "flatpak" ;;
         dnf:flatpak_builder) echo "flatpak-builder" ;;
@@ -146,7 +162,15 @@ _map_dep_for_pkg_manager() {
         apt-get:python3) echo "python3" ;;
         apt-get:git) echo "git" ;;
         apt-get:pkg_config) echo "pkg-config" ;;
-        apt-get:sdl3) echo "libsdl3-dev" ;;
+        apt-get:sdl3)
+            if command -v apt-cache >/dev/null 2>&1 && apt-cache show libsdl3-dev >/dev/null 2>&1; then
+                echo "libsdl3-dev"
+            else
+                echo "libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libwayland-dev libxkbcommon-dev libgl-dev"
+            fi
+            ;;
+        apt-get:openssl) echo "libssl-dev" ;;
+        apt-get:ffmpeg) echo "libavcodec-dev libavformat-dev libswscale-dev libavutil-dev" ;;
         apt-get:mingw) echo "g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64" ;;
         apt-get:flatpak) echo "flatpak" ;;
         apt-get:flatpak_builder) echo "flatpak-builder" ;;
@@ -161,6 +185,8 @@ _map_dep_for_pkg_manager() {
         pacman:git) echo "git" ;;
         pacman:pkg_config) echo "pkgconf" ;;
         pacman:sdl3) echo "sdl3" ;;
+        pacman:openssl) echo "openssl" ;;
+        pacman:ffmpeg) echo "ffmpeg" ;;
         pacman:mingw) echo "mingw-w64-gcc mingw-w64-binutils" ;;
         pacman:flatpak) echo "flatpak" ;;
         pacman:flatpak_builder) echo "flatpak-builder" ;;
@@ -175,6 +201,8 @@ _map_dep_for_pkg_manager() {
         zypper:git) echo "git" ;;
         zypper:pkg_config) echo "pkg-config" ;;
         zypper:sdl3) echo "SDL3-devel" ;;
+        zypper:openssl) echo "libopenssl-devel" ;;
+        zypper:ffmpeg) echo "pkgconfig(libavcodec) pkgconfig(libavformat) pkgconfig(libswscale) pkgconfig(libavutil)" ;;
         zypper:mingw) echo "mingw64-cross-gcc-c++ mingw64-cross-binutils" ;;
         zypper:flatpak) echo "flatpak" ;;
         zypper:flatpak_builder) echo "flatpak-builder" ;;
@@ -189,6 +217,8 @@ _map_dep_for_pkg_manager() {
         apk:git) echo "git" ;;
         apk:pkg_config) echo "pkgconf" ;;
         apk:sdl3) echo "sdl3-dev" ;;
+        apk:openssl) echo "openssl-dev" ;;
+        apk:ffmpeg) echo "ffmpeg-dev" ;;
         apk:mingw) echo "mingw-w64-gcc" ;;
         apk:flatpak) echo "flatpak" ;;
         apk:flatpak_builder) echo "flatpak-builder" ;;
@@ -203,6 +233,8 @@ _map_dep_for_pkg_manager() {
         xbps-install:git) echo "git" ;;
         xbps-install:pkg_config) echo "pkgconf" ;;
         xbps-install:sdl3) echo "SDL3-devel" ;;
+        xbps-install:openssl) echo "openssl-devel" ;;
+        xbps-install:ffmpeg) echo "ffmpeg6-devel" ;;
         xbps-install:mingw) echo "cross-x86_64-w64-mingw32" ;;
         xbps-install:flatpak) echo "flatpak" ;;
         xbps-install:flatpak_builder) echo "flatpak-builder" ;;
@@ -378,6 +410,12 @@ handle_cmake_configure_failure() {
     if [ ${#MISSING_DEPS_LOGICAL[@]} -eq 0 ] && [ -f "$log_file" ]; then
         if grep -qiE "SDL_VIDEO_DRIVER|SDL3|libX11|Xrandr|wayland|OpenGL|GLX" "$log_file"; then
             _append_unique_dep "sdl3"
+        fi
+        if grep -qiE "OpenSSL|libssl|libcrypto" "$log_file"; then
+            _append_unique_dep "openssl"
+        fi
+        if grep -qiE "libavcodec|libavformat|libswscale|libavutil|FFMPEG" "$log_file"; then
+            _append_unique_dep "ffmpeg"
         fi
         if grep -qiE "CMAKE_CXX_COMPILER|CMAKE_C_COMPILER|No CMAKE_CXX_COMPILER" "$log_file"; then
             if [[ "$target" == "win" ]]; then

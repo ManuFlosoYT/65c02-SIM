@@ -4,6 +4,6 @@ namespace Frontend {
 
 void UpdateChecker::CheckForUpdates(const std::string& /*currentVersion*/, const UpdateCallback& /*callback*/) {}
 void UpdateChecker::Cancel() {}
-std::string UpdateChecker::FetchLatestReleaseTag() { return {}; }
+UpdateChecker::LatestReleaseInfo UpdateChecker::FetchLatestRelease() { return {}; }
 
 }  // namespace Frontend
