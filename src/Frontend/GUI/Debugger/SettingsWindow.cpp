@@ -334,7 +334,7 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
         ImGui::Text("SD Card: %s", ctx.emulation.sdEnabled ? "Enabled" : "Disabled");
 
         ImGui::Separator();
-        if (ImGui::Button("Export", ImVec2(120, 0))) {
+        if (ImGui::Button("Export", ImVec2(120.0F * ctx.uiScale, 0))) {
             std::string manifestStr = Control::CartridgeExporter::GenerateManifest(
                 ctx.backend, ctx.emulation, nameBuf_.data(), authorBuf_.data(), descBuf_.data(), verBuf_.data(),
                 exportSidModel_).dump(2);
@@ -359,7 +359,7 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Export to URL", ImVec2(120, 0))) {
+        if (ImGui::Button("Export to URL", ImVec2(120.0F * ctx.uiScale, 0))) {
             const std::string manifestStr = Control::CartridgeExporter::GenerateManifest(
                 ctx.backend, ctx.emulation, nameBuf_.data(), authorBuf_.data(), descBuf_.data(), verBuf_.data(),
                 exportSidModel_).dump(2);
@@ -368,7 +368,7 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
         }
         ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(120, 0))) {
+        if (ImGui::Button("Cancel", ImVec2(120.0F * ctx.uiScale, 0))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

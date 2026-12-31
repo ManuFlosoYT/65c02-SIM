@@ -80,7 +80,12 @@ void LoadVRAMFromFile(const std::string& imgPath, Backend::IEmulatorBackend* bac
     }
 }
 
-void DrawRasterBeamOverlay(const Backend::IEmulatorBackend* backend, ImVec2 imgMin, int scale, float imgW, float imgH) {
+void DrawRasterBeamOverlay(const Backend::IEmulatorBackend* backend,
+                           ImVec2 imgMin,
+                           int scale,
+                           float imgW,
+                           float imgH,
+                           float uiScale) {
     if (backend == nullptr) {
         return;
     }
@@ -137,11 +142,12 @@ void DrawRasterBeamOverlay(const Backend::IEmulatorBackend* backend, ImVec2 imgM
     const char* status = isBlanking ? (beamY >= GPU::VRAM_HEIGHT ? "V-BLANK" : "H-BLANK") : "DRAWING";
     std::snprintf(hudText.data(), hudText.size(), "BEAM: (%u, %u) [%s]", beamX, beamY, status);
 
-    const ImVec2 textPos(imgMin.x + 8.0F, imgMin.y + 8.0F);
+    const ImVec2 textPos(imgMin.x + (8.0F * uiScale), imgMin.y + (8.0F * uiScale));
     const ImVec2 textSize = ImGui::CalcTextSize(hudText.data());
-    drawList->AddRectFilled(ImVec2(textPos.x - 4.0F, textPos.y - 2.0F),
-                            ImVec2(textPos.x + textSize.x + 4.0F, textPos.y + textSize.y + 2.0F),
-                            IM_COL32(10, 15, 25, 200), 3.0F);
+    drawList->AddRectFilled(
+        ImVec2(textPos.x - (4.0F * uiScale), textPos.y - (2.0F * uiScale)),
+        ImVec2(textPos.x + textSize.x + (4.0F * uiScale), textPos.y + textSize.y + (2.0F * uiScale)),
+        IM_COL32(10, 15, 25, 200), 3.0F * uiScale);
     const uint32_t textColor = isBlanking ? IM_COL32(255, 180, 50, 255) : IM_COL32(80, 255, 180, 255);
     drawList->AddText(textPos, textColor, hudText.data());
 }
@@ -195,7 +201,9 @@ void VRAMViewerPanel::DrawControls(Backend::IEmulatorBackend* backend,
                                    const EmulationState& emulation,
                                    RenderState& render,
                                    VideoRenderSurface& surface) {
+    WrappingRow row;
     const bool cartLoaded = backend != nullptr ? backend->GetCartridge().loaded : false;
+    row.PlaceNext(CalcButtonWidth("Load Image"));
     ImGui::BeginDisabled(cartLoaded || rom.loaded);
     if (ImGui::Button("Load Image")) {
         Frontend::Platform::FileDialogRequest req{
@@ -224,7 +232,7 @@ void VRAMViewerPanel::DrawControls(Backend::IEmulatorBackend* backend,
                                                   : "Load a binary image file directly into VRAM",
                        ImGuiHoveredFlags_AllowWhenDisabled);
 
-    ImGui::SameLine();
+    row.PlaceNext(CalcButtonWidth("Export VRAM"));
     if (ImGui::Button("Export VRAM")) {
         ExportVRAMBMP(surface);
     }
@@ -232,14 +240,11 @@ void VRAMViewerPanel::DrawControls(Backend::IEmulatorBackend* backend,
 
     if (emulation.vramPixelInspector && hasPixelSelection_ && selectedPixelX_ >= 0 &&
         selectedPixelX_ < GPU::VRAM_WIDTH && selectedPixelY_ >= 0 && selectedPixelY_ < GPU::VRAM_HEIGHT) {
-        ImGui::SameLine();
+        row.PlaceNext(CalcButtonWidth("Clear"));
         if (ImGui::Button("Clear")) {
             hasPixelSelection_ = false;
         }
         ShowHoveredTooltip("Clear selected pixel inspection");
-
-        ImGui::SameLine();
-        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
 
         const Byte val = backend != nullptr
                              ? backend->GetGPU().AcquireLatestFrame()[static_cast<size_t>(selectedPixelY_)]
@@ -249,22 +254,43 @@ void VRAMViewerPanel::DrawControls(Backend::IEmulatorBackend* backend,
 
         bool isMapped = false;
         const Word busAddr = GetVRAMBusAddress(backend, selectedPixelX_, selectedPixelY_, isMapped);
-
-        ImGui::SameLine();
+        std::array<char, 48> addrBuf{};
         if (isMapped) {
-            ImGui::Text("$%04X (%02d, %02d)", busAddr, selectedPixelX_, selectedPixelY_);
+            std::snprintf(addrBuf.data(), addrBuf.size(), "$%04X (%02d, %02d)", busAddr, selectedPixelX_,
+                          selectedPixelY_);
         } else {
-            ImGui::Text("$%04X (%02d, %02d) [Unmapped]", busAddr, selectedPixelX_, selectedPixelY_);
+            std::snprintf(addrBuf.data(), addrBuf.size(), "$%04X (%02d, %02d) [Unmapped]", busAddr, selectedPixelX_,
+                          selectedPixelY_);
         }
 
-        ImGui::SameLine();
-        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+        const float sepStep = 1.0F + row.spacingX;
+        const float addrWidth = ImGui::CalcTextSize(addrBuf.data()).x;
+        if (row.currentX > 0.0F && (row.currentX + row.spacingX + sepStep + addrWidth) <= row.availWidth) {
+            ImGui::SameLine();
+            ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+            ImGui::SameLine();
+            row.currentX += row.spacingX + sepStep + addrWidth;
+        } else {
+            row.currentX = addrWidth;
+        }
+        ImGui::TextUnformatted(addrBuf.data());
 
-        ImGui::SameLine();
-        ImGui::Text("RGB: 0x%02X", static_cast<unsigned int>(val & 0x3FU));
+        std::array<char, 24> rgbBuf{};
+        std::snprintf(rgbBuf.data(), rgbBuf.size(), "RGB: 0x%02X", static_cast<unsigned int>(val & 0x3FU));
+        const float swatchSize = 14.0F * render.uiScale;
+        const float rgbGroupWidth = ImGui::CalcTextSize(rgbBuf.data()).x + row.spacingX + swatchSize;
+        if (row.currentX > 0.0F && (row.currentX + row.spacingX + sepStep + rgbGroupWidth) <= row.availWidth) {
+            ImGui::SameLine();
+            ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+            ImGui::SameLine();
+            row.currentX += row.spacingX + sepStep + rgbGroupWidth;
+        } else {
+            row.currentX = rgbGroupWidth;
+        }
+        ImGui::TextUnformatted(rgbBuf.data());
         ImGui::SameLine();
         ImGui::ColorButton("##selected_color", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoInputs,
-                           ImVec2(14, 14));
+                           ImVec2(swatchSize, swatchSize));
     }
 
     ImGui::Separator();
@@ -471,7 +497,7 @@ void VRAMViewerPanel::Draw(Backend::IEmulatorBackend* backend,
                             static_cast<unsigned int>(val & 0x3FU), r, g, b);
                 ImGui::SameLine();
                 ImGui::ColorButton("##hover_color", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoInputs,
-                                   ImVec2(14, 14));
+                                   ImVec2(14.0F * render.uiScale, 14.0F * render.uiScale));
                 ImGui::EndTooltip();
             }
         }
@@ -488,7 +514,7 @@ void VRAMViewerPanel::Draw(Backend::IEmulatorBackend* backend,
     }
 
     if (rasterBeamEnabled_) {
-        DrawRasterBeamOverlay(backend, imgMin, scale, imgW, imgH);
+        DrawRasterBeamOverlay(backend, imgMin, scale, imgW, imgH, render.uiScale);
     }
 
     ImGui::End();

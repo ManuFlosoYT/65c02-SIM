@@ -296,7 +296,8 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Backend::IEmulator
     }
 }
 
-void MIDIWorkspacePanel::DrawTrackListPanel(Backend::IEmulatorBackend* backend, float width, float height) {
+void MIDIWorkspacePanel::DrawTrackListPanel(Backend::IEmulatorBackend* backend, float uiScale, float width,
+                                            float height) {
     if (!ImGui::BeginChild("##MIDITrackList", ImVec2(width, height), true)) {
         ImGui::EndChild();
         return;
@@ -355,7 +356,7 @@ void MIDIWorkspacePanel::DrawTrackListPanel(Backend::IEmulatorBackend* backend, 
             "Mark as Pista Principal (Main Melody Track): Gets highest SID voice priority (+2500), Vibrato LFO, and "
             "exports with --main-track to midi-to-bin.sh");
 
-        ImGui::SameLine(0.0F, 3.0F);
+        ImGui::SameLine(0.0F, 3.0F * uiScale);
         bool muteClicked = false;
         bool soloClicked = false;
         DrawMuteSoloButtons("trk", track.muted, track.solo, muteClicked, soloClicked, false);
@@ -368,7 +369,7 @@ void MIDIWorkspacePanel::DrawTrackListPanel(Backend::IEmulatorBackend* backend, 
             session_.RecomputeAllocation(chipModel);
         }
 
-        ImGui::SameLine(0.0F, 5.0F);
+        ImGui::SameLine(0.0F, 5.0F * uiScale);
         const auto effRole = session_.GetEffectiveTrackRole(idx);
         const std::string label =
             std::format("{} [Ch{}|{}] ({})", track.name, track.channel + 1, GetRoleBadgeText(effRole), track.notes.size());
@@ -493,7 +494,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Backend::IEmulatorBackend* back
         }};
         for (std::size_t dIdx = 0; dIdx < DRUM_BUTTONS.size(); ++dIdx) {
             if (dIdx > 0) {
-                ImGui::SameLine(0.0F, 4.0F);
+                ImGui::SameLine(0.0F, 4.0F * uiScale);
             }
             if (ImGui::SmallButton(DRUM_BUTTONS.at(dIdx).first)) {
                 audioEngine_.TriggerAuditionNote(backend, 9, 0, DRUM_BUTTONS.at(dIdx).second, 115,
@@ -587,22 +588,22 @@ void MIDIWorkspacePanel::DrawPianoRollToolbar(Backend::IEmulatorBackend* backend
 
     ImGui::SameLine();
     ImGui::TextUnformatted("Zoom H:");
-    ImGui::SameLine(0.0F, 2.0F);
+    ImGui::SameLine(0.0F, 2.0F * uiScale);
     if (ImGui::SmallButton("-##ZH")) {
         pianoRollController_.ZoomHorizontal(-15.0F);
     }
-    ImGui::SameLine(0.0F, 2.0F);
+    ImGui::SameLine(0.0F, 2.0F * uiScale);
     if (ImGui::SmallButton("+##ZH")) {
         pianoRollController_.ZoomHorizontal(15.0F);
     }
 
     ImGui::SameLine();
     ImGui::TextUnformatted("Zoom V:");
-    ImGui::SameLine(0.0F, 2.0F);
+    ImGui::SameLine(0.0F, 2.0F * uiScale);
     if (ImGui::SmallButton("-##ZV")) {
         pianoRollController_.ZoomVertical(-2.0F);
     }
-    ImGui::SameLine(0.0F, 2.0F);
+    ImGui::SameLine(0.0F, 2.0F * uiScale);
     if (ImGui::SmallButton("+##ZV")) {
         pianoRollController_.ZoomVertical(2.0F);
     }
@@ -628,7 +629,7 @@ void MIDIWorkspacePanel::DrawPianoRollToolbar(Backend::IEmulatorBackend* backend
     DrawColoredText(Theme::TextSecondary, session_.GetStatusLog());
 }
 
-void MIDIWorkspacePanel::DrawInteractivePianoRollAndVelocity(Backend::IEmulatorBackend* backend) {
+void MIDIWorkspacePanel::DrawInteractivePianoRollAndVelocity(Backend::IEmulatorBackend* backend, float uiScale) {
     auto& project = session_.GetProject();
     if (project.tracks.empty()) {
         return;
@@ -644,7 +645,8 @@ void MIDIWorkspacePanel::DrawInteractivePianoRollAndVelocity(Backend::IEmulatorB
     }
 
     const ImVec2 canvasOrigin = ImGui::GetCursorScreenPos();
-    const auto layout = MIDI::PianoRollLayout::Compute(canvasOrigin, avail, pianoRollController_.GetRowHeight());
+    const auto layout =
+        MIDI::PianoRollLayout::Compute(canvasOrigin, avail, pianoRollController_.GetRowHeight(), uiScale);
 
     pianoRollController_.EnsureInitialScroll(activeTrack, layout.gridHeight);
     pianoRollController_.ClampScroll(layout.maxScrollY);
@@ -724,7 +726,7 @@ void MIDIWorkspacePanel::Draw(Backend::IEmulatorBackend* backend, Control::IDESt
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const float trackListW = avail.x * 0.44F;
         const float inspectorW = avail.x - trackListW - ImGui::GetStyle().ItemSpacing.x;
-        DrawTrackListPanel(backend, trackListW, avail.y);
+        DrawTrackListPanel(backend, uiScale, trackListW, avail.y);
         ImGui::SameLine();
         DrawTrackInspectorPanel(backend, uiScale, inspectorW, avail.y);
     }
@@ -737,7 +739,7 @@ void MIDIWorkspacePanel::Draw(Backend::IEmulatorBackend* backend, Control::IDESt
     if (ImGui::Begin("Piano Roll & Velocity Editor", nullptr, flags | ImGuiWindowFlags_NoMove)) {
         DrawPianoRollToolbar(backend, uiScale);
         ImGui::Separator();
-        DrawInteractivePianoRollAndVelocity(backend);
+        DrawInteractivePianoRollAndVelocity(backend, uiScale);
     }
     ImGui::End();
 }

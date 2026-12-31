@@ -39,10 +39,10 @@ private:
     void DrawTopRowModeAndFileBar(Backend::IEmulatorBackend* backend, Control::IDEState& ide);
     void DrawSecondRowTransportAndPipelineBar(Backend::IEmulatorBackend* backend, Control::IDEState& ide,
                                               float uiScale, Control::RomCartridgeController& romCartridge);
-    void DrawTrackListPanel(Backend::IEmulatorBackend* backend, float width, float height);
+    void DrawTrackListPanel(Backend::IEmulatorBackend* backend, float uiScale, float width, float height);
     void DrawTrackInspectorPanel(Backend::IEmulatorBackend* backend, float uiScale, float width, float height);
     void DrawPianoRollToolbar(Backend::IEmulatorBackend* backend, float uiScale);
-    void DrawInteractivePianoRollAndVelocity(Backend::IEmulatorBackend* backend);
+    void DrawInteractivePianoRollAndVelocity(Backend::IEmulatorBackend* backend, float uiScale);
     void HandleKeyboardShortcuts(Backend::IEmulatorBackend* backend);
 
     bool initialized_ = false;

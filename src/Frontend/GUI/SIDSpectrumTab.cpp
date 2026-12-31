@@ -14,30 +14,31 @@ namespace GUI {
 void SIDSpectrumTab::Draw(Hardware::SID& sid,
                           const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,
                           const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
-                          bool shouldUpdate) {
+                          bool shouldUpdate,
+                          float uiScale) {
     ImGui::PushID("FullSpectrogramTab");
     ImGui::TextUnformatted("Mute/Solo:");
     for (int v = 0; v < static_cast<int>(Hardware::SidConstants::kMaxVoices); ++v) {
-        ImGui::SameLine(0.0F, 12.0F);
+        ImGui::SameLine(0.0F, 12.0F * uiScale);
         ImGui::TextColored(ImColor(Theme::SidVoiceColors.at(static_cast<size_t>(v))).Value, "V%d", v + 1);
-        ImGui::SameLine(0.0F, 4.0F);
-        DrawSIDMuteSoloButtons(sid, v);
+        ImGui::SameLine(0.0F, 4.0F * uiScale);
+        DrawSIDMuteSoloButtons(sid, v, uiScale);
     }
 
     ImGui::Separator();
 
     ImGui::TextUnformatted("Frequency Spectrum:");
-    constexpr SpectrumBarStyle fullStyle{
-        .barHeight = 42.0F,
-        .verticalPad = 3.0F,
-        .minBarHeight = 2.0F,
-        .minPeakHeight = 1.5F,
-        .peakLineThickness = 1.5F,
+    const SpectrumBarStyle fullStyle{
+        .barHeight = 42.0F * uiScale,
+        .verticalPad = 3.0F * uiScale,
+        .minBarHeight = 2.0F * uiScale,
+        .minPeakHeight = 1.5F * uiScale,
+        .peakLineThickness = std::max(1.0F, 1.5F * uiScale),
         .peakLineAlpha = 210,
         .drawBorder = true,
-        .dummyExtraHeight = 4.0F,
+        .dummyExtraHeight = 4.0F * uiScale,
     };
-    DrawSIDSpectrumBars(spectrum, voiceShares, fullPeakHold_, fullPeakTimers_, fullStyle);
+    DrawSIDSpectrumBars(spectrum, voiceShares, fullPeakHold_, fullPeakTimers_, fullStyle, uiScale);
 
     ImGui::TextUnformatted("Waterfall Spectrogram (Time vs Freq):");
     if (shouldUpdate) {
@@ -51,7 +52,7 @@ void SIDSpectrumTab::Draw(Hardware::SID& sid,
     const float availW = ImGui::GetContentRegionAvail().x;
     const ImVec2 wp0 = ImGui::GetCursorScreenPos();
     const float availH = ImGui::GetContentRegionAvail().y;
-    const float totalWaterfallH = std::max(60.0F, availH - 4.0F);
+    const float totalWaterfallH = std::max(60.0F * uiScale, availH - (4.0F * uiScale));
     const float cellW = availW / static_cast<float>(kWaterfallCols);
     const float cellH = totalWaterfallH / static_cast<float>(kWaterfallRows);
     ImDrawList* drawList = ImGui::GetWindowDrawList();

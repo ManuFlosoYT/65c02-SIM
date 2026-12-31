@@ -20,7 +20,8 @@ public:
               bool phaseTrigger,
               bool showADSRWarning,
               const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,
-              const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares);
+              const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
+              float uiScale);
 
 private:
     void DrawVoiceWaveform(Hardware::SID& sid,
@@ -28,9 +29,10 @@ private:
                            int voiceIndex,
                            double sidTime,
                            bool shouldUpdate,
-                           bool phaseTrigger);
-    void DrawVoiceADSRWarning(const Hardware::SID& sid, int voiceIndex, bool enabled);
-    void DrawVoiceParameters(const Hardware::SID& sid, int voiceIndex, bool showADSRWarning);
+                           bool phaseTrigger,
+                           float uiScale);
+    void DrawVoiceADSRWarning(const Hardware::SID& sid, int voiceIndex, bool enabled, float uiScale);
+    void DrawVoiceParameters(const Hardware::SID& sid, int voiceIndex, bool showADSRWarning, float uiScale);
 
     std::array<float, SIDAudioAnalyzer::NUM_BANDS> compactPeakHold_{};
     std::array<float, SIDAudioAnalyzer::NUM_BANDS> compactPeakTimers_{};

@@ -34,6 +34,10 @@ enum class DragMode : std::uint8_t {
 struct PianoRollLayout {
     ImVec2 canvasOrigin{0.0F, 0.0F};
     ImVec2 avail{0.0F, 0.0F};
+    float uiScale = 1.0F;
+    float keyboardWidth = PIANO_ROLL_KEYBOARD_WIDTH;
+    float rulerHeight = PIANO_ROLL_RULER_HEIGHT;
+    float velocityHeight = PIANO_ROLL_VELOCITY_HEIGHT;
     float gridWidth = 50.0F;
     float gridHeight = 50.0F;
     float maxScrollY = 0.0F;
@@ -49,7 +53,8 @@ struct PianoRollLayout {
     ImVec2 velMin{0.0F, 0.0F};
     ImVec2 velMax{0.0F, 0.0F};
 
-    [[nodiscard]] static PianoRollLayout Compute(ImVec2 origin, ImVec2 available, float rowHeight) noexcept;
+    [[nodiscard]] static PianoRollLayout Compute(ImVec2 origin, ImVec2 available, float rowHeight,
+                                                 float uiScale = 1.0F) noexcept;
 };
 
 struct PianoRollAudioCallbacks {

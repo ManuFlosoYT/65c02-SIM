@@ -95,8 +95,8 @@ void PollPendingDialogs() {
         if (it == pending.end()) {
             continue;
         }
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
         if (ImGuiFileDialog::Instance()->IsOpened(key)) {
-            const ImGuiViewport* viewport = ImGui::GetMainViewport();
             const ImVec2 targetSize = it->second.centerOnViewport
                 ? ImVec2(viewport->WorkSize.x * 0.75F, viewport->WorkSize.y * 0.75F)
                 : ImVec2(std::min(viewport->WorkSize.x * 0.9F, std::max(600.0F, viewport->WorkSize.x * 0.55F)),
@@ -105,8 +105,10 @@ void PollPendingDialogs() {
             ImGui::SetNextWindowSize(targetSize, ImGuiCond_Appearing);
         }
 
+        const ImVec2 minSize(std::min(400.0F, viewport->WorkSize.x * 0.9F),
+                             std::min(300.0F, viewport->WorkSize.y * 0.9F));
         if (ImGuiFileDialog::Instance()->Display(
-                key, ImGuiWindowFlags_NoCollapse, ImVec2(400.0F, 300.0F), ImVec2(32767.0F, 32767.0F))) {
+                key, ImGuiWindowFlags_NoCollapse, minSize, ImVec2(32767.0F, 32767.0F))) {
             PendingDialog entry = std::move(it->second);
             pending.erase(it);
             const bool isOk = ImGuiFileDialog::Instance()->IsOk();

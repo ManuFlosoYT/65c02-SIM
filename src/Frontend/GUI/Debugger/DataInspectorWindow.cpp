@@ -159,11 +159,13 @@ void DataInspectorPanel::DrawRangeControls(std::span<const Hardware::DeviceRegis
     RenderTextDisabled(std::format("({} bytes)", byteCount));
 }
 
-void DataInspectorPanel::DrawAsciiStringsView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus) {
+void DataInspectorPanel::DrawAsciiStringsView(const Backend::IEmulatorBackend& backend,
+                                              const Hardware::Bus& bus,
+                                              float scale) {
     const int totalBytes = endAddr_ - startAddr_ + 1;
 
     if (ImGui::CollapsingHeader("Detected Strings in Range", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::BeginChild("DetectedStringsChild", ImVec2(0, 110.0F), ImGuiChildFlags_Borders)) {
+        if (ImGui::BeginChild("DetectedStringsChild", ImVec2(0, 110.0F * scale), ImGuiChildFlags_Borders)) {
             const uint64_t currentCycles = backend.GetTotalCycles();
             const bool rangeOrBackendChanged =
                 (cachedBackend_ != &backend || cachedStartAddr_ != startAddr_ || cachedEndAddr_ != endAddr_);
@@ -199,9 +201,9 @@ void DataInspectorPanel::DrawAsciiStringsView(const Backend::IEmulatorBackend& b
     if (ImGui::BeginTable("AsciiByteTable", 4,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
                           ImVec2(0, -1.0F))) {
-        ImGui::TableSetupColumn("Offset", ImGuiTableColumnFlags_WidthFixed, 90.0F);
-        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 100.0F);
-        ImGui::TableSetupColumn("Hex", ImGuiTableColumnFlags_WidthFixed, 70.0F);
+        ImGui::TableSetupColumn("Offset", ImGuiTableColumnFlags_WidthFixed, 90.0F * scale);
+        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 100.0F * scale);
+        ImGui::TableSetupColumn("Hex", ImGuiTableColumnFlags_WidthFixed, 70.0F * scale);
         ImGui::TableSetupColumn("ASCII Char", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
 
@@ -237,7 +239,8 @@ void DataInspectorPanel::DrawAsciiStringsView(const Backend::IEmulatorBackend& b
 }
 
 void DataInspectorPanel::DrawPointersView(const Hardware::Bus& bus,
-                                          std::span<const Hardware::DeviceRegistration> devices) {
+                                          std::span<const Hardware::DeviceRegistration> devices,
+                                          float scale) {
     const int totalPointers = (endAddr_ - startAddr_ + 1) / 2;
     if (totalPointers <= 0) {
         RenderTextDisabled("Range must be at least 2 bytes to inspect 16-bit pointers.");
@@ -246,12 +249,12 @@ void DataInspectorPanel::DrawPointersView(const Hardware::Bus& bus,
 
     if (ImGui::BeginTable("PointersTable", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
                           ImVec2(0, -1.0F))) {
-        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 90.0F);
-        ImGui::TableSetupColumn("Bytes [L H]", ImGuiTableColumnFlags_WidthFixed, 110.0F);
-        ImGui::TableSetupColumn("Target Pointer", ImGuiTableColumnFlags_WidthFixed, 120.0F);
-        ImGui::TableSetupColumn("Target Device", ImGuiTableColumnFlags_WidthFixed, 130.0F);
-        ImGui::TableSetupColumn("*Target Val", ImGuiTableColumnFlags_WidthFixed, 120.0F);
-        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 90.0F);
+        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 90.0F * scale);
+        ImGui::TableSetupColumn("Bytes [L H]", ImGuiTableColumnFlags_WidthFixed, 110.0F * scale);
+        ImGui::TableSetupColumn("Target Pointer", ImGuiTableColumnFlags_WidthFixed, 120.0F * scale);
+        ImGui::TableSetupColumn("Target Device", ImGuiTableColumnFlags_WidthFixed, 130.0F * scale);
+        ImGui::TableSetupColumn("*Target Val", ImGuiTableColumnFlags_WidthFixed, 120.0F * scale);
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 90.0F * scale);
         ImGui::TableHeadersRow();
 
         ImGuiListClipper clipper;
@@ -301,7 +304,9 @@ void DataInspectorPanel::DrawPointersView(const Hardware::Bus& bus,
     }
 }
 
-void DataInspectorPanel::DrawSignedIntegersView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus) {
+void DataInspectorPanel::DrawSignedIntegersView(const Backend::IEmulatorBackend& backend,
+                                                const Hardware::Bus& bus,
+                                                float scale) {
     int modeInt = static_cast<int>(intWidth_);
     if (ImGui::RadioButton("8-bit (int8_t)", &modeInt, static_cast<int>(DataWidth::Byte8))) {
         intWidth_ = DataWidth::Byte8;
@@ -340,10 +345,10 @@ void DataInspectorPanel::DrawSignedIntegersView(const Backend::IEmulatorBackend&
     if (ImGui::BeginTable("SignedIntTable", isByte ? 5 : 4,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
                           ImVec2(0, -1.0F))) {
-        ImGui::TableSetupColumn("Index", ImGuiTableColumnFlags_WidthFixed, 80.0F);
-        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 100.0F);
-        ImGui::TableSetupColumn("Signed (Dec)", ImGuiTableColumnFlags_WidthFixed, 120.0F);
-        ImGui::TableSetupColumn("Hex", ImGuiTableColumnFlags_WidthFixed, 100.0F);
+        ImGui::TableSetupColumn("Index", ImGuiTableColumnFlags_WidthFixed, 80.0F * scale);
+        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 100.0F * scale);
+        ImGui::TableSetupColumn("Signed (Dec)", ImGuiTableColumnFlags_WidthFixed, 120.0F * scale);
+        ImGui::TableSetupColumn("Hex", ImGuiTableColumnFlags_WidthFixed, 100.0F * scale);
         if (isByte) {
             ImGui::TableSetupColumn("Unsigned (Dec)", ImGuiTableColumnFlags_WidthStretch);
         }
@@ -408,15 +413,15 @@ void DataInspectorPanel::Draw(DebuggerContext& ctx) {
 
     if (ImGui::BeginTabBar("DataInspectorTabs")) {
         if (ImGui::BeginTabItem("ASCII Strings")) {
-            DrawAsciiStringsView(*ctx.backend, bus);
+            DrawAsciiStringsView(*ctx.backend, bus, ctx.uiScale);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("16-bit Pointers")) {
-            DrawPointersView(bus, devices);
+            DrawPointersView(bus, devices, ctx.uiScale);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Signed Integers")) {
-            DrawSignedIntegersView(*ctx.backend, bus);
+            DrawSignedIntegersView(*ctx.backend, bus, ctx.uiScale);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

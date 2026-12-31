@@ -1,4 +1,5 @@
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
+#include "Frontend/GUI/Layout/DesktopLayoutMetrics.h"
 
 #include <algorithm>
 #include <string>
@@ -86,38 +87,18 @@ public:
             return cache.metrics;
         }
 
-        ImVec2 workPos = viewport.WorkPos;
-        ImVec2 workSize = viewport.WorkSize;
-        float topSectionHeight = workSize.y * Frontend::kTopSectionRatio;
-        float uiScale = 1.0F;
+        const ImVec2 workPos = viewport.WorkPos;
+        const ImVec2 workSize = viewport.WorkSize;
+        const DesktopLayoutGeometry geom = ComputeDesktopLayoutGeometry(workSize.x, workSize.y);
 
         if (workSize.y > 0.0F && workSize.x > 0.0F) {
-            constexpr float targetAspect = 16.0F / 9.0F;
-            const float idealHeight = workSize.x / targetAspect;
-            const float missingHeight = idealHeight - workSize.y;
-            if (missingHeight > 0.0F && missingHeight <= idealHeight * 0.15F) {
-                topSectionHeight = idealHeight * Frontend::kTopSectionRatio;
-            } else {
-                const float currentAspect = workSize.x / workSize.y;
-                if (currentAspect > targetAspect) {
-                    const float targetWidth = workSize.y * targetAspect;
-                    workPos.x += (workSize.x - targetWidth) * 0.5F;
-                    workSize.x = targetWidth;
-                } else if (currentAspect < targetAspect) {
-                    const float targetHeight = workSize.x / targetAspect;
-                    workPos.y += (workSize.y - targetHeight) * 0.5F;
-                    workSize.y = targetHeight;
-                }
-                topSectionHeight = workSize.y * Frontend::kTopSectionRatio;
-            }
-
-            uiScale = std::max(0.25F, workSize.x / 1920.0F);
-            io.FontGlobalScale = basis.desktopFontScale * uiScale;
+            io.FontGlobalScale = 1.0F;
             style = basis.desktopStyle;
-            style.ScaleAllSizes(uiScale);
+            style.ScaleAllSizes(geom.uiScale);
+            style.FontScaleMain = basis.desktopFontScale * geom.uiScale;
         }
 
-        const LayoutMetrics metrics{workPos, workSize, topSectionHeight, uiScale};
+        const LayoutMetrics metrics{workPos, workSize, geom.topSectionHeight, geom.uiScale};
         cache = {this, viewport.WorkPos, viewport.WorkSize, basis.desktopFontScale, metrics};
         return metrics;
     }
@@ -136,19 +117,18 @@ public:
             return;
         }
 
-        const float mainColWidth = metrics.workSize.x * Frontend::kLeftColumnRatio;
-        const float lcdHeight = metrics.workSize.y * 0.144F;
-        const float controlHeight = metrics.topSectionHeight - lcdHeight;
-        const float sidWidth = metrics.workSize.x - mainColWidth;
-        const float leftHalfWidth = metrics.workSize.x * 0.5F;
-        const float bottomHeight = metrics.workSize.y - metrics.topSectionHeight;
+        const DesktopLayoutGeometry geom = ComputeDesktopLayoutGeometry(metrics.workSize.x, metrics.workSize.y);
+        const float mainColWidth = geom.leftColWidth;
+        const float lcdHeight = geom.lcdHeight;
+        const float controlHeight = geom.controlHeight;
+        const float sidWidth = geom.sidWidth;
+        const float leftHalfWidth = geom.leftHalfWidth;
+        const float bottomHeight = geom.bottomHeight;
         const bool midiAudioActive = IsMidiAudioActive(ctx, panels);
 
         panels.controlPanel.Draw(
             ctx.backend, ctx.rom, ctx.emulation, ctx.script, ctx.romCartridge, ctx.recording, ctx.render,
-            {metrics.workPos, ImVec2(mainColWidth, controlHeight),
-             baseFlags | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse,
-             true, false});
+            {metrics.workPos, ImVec2(mainColWidth, controlHeight), baseFlags, true, false});
         if (panels.controlPanel.ConsumeOpenSettingsRequest()) {
             ctx.debugger.open = true;
         }

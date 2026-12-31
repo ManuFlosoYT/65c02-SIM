@@ -40,20 +40,22 @@ private:
     void DrawTopBar(DebuggerContext& ctx,
                     Hardware::LogicAnalyzer& analyzer,
                     std::span<const Hardware::LogicSample> visibleSamples);
-    void DrawWaveforms(std::span<const Hardware::LogicSample> visibleSamples);
+    void DrawWaveforms(std::span<const Hardware::LogicSample> visibleSamples, float uiScale);
     void HandleWaveformHoverAndDrag(ImDrawList* drawList,
                                     std::span<const Hardware::LogicSample> visibleSamples,
                                     float originX,
                                     float rulerY,
                                     float bottomY,
                                     float canvasWidth,
-                                    float pixelsPerCycle);
+                                    float pixelsPerCycle,
+                                    float uiScale);
     void DrawWaveformCursors(ImDrawList* drawList,
                              int numVisible,
                              float originX,
                              float rulerY,
                              float bottomY,
-                             float pixelsPerCycle) const;
+                             float pixelsPerCycle,
+                             float uiScale) const;
 
     AnalyzerViewMode viewMode_ = AnalyzerViewMode::SplitView;
     ICPinoutViewer pinoutViewer_;

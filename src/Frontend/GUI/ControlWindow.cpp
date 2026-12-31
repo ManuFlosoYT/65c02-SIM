@@ -95,9 +95,90 @@ std::string FormatRuntimeStatsTooltip(const Backend::IEmulatorBackend* backend, 
     return text;
 }
 
-void DrawAudioVideoControls(Backend::IEmulatorBackend* backend, EmulationState& emulation, float uiScale) {
+void DrawPlaybackButtons(Backend::IEmulatorBackend* backend,
+                         const ROMState& rom,
+                         const ScriptState& script,
+                         WrappingRow& row) {
+    const bool isHalted = backend != nullptr && backend->IsHalted();
+    ImGui::BeginDisabled((!rom.loaded && !script.loaded) || isHalted || backend == nullptr);
+    const bool isPaused = backend == nullptr || backend->IsPaused();
+    const char* runLabel = isPaused ? "Run" : "Pause";
+    row.PlaceNext(CalcButtonWidth(runLabel));
+    if (isPaused) {
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::RunBg);
+        ImGui::PushStyleColor(ImGuiCol_Border, Theme::AccentActive);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    }
+    if (ImGui::Button(runLabel)) {
+        if (backend != nullptr) {
+            if (isPaused) {
+                backend->Resume();
+            } else {
+                backend->Pause();
+            }
+        }
+    }
+    if (isPaused) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+    }
+    ShowHoveredTooltip(isHalted ? "CPU is halted. Reset system to run."
+                       : ((!rom.loaded && !script.loaded) ? "Load a ROM or script to start execution."
+                       : (isPaused ? "Resume CPU execution." : "Pause CPU execution.")),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
+    row.PlaceNext(CalcButtonWidth("Step"));
+    const bool stepDisabled = backend == nullptr || !backend->IsPaused() || isHalted;
+    ImGui::BeginDisabled(stepDisabled);
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    if (ImGui::Button("Step")) {
+        if (backend != nullptr) {
+            backend->Step();
+        }
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    ShowHoveredTooltip(isHalted ? "CPU is halted. Reset system to step."
+                       : ((!rom.loaded && !script.loaded) ? "Load a ROM or script to step."
+                       : ((backend != nullptr && !backend->IsPaused()) ? "Emulator must be paused to use Step."
+                                                                       : "Execute a single CPU instruction.")),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    row.PlaceNext(CalcButtonWidth("Rewind"));
+    const bool canRewind =
+        backend != nullptr && backend->CanRewind() && backend->IsRunning() && backend->IsPaused();
+    ImGui::BeginDisabled(!canRewind);
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    if (ImGui::Button("Rewind")) {
+        if (backend != nullptr) {
+            backend->Rewind();
+        }
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    ShowHoveredTooltip((backend == nullptr || !backend->IsRunning()) ? "Rewind unavailable: Emulation has not started."
+                       : (!backend->IsPaused() ? "Rewind unavailable: Emulator must be paused."
+                       : (!backend->CanRewind() ? "Rewind unavailable: No execution history available."
+                                                : "Rewind emulation to previous instruction / frame state.")),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
+    ImGui::EndDisabled();
+}
+
+float CalcCheckboxWidth(const char* label) {
+    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+}
+
+void DrawAudioVideoControls(Backend::IEmulatorBackend* backend,
+                            EmulationState& emulation,
+                            float uiScale,
+                            WrappingRow& row) {
     const Core::Cartridge* cart = backend != nullptr ? &backend->GetCartridge() : nullptr;
     const bool gpuOverridden = cart != nullptr && cart->config.gpuEnabled.has_value();
+    row.PlaceNext(CalcCheckboxWidth("GPU"));
     ImGui::BeginDisabled(gpuOverridden || backend == nullptr);
     if (ImGui::Checkbox("GPU", &emulation.gpuEnabled)) {
         if (backend != nullptr) {
@@ -109,9 +190,9 @@ void DrawAudioVideoControls(Backend::IEmulatorBackend* backend, EmulationState& 
                                      : "Enable/Disable Graphics Processing Unit (GPU)",
                        ImGuiHoveredFlags_AllowWhenDisabled);
 
-    ImGui::SameLine();
     bool soundEnabled = backend != nullptr ? backend->GetSID().IsSoundEnabled() : true;
     const bool sidOverridden = cart != nullptr && cart->config.sidEnabled.has_value();
+    row.PlaceNext(CalcCheckboxWidth("SID"));
     ImGui::BeginDisabled(sidOverridden || backend == nullptr);
     if (ImGui::Checkbox("SID", &soundEnabled)) {
         if (backend != nullptr) {
@@ -124,10 +205,11 @@ void DrawAudioVideoControls(Backend::IEmulatorBackend* backend, EmulationState& 
                        ImGuiHoveredFlags_AllowWhenDisabled);
 
     if (soundEnabled) {
-        ImGui::SameLine();
         const bool sidModelOverridden = cart != nullptr && cart->config.sidModel.has_value();
+        const float comboWidth = 150.0F * uiScale;
+        row.PlaceNext(comboWidth);
         ImGui::BeginDisabled(sidModelOverridden || backend == nullptr);
-        ImGui::PushItemWidth(150.0F * uiScale);
+        ImGui::PushItemWidth(comboWidth);
         Hardware::SIDModel sidModel =
             backend != nullptr ? backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
         if (DrawSidModelCombo("##SIDModel", sidModel) && backend != nullptr) {
@@ -390,73 +472,10 @@ void ControlPanel::DrawPlaybackControls(Backend::IEmulatorBackend* backend,
                                         EmulationState& emulation,
                                         const ScriptState& script,
                                         RecordingController& recording) {
-    const bool isHalted = backend != nullptr && backend->IsHalted();
-    ImGui::BeginDisabled((!rom.loaded && !script.loaded) || isHalted || backend == nullptr);
-    const bool isPaused = backend == nullptr || backend->IsPaused();
-    if (isPaused) {
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::RunBg);
-        ImGui::PushStyleColor(ImGuiCol_Border, Theme::AccentActive);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    }
-    if (ImGui::Button(isPaused ? "Run" : "Pause")) {
-        if (backend != nullptr) {
-            if (isPaused) {
-                backend->Resume();
-            } else {
-                backend->Pause();
-            }
-        }
-    }
-    if (isPaused) {
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(2);
-    }
-    ShowHoveredTooltip(isHalted ? "CPU is halted. Reset system to run."
-                       : ((!rom.loaded && !script.loaded) ? "Load a ROM or script to start execution."
-                       : (isPaused ? "Resume CPU execution." : "Pause CPU execution.")),
-                       ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::SameLine();
-    const bool stepDisabled = backend == nullptr || !backend->IsPaused() || isHalted;
-    ImGui::BeginDisabled(stepDisabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    if (ImGui::Button("Step")) {
-        if (backend != nullptr) {
-            backend->Step();
-        }
-    }
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    ShowHoveredTooltip(isHalted ? "CPU is halted. Reset system to step."
-                       : ((!rom.loaded && !script.loaded) ? "Load a ROM or script to step."
-                       : ((backend != nullptr && !backend->IsPaused()) ? "Emulator must be paused to use Step."
-                                                                       : "Execute a single CPU instruction.")),
-                       ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    const bool canRewind =
-        backend != nullptr && backend->CanRewind() && backend->IsRunning() && backend->IsPaused();
-    ImGui::BeginDisabled(!canRewind);
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-    ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    if (ImGui::Button("Rewind")) {
-        if (backend != nullptr) {
-            backend->Rewind();
-        }
-    }
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    ShowHoveredTooltip((backend == nullptr || !backend->IsRunning()) ? "Rewind unavailable: Emulation has not started."
-                       : (!backend->IsPaused() ? "Rewind unavailable: Emulator must be paused."
-                       : (!backend->CanRewind() ? "Rewind unavailable: No execution history available."
-                                                : "Rewind emulation to previous instruction / frame state.")),
-                       ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
+    WrappingRow row;
+    DrawPlaybackButtons(backend, rom, script, row);
+    const bool isRecording = emulation.isRecordingVideo || (backend != nullptr && backend->GetSID().IsRecording());
+    row.PlaceNext(CalcButtonWidth(isRecording ? "STOP REC" : "REC"));
     DrawRecordingControls(backend, rom, emulation, recording);
 }
 
@@ -467,14 +486,16 @@ void ControlPanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
                                  RomCartridgeController& romCartridge,
                                  RecordingController& recording,
                                  float uiScale) {
+    WrappingRow row;
     ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
     ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderSubtle);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    row.PlaceNext(CalcButtonWidth("Settings"));
     if (ImGui::Button("Settings")) {
         openSettingsRequested_ = true;
     }
     ShowHoveredTooltip("Open settings and debug menu.", ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::SameLine();
+    row.PlaceNext(CalcButtonWidth("Reset"));
     if (ImGui::Button("Reset")) {
         romCartridge.PromptOrExecuteCartridgeAction(Control::PendingCartridgeAction::Reset);
     }
@@ -482,11 +503,11 @@ void ControlPanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    ImGui::SameLine();
-    DrawPlaybackControls(backend, rom, emulation, script, recording);
-
-    ImGui::SameLine();
-    DrawAudioVideoControls(backend, emulation, uiScale);
+    DrawPlaybackButtons(backend, rom, script, row);
+    const bool isRecording = emulation.isRecordingVideo || (backend != nullptr && backend->GetSID().IsRecording());
+    row.PlaceNext(CalcButtonWidth(isRecording ? "STOP REC" : "REC"));
+    DrawRecordingControls(backend, rom, emulation, recording);
+    DrawAudioVideoControls(backend, emulation, uiScale, row);
 }
 
 void ControlPanel::DrawTargetIPS(Backend::IEmulatorBackend* backend, EmulationState& emulation, float uiScale) {
@@ -550,10 +571,10 @@ void ControlPanel::DrawTargetIPS(Backend::IEmulatorBackend* backend, EmulationSt
 void ControlPanel::DrawIPSSection(Backend::IEmulatorBackend* backend, EmulationState& emulation, float uiScale) {
     DrawTargetIPS(backend, emulation, uiScale);
 
-    ImGui::SameLine(0.0F, 14.0F);
+    ImGui::SameLine(0.0F, 14.0F * uiScale);
     ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
 
-    ImGui::SameLine(0.0F, 14.0F);
+    ImGui::SameLine(0.0F, 14.0F * uiScale);
     ImGui::AlignTextToFramePadding();
     DrawActualIPS(backend, emulation);
 }
@@ -583,25 +604,32 @@ void ControlPanel::Draw(Backend::IEmulatorBackend* backend,
     if (slot.pinBottomContent) {
         const float y1 = ImGui::GetCursorPosY();
         const float kRegHeight = ImGui::GetFrameHeight();
+        const float minGap = 4.0F * render.uiScale;
         const float regPosY = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - kRegHeight;
-        const float sep2PosY = regPosY - ImGui::GetStyle().ItemSpacing.y - 4.0F;
+        const float sep2PosY = regPosY - ImGui::GetStyle().ItemSpacing.y - minGap;
         const float midSpace = sep2PosY - y1;
         const float extraSpace = midSpace - (ImGui::GetFrameHeight() + 1.0F);
-        const float gap = std::max(4.0F, extraSpace / 3.0F);
+        if (extraSpace >= minGap * 2.0F) {
+            const float gap = std::max(minGap, extraSpace / 3.0F);
+            const float sep1PosY = y1 + gap;
+            ImGui::SetCursorPosY(sep1PosY);
+            ImGui::Separator();
 
-        const float sep1PosY = y1 + gap;
-        ImGui::SetCursorPosY(sep1PosY);
-        ImGui::Separator();
+            ImGui::SetCursorPosY(sep1PosY + 1.0F + gap);
+            DrawIPSSection(backend, emulation, render.uiScale);
 
-        ImGui::SetCursorPosY(sep1PosY + 1.0F + gap);
-        DrawIPSSection(backend, emulation, render.uiScale);
+            ImGui::SetCursorPosY(sep2PosY);
+            ImGui::Separator();
 
-        ImGui::SetCursorPosY(sep2PosY);
-        ImGui::Separator();
-
-        ImGui::SetCursorPosY(regPosY);
-        DrawRegistersSection(cpu, render.uiScale);
-        ImGui::Dummy(ImVec2(0.0F, 0.0F));
+            ImGui::SetCursorPosY(regPosY);
+            DrawRegistersSection(cpu, render.uiScale);
+            ImGui::Dummy(ImVec2(0.0F, 0.0F));
+        } else {
+            ImGui::Separator();
+            DrawIPSSection(backend, emulation, render.uiScale);
+            ImGui::Separator();
+            DrawRegistersSection(cpu, render.uiScale);
+        }
     } else {
         ImGui::Separator();
         DrawIPSSection(backend, emulation, render.uiScale);

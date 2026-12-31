@@ -13,7 +13,9 @@ void DrawScriptConsoleWindow(Backend::IEmulatorBackend* backend, Control::Script
         return;
     }
 
-    ImGui::SetNextWindowSize(ImVec2(700.0F * uiScale, 400.0F * uiScale), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(
+        ClampSizeToViewport(ImVec2(700.0F * uiScale, 400.0F * uiScale), ImGui::GetMainViewport()->WorkSize),
+        ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("Script Console", &script.showConsole, ImGuiWindowFlags_NoCollapse)) {
         if (ImGui::Button("Clear")) {

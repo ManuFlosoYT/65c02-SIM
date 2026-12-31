@@ -258,11 +258,12 @@ void DrawPinSide(ImDrawList* drawList,
                  float stubLen,
                  float stubThick,
                  float ledRadius,
+                 float uiScale,
                  ImVec2 mousePos) {
     for (size_t i = 0; i < pins.size(); ++i) {
         const auto& pin = pins[i];
         const PinLogicState state = pin.evalState(sample, busRanges);
-        const float py = chipY + 22.0F + static_cast<float>(i) * pinPitch;
+        const float py = chipY + 22.0F * uiScale + static_cast<float>(i) * pinPitch;
 
         const float stubX0 = isRightSide ? (chipX + chipWidth) : (chipX - stubLen);
         const float stubX1 = isRightSide ? (chipX + chipWidth + stubLen) : chipX;
@@ -272,19 +273,23 @@ void DrawPinSide(ImDrawList* drawList,
 
         const std::string numStr = std::to_string(pin.number);
         const ImVec2 numSz = ImGui::CalcTextSize(numStr.c_str());
-        const float numX = isRightSide ? (chipX + chipWidth - numSz.x - 4.0F) : (chipX + 4.0F);
-        drawList->AddText(ImVec2(numX, py - 7.0F), IM_COL32(130, 140, 160, 255), numStr.c_str());
+        const float numX = isRightSide ? (chipX + chipWidth - numSz.x - 4.0F * uiScale) : (chipX + 4.0F * uiScale);
+        drawList->AddText(ImVec2(numX, py - numSz.y * 0.5F), IM_COL32(130, 140, 160, 255), numStr.c_str());
 
         const ImVec2 lblSz = ImGui::CalcTextSize(pin.label);
-        const float lblX = isRightSide ? (chipX + chipWidth + stubLen + 6.0F) : (chipX - stubLen - 6.0F - lblSz.x);
-        drawList->AddText(ImVec2(lblX, py - 7.0F), IM_COL32(230, 235, 245, 255), pin.label);
+        const float lblX = isRightSide ? (chipX + chipWidth + stubLen + 6.0F * uiScale)
+                                       : (chipX - stubLen - 6.0F * uiScale - lblSz.x);
+        drawList->AddText(ImVec2(lblX, py - lblSz.y * 0.5F), IM_COL32(230, 235, 245, 255), pin.label);
 
-        const float ledX = isRightSide ? (lblX + lblSz.x + 8.0F + ledRadius) : (lblX - 8.0F - ledRadius);
+        const float ledX = isRightSide ? (lblX + lblSz.x + 8.0F * uiScale + ledRadius)
+                                       : (lblX - 8.0F * uiScale - ledRadius);
         drawList->AddCircleFilled(ImVec2(ledX, py), ledRadius, ColorForPinState(state));
         drawList->AddCircle(ImVec2(ledX, py), ledRadius, IM_COL32(20, 20, 20, 255), 12, 1.0F);
 
-        const ImVec2 hoverMin(isRightSide ? (chipX + chipWidth - 16.0F) : (ledX - 5.0F), py - pinPitch * 0.5F);
-        const ImVec2 hoverMax(isRightSide ? (ledX + 6.0F) : (chipX + 16.0F), py + pinPitch * 0.5F);
+        const ImVec2 hoverMin(isRightSide ? (chipX + chipWidth - 16.0F * uiScale) : (ledX - 5.0F * uiScale),
+                              py - pinPitch * 0.5F);
+        const ImVec2 hoverMax(isRightSide ? (ledX + 6.0F * uiScale) : (chipX + 16.0F * uiScale),
+                              py + pinPitch * 0.5F);
         if (mousePos.x >= hoverMin.x && mousePos.x <= hoverMax.x &&
             mousePos.y >= hoverMin.y && mousePos.y <= hoverMax.y) {
             drawList->AddRectFilled(hoverMin, hoverMax, IM_COL32(255, 255, 255, 24), 3.0F);
@@ -313,46 +318,49 @@ void DrawPinSide(ImDrawList* drawList,
 
 void ICPinoutViewer::Draw(const Hardware::LogicSample& sample,
                           const BusDeviceRanges& busRanges,
-                          float availWidth) {
+                          float availWidth,
+                          float uiScale) {
     std::array<const char*, kChips.size()> chipLabels{};
     float maxChipW = 0.0F;
     for (size_t i = 0; i < kChips.size(); ++i) {
         chipLabels[i] = kChips[i].comboLabel;
         maxChipW = std::max(maxChipW, ImGui::CalcTextSize(chipLabels[i]).x);
     }
-    const float chipComboWidth = maxChipW + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0F + 16.0F;
+    const float chipComboWidth = maxChipW + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0F +
+                                 16.0F * uiScale;
 
     selectedChip_ = std::clamp(selectedChip_, 0, static_cast<int>(kChips.size()) - 1);
 
-    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 10.0F, ImGui::GetCursorPosY() + 4.0F));
+    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 10.0F * uiScale,
+                               ImGui::GetCursorPosY() + 4.0F * uiScale));
     ImGui::TextUnformatted("Chip:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(chipComboWidth);
     ImGui::Combo("##SelectIC", &selectedChip_, chipLabels.data(), static_cast<int>(chipLabels.size()));
 
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0F);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0F * uiScale);
     ImGui::TextDisabled("Cycle: #%llu", static_cast<unsigned long long>(sample.cycle));
     ImGui::Spacing();
 
     const ICDescriptor& chip = kChips[static_cast<size_t>(selectedChip_)];
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
-    const float canvasWidth = std::max(availWidth, 260.0F);
+    const float canvasWidth = std::max(availWidth, 260.0F * uiScale);
 
     const size_t pinCount = chip.leftPins.size();
-    constexpr float pinPitch = 21.0F;
-    constexpr float stubLen = 14.0F;
-    constexpr float stubThick = 6.0F;
-    constexpr float ledRadius = 4.0F;
-    constexpr float chipWidth = 100.0F;
-    const float chipHeight = static_cast<float>(pinCount) * pinPitch + 26.0F;
+    const float pinPitch = 21.0F * uiScale;
+    const float stubLen = 14.0F * uiScale;
+    const float stubThick = 6.0F * uiScale;
+    const float ledRadius = 4.0F * uiScale;
+    const float chipWidth = 100.0F * uiScale;
+    const float chipHeight = static_cast<float>(pinCount) * pinPitch + 26.0F * uiScale;
 
     const float centerX = canvasPos.x + canvasWidth * 0.5F;
     const float chipX = centerX - chipWidth * 0.5F;
 
     const float remainingPaneHeight = ImGui::GetContentRegionAvail().y;
-    float chipY = canvasPos.y + 6.0F;
-    if (remainingPaneHeight > chipHeight + 14.0F) {
+    float chipY = canvasPos.y + 6.0F * uiScale;
+    if (remainingPaneHeight > chipHeight + 14.0F * uiScale) {
         chipY = canvasPos.y + (remainingPaneHeight - chipHeight) * 0.5F;
     }
 
@@ -363,21 +371,22 @@ void ICPinoutViewer::Draw(const Hardware::LogicSample& sample,
                       ImVec2(chipX + chipWidth, chipY + chipHeight),
                       IM_COL32(65, 72, 88, 255), 6.0F, 0, 1.5F);
 
-    drawList->AddCircleFilled(ImVec2(centerX, chipY), 7.5F, IM_COL32(18, 20, 25, 255));
-    drawList->AddCircle(ImVec2(centerX, chipY), 7.5F, IM_COL32(65, 72, 88, 255), 16, 1.2F);
+    drawList->AddCircleFilled(ImVec2(centerX, chipY), 7.5F * uiScale, IM_COL32(18, 20, 25, 255));
+    drawList->AddCircle(ImVec2(centerX, chipY), 7.5F * uiScale, IM_COL32(65, 72, 88, 255), 16, 1.2F);
 
-    drawList->AddCircleFilled(ImVec2(chipX + 11.0F, chipY + 14.0F), 3.0F, IM_COL32(45, 50, 62, 255));
+    drawList->AddCircleFilled(ImVec2(chipX + 11.0F * uiScale, chipY + 14.0F * uiScale), 3.0F * uiScale,
+                              IM_COL32(45, 50, 62, 255));
 
     const float textCenterY = chipY + chipHeight * 0.5F;
     AddTextRotated(drawList, ImVec2(centerX, textCenterY), 1.5707963F, IM_COL32(220, 225, 235, 255), chip.chipTitle);
 
     const ImVec2 mousePos = ImGui::GetMousePos();
     DrawPinSide(drawList, chip.leftPins, false, sample, busRanges, chipX, chipY, chipWidth, pinPitch, stubLen,
-                stubThick, ledRadius, mousePos);
+                stubThick, ledRadius, uiScale, mousePos);
     DrawPinSide(drawList, chip.rightPins, true, sample, busRanges, chipX, chipY, chipWidth, pinPitch, stubLen,
-                stubThick, ledRadius, mousePos);
+                stubThick, ledRadius, uiScale, mousePos);
 
-    const float totalNeeded = (chipY + chipHeight + 14.0F) - canvasPos.y;
+    const float totalNeeded = (chipY + chipHeight + 14.0F * uiScale) - canvasPos.y;
     if (totalNeeded > remainingPaneHeight) {
         ImGui::Dummy(ImVec2(canvasWidth, totalNeeded));
     }

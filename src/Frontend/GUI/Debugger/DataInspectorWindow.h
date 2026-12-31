@@ -25,9 +25,9 @@ public:
 
 private:
     void DrawRangeControls(std::span<const Hardware::DeviceRegistration> devices, float scale);
-    void DrawAsciiStringsView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus);
-    void DrawPointersView(const Hardware::Bus& bus, std::span<const Hardware::DeviceRegistration> devices);
-    void DrawSignedIntegersView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus);
+    void DrawAsciiStringsView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus, float scale);
+    void DrawPointersView(const Hardware::Bus& bus, std::span<const Hardware::DeviceRegistration> devices, float scale);
+    void DrawSignedIntegersView(const Backend::IEmulatorBackend& backend, const Hardware::Bus& bus, float scale);
 
     uint16_t startAddr_ = 0x0000;
     uint16_t endAddr_ = 0x00FF;

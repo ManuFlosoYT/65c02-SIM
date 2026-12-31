@@ -32,7 +32,7 @@ void DrawFormattedColoredText(const ImVec4& color, std::format_string<Args...> f
 
 }  // namespace
 
-void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
+void SIDFilterTrackerTab::Draw(Hardware::SID& sid, float uiScale) {
     using namespace Hardware::SidConstants;
     ImGui::PushID("FilterAndRegistersTab");
 
@@ -62,7 +62,7 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
     const double cutoffHz = filterResp.cutoffHz;
 
     const float availW = ImGui::GetContentRegionAvail().x;
-    constexpr float graphH = 70.0F;
+    const float graphH = 70.0F * uiScale;
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 p1 = ImVec2(p0.x + availW, p0.y + graphH);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -79,12 +79,12 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
         const double t = std::log10(gridF / 20.0) / 3.0;
         const float gx = p0.x + static_cast<float>(t) * availW;
         drawList->AddLine(ImVec2(gx, p0.y), ImVec2(gx, p1.y), IM_COL32(255, 255, 255, 25), 1.0F);
-        drawList->AddText(ImVec2(gx + 2.0F, p0.y + 2.0F), IM_COL32(160, 175, 190, 110), label);
+        drawList->AddText(ImVec2(gx + (2.0F * uiScale), p0.y + (2.0F * uiScale)), IM_COL32(160, 175, 190, 110), label);
     }
 
     const float y0dB = p0.y + (18.0F / 42.0F) * graphH;
     drawList->AddLine(ImVec2(p0.x, y0dB), ImVec2(p0.x + availW, y0dB), IM_COL32(255, 255, 255, 30), 1.0F);
-    drawList->AddText(ImVec2(p0.x + 3.0F, y0dB - 12.0F), IM_COL32(160, 175, 190, 100), "0 dB");
+    drawList->AddText(ImVec2(p0.x + (3.0F * uiScale), y0dB - ImGui::GetFontSize()), IM_COL32(160, 175, 190, 100), "0 dB");
 
     constexpr size_t POINT_COUNT = SIDAudioAnalyzer::FILTER_POINTS;
     std::array<ImVec2, POINT_COUNT> curvePoints{};
@@ -103,68 +103,111 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
     const double cutoffT = std::clamp(std::log10(cutoffHz / 20.0) / 3.0, 0.0, 1.0);
     const float fcX = p0.x + static_cast<float>(cutoffT) * availW;
     drawList->AddLine(ImVec2(fcX, p0.y), ImVec2(fcX, p1.y), IM_COL32(255, 90, 90, 220), 1.5F);
-    drawList->AddText(ImVec2(fcX + 3.0F, p1.y - 14.0F), IM_COL32(255, 120, 120, 220), "fc");
+    drawList->AddText(ImVec2(fcX + (3.0F * uiScale), p1.y - ImGui::GetFontSize()), IM_COL32(255, 120, 120, 220), "fc");
 
     ImGui::Dummy(ImVec2(availW, graphH));
 
     ImGui::Spacing();
+    const float gap = 4.0F * uiScale;
+    const float pillPadX = 6.0F * uiScale;
+    auto calcPillW = [pillPadX](const char* label) {
+        return ImGui::CalcTextSize(label).x + (pillPadX * 2.0F);
+    };
+    const float modeGroupW = ImGui::CalcTextSize("Mode:").x + gap + calcPillW("LP") + gap + calcPillW("BP") + gap + calcPillW("HP");
+    const float routeGroupW = ImGui::CalcTextSize("Route:").x + gap + calcPillW("F1") + gap + calcPillW("F2") + gap + calcPillW("F3") + gap + calcPillW("3 OFF");
+
+    std::array<char, 32> cutoffBuf{};
+    const auto cutoffRes = std::format_to_n(cutoffBuf.data(), cutoffBuf.size() - 1, "${:04X} ({}) ~{:.0f} Hz", filter.fc, filter.fc, cutoffHz);
+    const std::string_view cutoffText(cutoffBuf.data(), std::min(static_cast<size_t>(cutoffRes.size), cutoffBuf.size() - 1));
+    std::array<char, 32> resBuf{};
+    const auto resRes = std::format_to_n(resBuf.data(), resBuf.size() - 1, "${:X} ({}/15)", filter.resonance, filter.resonance);
+    const std::string_view resText(resBuf.data(), std::min(static_cast<size_t>(resRes.size), resBuf.size() - 1));
+    std::array<char, 16> volBuf{};
+    const auto volRes = std::format_to_n(volBuf.data(), volBuf.size() - 1, "${:X}", filter.volume);
+    const std::string_view volText(volBuf.data(), std::min(static_cast<size_t>(volRes.size), volBuf.size() - 1));
+
+    const float cutoffGroupW = ImGui::CalcTextSize("Cutoff:").x + gap + ImGui::CalcTextSize(cutoffText.data(), cutoffText.data() + cutoffText.size()).x;
+    const float resGroupW = ImGui::CalcTextSize("Res:").x + gap + ImGui::CalcTextSize(resText.data(), resText.data() + resText.size()).x;
+    const float volGroupW = ImGui::CalcTextSize("Vol:").x + gap + ImGui::CalcTextSize(volText.data(), volText.data() + volText.size()).x;
+
+    WrappingRow controlRow;
+    auto placeGroup = [&controlRow](float width, float spacing) {
+        if (controlRow.currentX > 0.0F && (controlRow.currentX + spacing + width) <= controlRow.availWidth) {
+            ImGui::SameLine(0.0F, spacing);
+            controlRow.currentX += spacing + width;
+            return;
+        }
+        controlRow.currentX = width;
+    };
+
+    placeGroup(modeGroupW, 0.0F);
+    ImGui::BeginGroup();
     DrawColoredText(Theme::TextSecondary, "Mode:");
-    ImGui::SameLine(0.0F, 4.0F);
-    if (DrawSIDStatusPill("LP", filter.modeLP)) {
+    ImGui::SameLine(0.0F, gap);
+    if (DrawSIDStatusPill("LP", filter.modeLP, true, pillPadX, uiScale)) {
         sid.EnqueueUIWrite(kRegFilterModeVol, static_cast<uint8_t>(reg18 ^ kModeLP));
     }
-    ImGui::SameLine(0.0F, 4.0F);
-    if (DrawSIDStatusPill("BP", filter.modeBP)) {
+    ImGui::SameLine(0.0F, gap);
+    if (DrawSIDStatusPill("BP", filter.modeBP, true, pillPadX, uiScale)) {
         sid.EnqueueUIWrite(kRegFilterModeVol, static_cast<uint8_t>(reg18 ^ kModeBP));
     }
-    ImGui::SameLine(0.0F, 4.0F);
-    if (DrawSIDStatusPill("HP", filter.modeHP)) {
+    ImGui::SameLine(0.0F, gap);
+    if (DrawSIDStatusPill("HP", filter.modeHP, true, pillPadX, uiScale)) {
         sid.EnqueueUIWrite(kRegFilterModeVol, static_cast<uint8_t>(reg18 ^ kModeHP));
     }
+    ImGui::EndGroup();
 
-    ImGui::SameLine(0.0F, 14.0F);
+    placeGroup(routeGroupW, 14.0F * uiScale);
+    ImGui::BeginGroup();
     DrawColoredText(Theme::TextSecondary, "Route:");
-    ImGui::SameLine(0.0F, 4.0F);
-    if (DrawSIDStatusPill("F1", filter.route1)) {
+    ImGui::SameLine(0.0F, gap);
+    if (DrawSIDStatusPill("F1", filter.route1, true, pillPadX, uiScale)) {
         sid.EnqueueUIWrite(kRegFilterResFilt, static_cast<uint8_t>(reg17 ^ 0x01U));
     }
-    ImGui::SameLine(0.0F, 4.0F);
-    if (DrawSIDStatusPill("F2", filter.route2)) {
+    ImGui::SameLine(0.0F, gap);
+    if (DrawSIDStatusPill("F2", filter.route2, true, pillPadX, uiScale)) {
         sid.EnqueueUIWrite(kRegFilterResFilt, static_cast<uint8_t>(reg17 ^ 0x02U));
     }
-    ImGui::SameLine(0.0F, 4.0F);
-    if (DrawSIDStatusPill("F3", filter.route3)) {
+    ImGui::SameLine(0.0F, gap);
+    if (DrawSIDStatusPill("F3", filter.route3, true, pillPadX, uiScale)) {
         sid.EnqueueUIWrite(kRegFilterResFilt, static_cast<uint8_t>(reg17 ^ 0x04U));
     }
-    ImGui::SameLine(0.0F, 4.0F);
-    if (DrawSIDStatusPill("3 OFF", filter.mode3Off)) {
+    ImGui::SameLine(0.0F, gap);
+    if (DrawSIDStatusPill("3 OFF", filter.mode3Off, true, pillPadX, uiScale)) {
         sid.EnqueueUIWrite(kRegFilterModeVol, static_cast<uint8_t>(reg18 ^ kMode3Off));
     }
+    ImGui::EndGroup();
 
-    ImGui::SameLine(0.0F, 14.0F);
+    placeGroup(cutoffGroupW, 14.0F * uiScale);
+    ImGui::BeginGroup();
     DrawColoredText(Theme::TextSecondary, "Cutoff:");
-    ImGui::SameLine(0.0F, 4.0F);
-    DrawFormattedColoredText(Theme::AccentActive, "${:04X} ({}) ~{:.0f} Hz", filter.fc, filter.fc, cutoffHz);
+    ImGui::SameLine(0.0F, gap);
+    DrawColoredText(Theme::AccentActive, cutoffText);
+    ImGui::EndGroup();
 
-    ImGui::SameLine(0.0F, 10.0F);
+    placeGroup(resGroupW, 10.0F * uiScale);
+    ImGui::BeginGroup();
     DrawColoredText(Theme::TextSecondary, "Res:");
-    ImGui::SameLine(0.0F, 4.0F);
-    DrawFormattedColoredText(Theme::AccentActive, "${:X} ({}/15)", filter.resonance, filter.resonance);
+    ImGui::SameLine(0.0F, gap);
+    DrawColoredText(Theme::AccentActive, resText);
+    ImGui::EndGroup();
 
-    ImGui::SameLine(0.0F, 10.0F);
+    placeGroup(volGroupW, 10.0F * uiScale);
+    ImGui::BeginGroup();
     DrawColoredText(Theme::TextSecondary, "Vol:");
-    ImGui::SameLine(0.0F, 4.0F);
-    DrawFormattedColoredText(Theme::AccentActive, "${:X}", filter.volume);
+    ImGui::SameLine(0.0F, gap);
+    DrawColoredText(Theme::AccentActive, volText);
+    ImGui::EndGroup();
 
     ImGui::Separator();
     ImGui::Spacing();
 
     ImGui::Checkbox("Auto-scroll", &autoScroll_);
-    ImGui::SameLine(0.0F, 12.0F);
+    ImGui::SameLine(0.0F, 12.0F * uiScale);
     if (ImGui::Button("Clear")) {
         sid.ClearTrackerLog();
     }
-    ImGui::SameLine(0.0F, 12.0F);
+    ImGui::SameLine(0.0F, 12.0F * uiScale);
 
     sid.GetTrackerLog(frames_);
     DrawFormattedColoredText(Theme::TextSecondary, "Frames: {}", frames_.size());
@@ -173,27 +216,27 @@ void SIDFilterTrackerTab::Draw(Hardware::SID& sid) {
         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX;
 
     if (ImGui::BeginTable("SIDTrackerTable", 21, tableFlags, ImVec2(0, 0))) {
-        ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V1 Note", ImGuiTableColumnFlags_WidthFixed, 44.0F);
-        ImGui::TableSetupColumn("V1 Freq", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V1 Wave", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V1 ADSR", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V1 PW", ImGuiTableColumnFlags_WidthFixed, 36.0F);
-        ImGui::TableSetupColumn("V2 Note", ImGuiTableColumnFlags_WidthFixed, 44.0F);
-        ImGui::TableSetupColumn("V2 Freq", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V2 Wave", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V2 ADSR", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V2 PW", ImGuiTableColumnFlags_WidthFixed, 36.0F);
-        ImGui::TableSetupColumn("V3 Note", ImGuiTableColumnFlags_WidthFixed, 44.0F);
-        ImGui::TableSetupColumn("V3 Freq", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V3 Wave", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V3 ADSR", ImGuiTableColumnFlags_WidthFixed, 42.0F);
-        ImGui::TableSetupColumn("V3 PW", ImGuiTableColumnFlags_WidthFixed, 36.0F);
-        ImGui::TableSetupColumn("FCut", ImGuiTableColumnFlags_WidthFixed, 36.0F);
-        ImGui::TableSetupColumn("Res", ImGuiTableColumnFlags_WidthFixed, 26.0F);
-        ImGui::TableSetupColumn("Route", ImGuiTableColumnFlags_WidthFixed, 36.0F);
-        ImGui::TableSetupColumn("Mode", ImGuiTableColumnFlags_WidthFixed, 36.0F);
-        ImGui::TableSetupColumn("Vol", ImGuiTableColumnFlags_WidthFixed, 26.0F);
+        ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V1 Note", ImGuiTableColumnFlags_WidthFixed, 44.0F * uiScale);
+        ImGui::TableSetupColumn("V1 Freq", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V1 Wave", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V1 ADSR", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V1 PW", ImGuiTableColumnFlags_WidthFixed, 36.0F * uiScale);
+        ImGui::TableSetupColumn("V2 Note", ImGuiTableColumnFlags_WidthFixed, 44.0F * uiScale);
+        ImGui::TableSetupColumn("V2 Freq", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V2 Wave", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V2 ADSR", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V2 PW", ImGuiTableColumnFlags_WidthFixed, 36.0F * uiScale);
+        ImGui::TableSetupColumn("V3 Note", ImGuiTableColumnFlags_WidthFixed, 44.0F * uiScale);
+        ImGui::TableSetupColumn("V3 Freq", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V3 Wave", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V3 ADSR", ImGuiTableColumnFlags_WidthFixed, 42.0F * uiScale);
+        ImGui::TableSetupColumn("V3 PW", ImGuiTableColumnFlags_WidthFixed, 36.0F * uiScale);
+        ImGui::TableSetupColumn("FCut", ImGuiTableColumnFlags_WidthFixed, 36.0F * uiScale);
+        ImGui::TableSetupColumn("Res", ImGuiTableColumnFlags_WidthFixed, 26.0F * uiScale);
+        ImGui::TableSetupColumn("Route", ImGuiTableColumnFlags_WidthFixed, 36.0F * uiScale);
+        ImGui::TableSetupColumn("Mode", ImGuiTableColumnFlags_WidthFixed, 36.0F * uiScale);
+        ImGui::TableSetupColumn("Vol", ImGuiTableColumnFlags_WidthFixed, 26.0F * uiScale);
         ImGui::TableHeadersRow();
 
         ImGuiListClipper clipper;

@@ -71,11 +71,11 @@ void MemoryLayoutPanel::DrawMappedDevicesTable(DebuggerContext& ctx) {
 
     if (ImGui::BeginTable("DeviceTable", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("Name");
-        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 80);
-        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 80);
-        ImGui::TableSetupColumn("Enabled", ImGuiTableColumnFlags_WidthFixed, 25);
-        ImGui::TableSetupColumn("Ignored", ImGuiTableColumnFlags_WidthFixed, 25);
-        ImGui::TableSetupColumn("Color", ImGuiTableColumnFlags_WidthFixed, 25);
+        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 80.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 80.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Enabled", ImGuiTableColumnFlags_WidthFixed, 25.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Ignored", ImGuiTableColumnFlags_WidthFixed, 25.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Color", ImGuiTableColumnFlags_WidthFixed, 25.0F * ctx.uiScale);
         ImGui::TableHeadersRow();
 
         int devIdx = 0;
@@ -175,7 +175,7 @@ void MemoryLayoutPanel::Draw(DebuggerContext& ctx) {
     ImGui::TextUnformatted("Memory Map Visualization");
     ImGui::Separator();
     float mapSize = ImGui::GetContentRegionAvail().x;
-    mapSize = std::min(mapSize, ImGui::GetContentRegionAvail().y - 40.0F);
+    mapSize = std::min(mapSize, ImGui::GetContentRegionAvail().y - 40.0F * ctx.uiScale);
 
     ImGui::Image(layoutTexture_.ImGuiTextureId(), ImVec2(mapSize, mapSize));
 
@@ -195,7 +195,7 @@ void MemoryLayoutPanel::Draw(DebuggerContext& ctx) {
         ImGui::BeginDisabled(true);
     }
 
-    if (ImGui::Button("Apply & Reset Emulator", ImVec2(-1, 40))) {
+    if (ImGui::Button("Apply & Reset Emulator", ImVec2(-1, 40.0F * ctx.uiScale))) {
         if (auto result = MemoryLayoutController::ApplyDeviceLayout(*ctx.backend, ctx.emulation, editDevices_); !result) {
             collisionError_ = result.error();
             showCollisionError_ = true;
@@ -220,7 +220,8 @@ void MemoryLayoutPanel::Draw(DebuggerContext& ctx) {
     }
 
     PopupManager::DrawCenteredModal("Collision Error",
-                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove, [this]() {
+                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove,
+                                    [this, uiScale = ctx.uiScale]() {
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::Error);
         ImGui::TextUnformatted("Hardware Configuration Error:");
         ImGui::PopStyleColor();
@@ -228,7 +229,7 @@ void MemoryLayoutPanel::Draw(DebuggerContext& ctx) {
         ImGui::TextUnformatted(collisionError_.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Separator();
-        if (ImGui::Button("OK", ImVec2(120, 0))) {
+        if (ImGui::Button("OK", ImVec2(120.0F * uiScale, 0))) {
             ImGui::CloseCurrentPopup();
         }
     });

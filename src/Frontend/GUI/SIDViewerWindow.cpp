@@ -12,7 +12,8 @@ namespace GUI {
 
 void SIDViewerPanel::DrawContent(Backend::IEmulatorBackend* backend,
                                  const Control::EmulationState& emulation,
-                                 bool shouldUpdate) {
+                                 bool shouldUpdate,
+                                 float uiScale) {
     if (backend == nullptr) {
         return;
     }
@@ -32,19 +33,19 @@ void SIDViewerPanel::DrawContent(Backend::IEmulatorBackend* backend,
         if (ImGui::BeginTabItem("Oscillators")) {
             ensureFFT();
             oscTab_.Draw(backend->GetSID(), audioAnalyzer_, sidTime_, shouldUpdate,
-                         emulation.sidPhaseTrigger, emulation.sidADSRWarning, spectrum, voiceShares);
+                         emulation.sidPhaseTrigger, emulation.sidADSRWarning, spectrum, voiceShares, uiScale);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("FFT Spectrogram")) {
             ensureFFT();
-            spectrumTab_.Draw(backend->GetSID(), spectrum, voiceShares, shouldUpdate);
+            spectrumTab_.Draw(backend->GetSID(), spectrum, voiceShares, shouldUpdate, uiScale);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Filter & Registers")) {
             trackerTabActive = true;
-            filterTrackerTab_.Draw(backend->GetSID());
+            filterTrackerTab_.Draw(backend->GetSID(), uiScale);
             ImGui::EndTabItem();
         }
 
@@ -75,7 +76,7 @@ void SIDViewerPanel::Draw(Backend::IEmulatorBackend* backend,
         sidTime_ += ImGui::GetIO().DeltaTime;
     }
 
-    DrawContent(backend, emulation, shouldUpdate);
+    DrawContent(backend, emulation, shouldUpdate, render.uiScale);
 
     ImGui::End();
     ImGui::PopStyleVar();

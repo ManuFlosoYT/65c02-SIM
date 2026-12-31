@@ -43,12 +43,13 @@ struct SpectrumBarStyle {
 [[nodiscard]] SIDFilterState DecodeSIDFilterState(const Hardware::SID& sid);
 [[nodiscard]] std::string GetSIDWaveformText(uint8_t control);
 
-bool DrawSIDStatusPill(const char* label, bool active, bool interactive = true, float padX = 6.0F);
-void DrawSIDMuteSoloButtons(Hardware::SID& sid, int voiceIndex);
+bool DrawSIDStatusPill(const char* label, bool active, bool interactive = true, float padX = 6.0F, float uiScale = 1.0F);
+void DrawSIDMuteSoloButtons(Hardware::SID& sid, int voiceIndex, float uiScale = 1.0F);
 void DrawSIDSpectrumBars(const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,
                          const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
                          std::array<float, SIDAudioAnalyzer::NUM_BANDS>& peakHold,
                          std::array<float, SIDAudioAnalyzer::NUM_BANDS>& peakTimers,
-                         const SpectrumBarStyle& style);
+                         const SpectrumBarStyle& style,
+                         float uiScale = 1.0F);
 
 }  // namespace GUI

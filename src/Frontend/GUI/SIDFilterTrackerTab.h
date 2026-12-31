@@ -15,7 +15,7 @@ namespace GUI {
 
 class SIDFilterTrackerTab {
 public:
-    void Draw(Hardware::SID& sid);
+    void Draw(Hardware::SID& sid, float uiScale);
 
 private:
     bool autoScroll_ = true;

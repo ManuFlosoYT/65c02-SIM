@@ -1,6 +1,7 @@
 #include "Frontend/GUI/LCDWindow.h"
 
 #include <imgui.h>
+#include <algorithm>
 #include <array>
 #include <cfloat>
 
@@ -28,7 +29,16 @@ void DrawLCDWindow(const Hardware::LCD::LCDSnapshot& snapshot, float uiScale, co
 
     float cell_w = avail_w / 16.0F;
     float cell_h = avail_h / 2.0F;
-    float padding = 2.0F;
+    const float padding = std::max(1.0F, 2.0F * uiScale);
+    const float cursorInset = std::max(1.0F, 2.0F * uiScale);
+    const float boldOffset = std::max(0.5F, 1.0F * uiScale);
+
+    ImFont* font = ImGui::GetFont();
+    const float maxByHeight = cell_h * 0.8F;
+    const ImVec2 refSize = font->CalcTextSizeA(maxByHeight, FLT_MAX, 0.0F, "W");
+    const float maxCellTextW = std::max(1.0F, (cell_w - (padding * 2.0F)) * 0.88F);
+    const float maxByWidth = (refSize.x > 0.0F) ? (maxByHeight * (maxCellTextW / refSize.x)) : maxByHeight;
+    const float fontSize = std::max(4.0F, std::min(maxByHeight, maxByWidth));
 
     for (int row = 0; row < 2; ++row) {
         for (int col = 0; col < 16; ++col) {
@@ -45,21 +55,17 @@ void DrawLCDWindow(const Hardware::LCD::LCDSnapshot& snapshot, float uiScale, co
                 if (charChar != 0) {
                     std::array<char, 2> str = {charChar, 0};
 
-                    ImFont* font = ImGui::GetFont();
-                    float fontSize = cell_h * 0.8F;
-
                     ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, str.data());
                     float textX = charX + ((cell_w - textSize.x) * 0.5F);
                     float textY = charY + ((cell_h - textSize.y) * 0.5F);
 
-                    // Simulate pseudo-bold by double-rendering with 1px offset
-                    draw_list->AddText(font, fontSize, ImVec2(textX + 1.0F, textY), textColor, str.data());
+                    draw_list->AddText(font, fontSize, ImVec2(textX + boldOffset, textY), textColor, str.data());
                     draw_list->AddText(font, fontSize, ImVec2(textX, textY), textColor, str.data());
                 }
 
                 if (snapshot.cursorOn && row == snapshot.cursorY && col == snapshot.cursorX) {
-                    ImVec2 cursor_min = ImVec2(cell_min.x + 2.0F, cell_max.y - (cell_h * 0.15F));
-                    ImVec2 cursor_max = ImVec2(cell_max.x - 2.0F, cell_max.y - 2.0F);
+                    ImVec2 cursor_min = ImVec2(cell_min.x + cursorInset, cell_max.y - (cell_h * 0.15F));
+                    ImVec2 cursor_max = ImVec2(cell_max.x - cursorInset, cell_max.y - cursorInset);
                     draw_list->AddRectFilled(cursor_min, cursor_max, textColor);
                 }
             }

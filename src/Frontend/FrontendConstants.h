@@ -43,6 +43,12 @@ inline constexpr int kMaxCrtScale = 14;
 
 inline constexpr float kLeftColumnRatio = 0.47F;
 inline constexpr float kTopSectionRatio = 0.36F;
+inline constexpr float kDesktopReferenceWidth = 1920.0F;
+inline constexpr float kDesktopReferenceHeight = 1080.0F;
+inline constexpr float kDesktopMinUiScale = 0.45F;
+inline constexpr float kDesktopMaxUiScale = 3.0F;
+inline constexpr float kDesktopLcdHeightRatio = 0.144F;
+inline constexpr float kDesktopMaxTopSectionRatio = 0.48F;
 
 inline constexpr std::array<std::string_view, 6> kLogLevelNames = {
     "trace", "debug", "info", "warn", "error", "off",

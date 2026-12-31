@@ -15,7 +15,8 @@ public:
     void Draw(Hardware::SID& sid,
               const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,
               const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
-              bool shouldUpdate);
+              bool shouldUpdate,
+              float uiScale);
 
 private:
     static constexpr int kWaterfallCols = 32;

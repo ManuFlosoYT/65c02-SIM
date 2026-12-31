@@ -23,7 +23,8 @@ class ICPinoutViewer {
 public:
     void Draw(const Hardware::LogicSample& sample,
               const BusDeviceRanges& busRanges,
-              float availWidth);
+              float availWidth,
+              float uiScale = 1.0F);
 
 private:
     int selectedChip_ = 0;

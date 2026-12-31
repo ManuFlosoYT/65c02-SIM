@@ -11,6 +11,7 @@
 #include "Frontend/Control/SDKInstaller.h"
 #include "Frontend/Control/UIModalState.h"
 #include "Frontend/FrontendConstants.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Hardware/Core/Logger.h"
@@ -56,16 +57,16 @@ void DrawSDKColumn(Control::RomCartridgeController& romCartridge,
 
 }  // namespace
 
-void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController& romCartridge) {
+void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController& romCartridge, float uiScale) {
     if (sdk.showPopup) {
         ImGui::OpenPopup("SDK ROMs");
         sdk.showPopup = false;
     }
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    constexpr float verticalPadding = 40.0F;
-    const float popupHeight = std::max(200.0F, viewport->WorkSize.y - (verticalPadding * 2.0F));
-    const float popupWidth = std::min(800.0F, viewport->WorkSize.x - 40.0F);
+    const float verticalPadding = 40.0F * uiScale;
+    const float popupHeight = std::max(200.0F * uiScale, viewport->WorkSize.y - (verticalPadding * 2.0F));
+    const float popupWidth = std::min(800.0F * uiScale, viewport->WorkSize.x - (40.0F * uiScale));
 
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
     ImGui::SetNextWindowSize(ImVec2(popupWidth, popupHeight), ImGuiCond_Appearing);
@@ -107,7 +108,7 @@ void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController
         ImGui::EndChild();
 
         ImGui::Separator();
-        if (ImGui::Button("Close", ImVec2(120, 0))) {
+        if (ImGui::Button("Close", ImVec2(std::max(120.0F * uiScale, CalcButtonWidth("Close")), 0.0F))) {
             ImGui::CloseCurrentPopup();
         }
         if (canScrollDown) {

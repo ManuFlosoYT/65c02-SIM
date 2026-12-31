@@ -62,7 +62,7 @@ std::string GetSIDWaveformText(uint8_t control) {
     return wave;
 }
 
-bool DrawSIDStatusPill(const char* label, bool active, bool interactive, float padX) {
+bool DrawSIDStatusPill(const char* label, bool active, bool interactive, float padX, float uiScale) {
     if (active) {
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentActive);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentActive);
@@ -79,8 +79,8 @@ bool DrawSIDStatusPill(const char* label, bool active, bool interactive, float p
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0F);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, 1.5F));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0F * uiScale);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, 1.5F * uiScale));
 
     const bool clicked = ImGui::Button(label);
 
@@ -89,14 +89,14 @@ bool DrawSIDStatusPill(const char* label, bool active, bool interactive, float p
     return interactive && clicked;
 }
 
-void DrawSIDMuteSoloButtons(Hardware::SID& sid, int voiceIndex) {
+void DrawSIDMuteSoloButtons(Hardware::SID& sid, int voiceIndex, float uiScale) {
     ImGui::PushID(voiceIndex);
     const bool isMuted = sid.IsVoiceMuted(voiceIndex);
     const bool isSolo = sid.IsVoiceSolo(voiceIndex);
 
     bool muteClicked = false;
     bool soloClicked = false;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0F, 0.0F));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0F * uiScale, 0.0F));
     DrawMuteSoloButtons("sidv", isMuted, isSolo, muteClicked, soloClicked, true);
     ImGui::PopStyleVar();
     if (muteClicked) {
@@ -112,7 +112,8 @@ void DrawSIDSpectrumBars(const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& s
                          const std::array<std::array<float, 3>, SIDAudioAnalyzer::NUM_BANDS>& voiceShares,
                          std::array<float, SIDAudioAnalyzer::NUM_BANDS>& peakHold,
                          std::array<float, SIDAudioAnalyzer::NUM_BANDS>& peakTimers,
-                         const SpectrumBarStyle& style) {
+                         const SpectrumBarStyle& style,
+                         float uiScale) {
     const float availW = ImGui::GetContentRegionAvail().x;
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -124,13 +125,15 @@ void DrawSIDSpectrumBars(const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& s
         drawList->AddRect(p0, ImVec2(p0.x + availW, p0.y + style.barHeight), ImColor(Theme::BorderSubtle));
     }
 
-    const float barW = (availW - 4.0F) / static_cast<float>(SIDAudioAnalyzer::NUM_BANDS);
+    const float margin = 2.0F * uiScale;
+    const float barGap = std::max(1.0F, 1.0F * uiScale);
+    const float barW = (availW - (margin * 2.0F)) / static_cast<float>(SIDAudioAnalyzer::NUM_BANDS);
     const float maxH = style.barHeight - (style.verticalPad * 2.0F);
     for (size_t i = 0; i < SIDAudioAnalyzer::NUM_BANDS; ++i) {
         const float val = spectrum.at(i);
         const float h = (val > 0.01F) ? std::max(style.minBarHeight, val * maxH) : 0.0F;
-        const float bx0 = p0.x + 2.0F + (static_cast<float>(i) * barW);
-        const float bx1 = bx0 + barW - 1.0F;
+        const float bx0 = p0.x + margin + (static_cast<float>(i) * barW);
+        const float bx1 = bx0 + barW - barGap;
         const float by1 = p0.y + style.barHeight - style.verticalPad;
 
         if (h > 0.0F) {

@@ -130,11 +130,11 @@ void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snaps
                           ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
                               ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 65.0F);
-        ImGui::TableSetupColumn("Calls", ImGuiTableColumnFlags_WidthFixed, 75.0F);
-        ImGui::TableSetupColumn("Total Cycles (incl.)", ImGuiTableColumnFlags_WidthFixed, 150.0F);
-        ImGui::TableSetupColumn("Self Cycles (excl.)", ImGuiTableColumnFlags_WidthFixed, 150.0F);
-        ImGui::TableSetupColumn("Page Cross Alerts", ImGuiTableColumnFlags_WidthFixed, 110.0F);
+        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 65.0F * uiScale);
+        ImGui::TableSetupColumn("Calls", ImGuiTableColumnFlags_WidthFixed, 75.0F * uiScale);
+        ImGui::TableSetupColumn("Total Cycles (incl.)", ImGuiTableColumnFlags_WidthFixed, 150.0F * uiScale);
+        ImGui::TableSetupColumn("Self Cycles (excl.)", ImGuiTableColumnFlags_WidthFixed, 150.0F * uiScale);
+        ImGui::TableSetupColumn("Page Cross Alerts", ImGuiTableColumnFlags_WidthFixed, 110.0F * uiScale);
         ImGui::TableHeadersRow();
 
         ImGuiTableSortSpecs* sortSpecs = ImGui::TableGetSortSpecs();
@@ -207,7 +207,8 @@ void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snaps
 }
 
 void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
-                                           const Hardware::SubroutineProfiler::Snapshot& snapshot) {
+                                           const Hardware::SubroutineProfiler::Snapshot& snapshot,
+                                           float uiScale) {
     if (snapshot.pageCrossAlerts.empty()) {
         ImGui::Spacing();
         ImGui::TextColored(Theme::Success, "✓ No page boundary crossings detected.");
@@ -247,10 +248,10 @@ void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
                           ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
                               ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn("Instruction PC",
-                                ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_WidthFixed, 100.0F);
+                                ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_WidthFixed, 100.0F * uiScale);
         ImGui::TableSetupColumn("Subroutine", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Base -> Effective Addr", ImGuiTableColumnFlags_WidthFixed, 180.0F);
-        ImGui::TableSetupColumn("Penalties", ImGuiTableColumnFlags_WidthFixed, 100.0F);
+        ImGui::TableSetupColumn("Base -> Effective Addr", ImGuiTableColumnFlags_WidthFixed, 180.0F * uiScale);
+        ImGui::TableSetupColumn("Penalties", ImGuiTableColumnFlags_WidthFixed, 100.0F * uiScale);
         ImGui::TableSetupColumn("Optimization Advice", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
 
@@ -409,7 +410,7 @@ void ProfilerPanel::Draw(DebuggerContext& ctx) {
         }
         if (ImGui::BeginTabItem("Page Cross Alerts")) {
             const auto& snapshot = GetCachedSnapshot(*ctx.backend);
-            DrawPageCrossAlertsTab(*ctx.backend, snapshot);
+            DrawPageCrossAlertsTab(*ctx.backend, snapshot, ctx.uiScale);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Memory Heatmap")) {

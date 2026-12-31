@@ -2,6 +2,8 @@
 
 #include <imgui.h>
 
+#include <cmath>
+
 #include "Frontend/GUI/Style/Style.h"
 #include "Hardware/CPU/CPU.h"
 
@@ -9,9 +11,10 @@ namespace GUI {
 
 namespace {
 
-void DrawFlagBadge(const char* label, bool active) {
-    constexpr ImVec2 badgeSize(20.0F, 20.0F);
-    constexpr float rounding = 4.0F;
+void DrawFlagBadge(const char* label, bool active, float uiScale) {
+    const float side = std::round(20.0F * uiScale);
+    const ImVec2 badgeSize(side, side);
+    const float rounding = 4.0F * uiScale;
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -70,26 +73,33 @@ void DrawRegistersSection(const Hardware::CPU* cpu, float uiScale) {
     printHex8("X:  ", regs.X);
     ImGui::SameLine(0.0F, 16.0F * uiScale);
     printHex8("Y:  ", regs.Y);
-    ImGui::SameLine(0.0F, 16.0F * uiScale);
+    const float flagsWidth = ImGui::CalcTextSize("Flags:").x + (8.0F * uiScale) +
+                             (7.0F * std::round(20.0F * uiScale)) + (6.0F * 4.0F * uiScale);
+    const float flagsGap = 16.0F * uiScale;
+    const float remainingAfterY = (ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) -
+                                  ImGui::GetItemRectMax().x;
+    if ((flagsGap + flagsWidth) <= remainingAfterY) {
+        ImGui::SameLine(0.0F, flagsGap);
+    }
 
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextSecondary);
     ImGui::TextUnformatted("Flags:");
     ImGui::PopStyleColor();
     ImGui::SameLine(0.0F, 8.0F * uiScale);
     ImGui::BeginGroup();
-    DrawFlagBadge("N", regs.N != 0);
+    DrawFlagBadge("N", regs.N != 0, uiScale);
     ImGui::SameLine(0.0F, 4.0F * uiScale);
-    DrawFlagBadge("V", regs.V != 0);
+    DrawFlagBadge("V", regs.V != 0, uiScale);
     ImGui::SameLine(0.0F, 4.0F * uiScale);
-    DrawFlagBadge("B", regs.B != 0);
+    DrawFlagBadge("B", regs.B != 0, uiScale);
     ImGui::SameLine(0.0F, 4.0F * uiScale);
-    DrawFlagBadge("D", regs.D != 0);
+    DrawFlagBadge("D", regs.D != 0, uiScale);
     ImGui::SameLine(0.0F, 4.0F * uiScale);
-    DrawFlagBadge("I", regs.I != 0);
+    DrawFlagBadge("I", regs.I != 0, uiScale);
     ImGui::SameLine(0.0F, 4.0F * uiScale);
-    DrawFlagBadge("Z", regs.Z != 0);
+    DrawFlagBadge("Z", regs.Z != 0, uiScale);
     ImGui::SameLine(0.0F, 4.0F * uiScale);
-    DrawFlagBadge("C", regs.C != 0);
+    DrawFlagBadge("C", regs.C != 0, uiScale);
     ImGui::EndGroup();
     if (ImGui::BeginItemTooltip()) {
         ImGui::Text("0x%02X", static_cast<unsigned int>(regs.GetStatus()));

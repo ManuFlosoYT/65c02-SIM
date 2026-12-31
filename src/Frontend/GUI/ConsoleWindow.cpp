@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <array>
 #include <cfloat>
 #include <string>
@@ -90,21 +91,6 @@ float EstimateButtonWidth(const char* label) {
     return CalcButtonWidth(label);
 }
 
-struct WrappingRow {
-    float availWidth = ImGui::GetContentRegionAvail().x;
-    float spacingX = ImGui::GetStyle().ItemSpacing.x;
-    float currentX = 0.0F;
-
-    void PlaceNext(float itemWidth) {
-        if (currentX > 0.0F && (currentX + spacingX + itemWidth) <= availWidth) {
-            ImGui::SameLine();
-            currentX += spacingX + itemWidth;
-            return;
-        }
-        currentX = itemWidth;
-    }
-};
-
 }  // namespace
 
 void ConsolePanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
@@ -186,9 +172,9 @@ void ConsolePanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
 }
 
 void ConsolePanel::DrawCopyOutputModal(float uiScale) {
-    const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowSize(ImVec2(displaySize.x * 0.75F, displaySize.y * 0.75F), ImGuiCond_Always);
-    ImGui::SetNextWindowPos(ImVec2(displaySize.x * 0.5F, displaySize.y * 0.5F), ImGuiCond_Always, ImVec2(0.5F, 0.5F));
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x * 0.75F, viewport->WorkSize.y * 0.75F), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5F, 0.5F));
     if (ImGui::BeginPopupModal("CopyConsoleOutput", nullptr, ImGuiWindowFlags_NoResize)) {
         if (ImGui::IsWindowAppearing()) {
             viewState_.copyBuffer.clear();
@@ -204,11 +190,12 @@ void ConsolePanel::DrawCopyOutputModal(float uiScale) {
                                   ImVec2(-FLT_MIN, ImGui::GetContentRegionAvail().y - buttonRowHeight),
                                   ImGuiInputTextFlags_ReadOnly);
 
-        if (ImGui::Button("Copy to Clipboard", ImVec2(160.0F * uiScale, 0))) {
+        if (ImGui::Button("Copy to Clipboard",
+                          ImVec2(std::max(160.0F * uiScale, CalcButtonWidth("Copy to Clipboard")), 0.0F))) {
             Frontend::Platform::SetClipboardText(viewState_.copyBuffer);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Close", ImVec2(120.0F * uiScale, 0))) {
+        if (ImGui::Button("Close", ImVec2(std::max(120.0F * uiScale, CalcButtonWidth("Close")), 0.0F))) {
             viewState_.copyBuffer.clear();
             ImGui::CloseCurrentPopup();
         }

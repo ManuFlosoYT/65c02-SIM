@@ -56,7 +56,9 @@ constexpr std::array<QuickBreakpointPreset, 9> kQuickPresets = {{
 static_assert(kQuickPresets.size() == 9);
 static_assert(kQuickPresets[0].newRow);
 
-void DrawBreakpointList(Hardware::BreakpointManager& manager, const std::vector<Hardware::Breakpoint>& bpList) {
+void DrawBreakpointList(Hardware::BreakpointManager& manager,
+                        const std::vector<Hardware::Breakpoint>& bpList,
+                        float uiScale) {
     if (bpList.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextUnformatted("No breakpoints defined.");
@@ -67,12 +69,12 @@ void DrawBreakpointList(Hardware::BreakpointManager& manager, const std::vector<
     if (ImGui::BeginTable("BreakpointTable", 6,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
                           ImVec2(0, ImGui::GetContentRegionAvail().y * 0.4F))) {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 24.0F);
-        ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 30.0F);
-        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 80.0F);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 24.0F * uiScale);
+        ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 30.0F * uiScale);
+        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 80.0F * uiScale);
         ImGui::TableSetupColumn("Conditions", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Hits", ImGuiTableColumnFlags_WidthFixed, 45.0F);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 24.0F);
+        ImGui::TableSetupColumn("Hits", ImGuiTableColumnFlags_WidthFixed, 45.0F * uiScale);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 24.0F * uiScale);
         ImGui::TableHeadersRow();
 
         uint32_t removeId = 0;
@@ -326,7 +328,7 @@ void BreakpointPanel::Draw(DebuggerContext& ctx) {
 
     ImGui::Separator();
 
-    DrawBreakpointList(manager, bpSnapshot_);
+    DrawBreakpointList(manager, bpSnapshot_, ctx.uiScale);
 
     ImGui::Spacing();
     ImGui::Separator();

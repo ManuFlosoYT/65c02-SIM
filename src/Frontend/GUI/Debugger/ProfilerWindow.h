@@ -32,7 +32,8 @@ private:
     void InvalidateSnapshotCache() noexcept;
     void DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snapshot& snapshot, float uiScale);
     void DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
-                                const Hardware::SubroutineProfiler::Snapshot& snapshot);
+                                const Hardware::SubroutineProfiler::Snapshot& snapshot,
+                                float uiScale);
     void DrawHeatmapTab(Backend::IEmulatorBackend& backend);
 
     FlameGraphView flameGraph_;

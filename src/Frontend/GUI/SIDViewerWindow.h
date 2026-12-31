@@ -28,7 +28,8 @@ public:
 private:
     void DrawContent(Backend::IEmulatorBackend* backend,
                      const Control::EmulationState& emulation,
-                     bool shouldUpdate);
+                     bool shouldUpdate,
+                     float uiScale);
 
     SIDAudioAnalyzer audioAnalyzer_;
     SIDOscilloscopeTab oscTab_;

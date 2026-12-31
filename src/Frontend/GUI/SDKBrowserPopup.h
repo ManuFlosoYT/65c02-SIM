@@ -7,6 +7,6 @@ class RomCartridgeController;
 
 namespace GUI {
 
-void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController& romCartridge);
+void DrawSDKBrowserPopup(Control::SDKState& sdk, Control::RomCartridgeController& romCartridge, float uiScale = 1.0F);
 
 }  // namespace GUI

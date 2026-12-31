@@ -107,11 +107,11 @@ void DisassemblerPanel::Draw(DebuggerContext& ctx) {
     if (ImGui::BeginTable("DisassemblyTable", 6,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersOuter |
                               ImGuiTableFlags_BordersV)) {
-        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 120.0F);
-        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 60.0F);
-        ImGui::TableSetupColumn("Bytes", ImGuiTableColumnFlags_WidthFixed, 80.0F);
-        ImGui::TableSetupColumn("Mnemonic", ImGuiTableColumnFlags_WidthFixed, 60.0F);
-        ImGui::TableSetupColumn("Operands", ImGuiTableColumnFlags_WidthFixed, 100.0F);
+        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 120.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 60.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Bytes", ImGuiTableColumnFlags_WidthFixed, 80.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Mnemonic", ImGuiTableColumnFlags_WidthFixed, 60.0F * ctx.uiScale);
+        ImGui::TableSetupColumn("Operands", ImGuiTableColumnFlags_WidthFixed, 100.0F * ctx.uiScale);
         ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
 

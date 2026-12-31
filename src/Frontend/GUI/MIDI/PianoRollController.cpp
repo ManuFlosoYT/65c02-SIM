@@ -17,23 +17,27 @@ bool PointInRect(const ImVec2& p, const ImVec2& rMin, const ImVec2& rMax) noexce
 
 } // namespace
 
-PianoRollLayout PianoRollLayout::Compute(ImVec2 origin, ImVec2 available, float rowHeight) noexcept {
+PianoRollLayout PianoRollLayout::Compute(ImVec2 origin, ImVec2 available, float rowHeight, float uiScale) noexcept {
     PianoRollLayout layout;
     layout.canvasOrigin = origin;
     layout.avail = available;
-    layout.gridWidth = std::max(50.0F, available.x - PIANO_ROLL_KEYBOARD_WIDTH);
-    layout.gridHeight = std::max(50.0F, available.y - PIANO_ROLL_RULER_HEIGHT - PIANO_ROLL_VELOCITY_HEIGHT);
+    layout.uiScale = uiScale;
+    layout.keyboardWidth = PIANO_ROLL_KEYBOARD_WIDTH * uiScale;
+    layout.rulerHeight = PIANO_ROLL_RULER_HEIGHT * uiScale;
+    layout.velocityHeight = PIANO_ROLL_VELOCITY_HEIGHT * uiScale;
+    layout.gridWidth = std::max(50.0F, available.x - layout.keyboardWidth);
+    layout.gridHeight = std::max(50.0F, available.y - layout.rulerHeight - layout.velocityHeight);
     layout.maxScrollY = std::max(0.0F, (static_cast<float>(PIANO_ROLL_NUM_PITCHES) * rowHeight) - layout.gridHeight);
 
-    layout.rulerMin = ImVec2(origin.x + PIANO_ROLL_KEYBOARD_WIDTH, origin.y);
-    layout.rulerMax = ImVec2(origin.x + available.x, origin.y + PIANO_ROLL_RULER_HEIGHT);
-    layout.keysMin = ImVec2(origin.x, origin.y + PIANO_ROLL_RULER_HEIGHT);
-    layout.keysMax = ImVec2(origin.x + PIANO_ROLL_KEYBOARD_WIDTH, origin.y + PIANO_ROLL_RULER_HEIGHT + layout.gridHeight);
-    layout.gridMin = ImVec2(origin.x + PIANO_ROLL_KEYBOARD_WIDTH, origin.y + PIANO_ROLL_RULER_HEIGHT);
-    layout.gridMax = ImVec2(origin.x + available.x, origin.y + PIANO_ROLL_RULER_HEIGHT + layout.gridHeight);
+    layout.rulerMin = ImVec2(origin.x + layout.keyboardWidth, origin.y);
+    layout.rulerMax = ImVec2(origin.x + available.x, origin.y + layout.rulerHeight);
+    layout.keysMin = ImVec2(origin.x, origin.y + layout.rulerHeight);
+    layout.keysMax = ImVec2(origin.x + layout.keyboardWidth, origin.y + layout.rulerHeight + layout.gridHeight);
+    layout.gridMin = ImVec2(origin.x + layout.keyboardWidth, origin.y + layout.rulerHeight);
+    layout.gridMax = ImVec2(origin.x + available.x, origin.y + layout.rulerHeight + layout.gridHeight);
     layout.velLabelMin = ImVec2(origin.x, layout.gridMax.y);
-    layout.velLabelMax = ImVec2(origin.x + PIANO_ROLL_KEYBOARD_WIDTH, origin.y + available.y);
-    layout.velMin = ImVec2(origin.x + PIANO_ROLL_KEYBOARD_WIDTH, layout.gridMax.y);
+    layout.velLabelMax = ImVec2(origin.x + layout.keyboardWidth, origin.y + available.y);
+    layout.velMin = ImVec2(origin.x + layout.keyboardWidth, layout.gridMax.y);
     layout.velMax = ImVec2(origin.x + available.x, origin.y + available.y);
     return layout;
 }

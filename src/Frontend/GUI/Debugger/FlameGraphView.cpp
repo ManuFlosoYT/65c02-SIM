@@ -152,12 +152,12 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
         }
     }
 
-    constexpr float kRowHeight = 24.0F;
-    const float canvasHeight = static_cast<float>(maxDepth + 1) * kRowHeight;
+    const float rowHeight = 24.0F * uiScale;
+    const float canvasHeight = static_cast<float>(maxDepth + 1) * rowHeight;
 
     if (ImGui::BeginChild("FlameGraphCanvas", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar)) {
         const ImVec2 screenOrigin = ImGui::GetCursorScreenPos();
-        const float contentWidth = std::max(ImGui::GetContentRegionAvail().x, 300.0F);
+        const float contentWidth = std::max(ImGui::GetContentRegionAvail().x, 300.0F * uiScale);
         const float scrollY = ImGui::GetScrollY();
         const float viewTopY = screenOrigin.y + scrollY;
         const float viewBotY = viewTopY + ImGui::GetWindowHeight();
@@ -170,9 +170,9 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
 
         for (std::size_t i = 0; i < boxes_.size(); i++) {
             const auto& box = boxes_[i];
-            const float boxY0 = rootAtTop_ ? (screenOrigin.y + static_cast<float>(box.depth) * kRowHeight)
-                                           : (screenOrigin.y + static_cast<float>(maxDepth - box.depth) * kRowHeight);
-            const float boxY1 = boxY0 + kRowHeight - 1.0F;
+            const float boxY0 = rootAtTop_ ? (screenOrigin.y + static_cast<float>(box.depth) * rowHeight)
+                                           : (screenOrigin.y + static_cast<float>(maxDepth - box.depth) * rowHeight);
+            const float boxY1 = boxY0 + rowHeight - 1.0F;
             if (boxY1 < viewTopY || boxY0 > viewBotY) {
                 continue;
             }
@@ -275,7 +275,7 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
                 zoomChanged = true;
             }
 
-            if ((boxX1 - boxX0) > 28.0F) {
+            if ((boxX1 - boxX0) > 28.0F * uiScale) {
                 const double pct = snapshot.totalCycles > 0
                                        ? (100.0 * static_cast<double>(box.node->totalCycles) / static_cast<double>(snapshot.totalCycles))
                                        : 0.0;
@@ -283,10 +283,10 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
                     "{} ({:.1f}%)", box.node->name.empty() ? FormatHex16(box.node->address) : box.node->name, pct);
 
                 drawList->PushClipRect(ImVec2(boxX0 + 2.0F, boxY0), ImVec2(boxX1 - 2.0F, boxY1), true);
-                const float textY = boxY0 + (kRowHeight - ImGui::GetFontSize()) * 0.5F;
+                const float textY = boxY0 + (rowHeight - ImGui::GetFontSize()) * 0.5F;
                 const ImU32 textCol = (filterActive && !matchesFilter) ? IM_COL32(60, 60, 60, 100)
                                                                        : IM_COL32(20, 20, 20, 240);
-                drawList->AddText(ImVec2(boxX0 + 4.0F, textY), textCol, label.c_str());
+                drawList->AddText(ImVec2(boxX0 + 4.0F * uiScale, textY), textCol, label.c_str());
                 drawList->PopClipRect();
             }
         }

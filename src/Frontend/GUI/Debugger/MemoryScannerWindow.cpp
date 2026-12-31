@@ -24,7 +24,7 @@ namespace {
     return bus.ReadDirect(addr);
 }
 
-void DrawResults(Hardware::Bus& bus, const Control::ScannerState& scan) {
+void DrawResults(Hardware::Bus& bus, const Control::ScannerState& scan, float uiScale) {
     const bool isString = scan.query.type == Control::ScanType::String;
     const int digits = scan.query.type == Control::ScanType::U16 ? 4 : 2;
     if (!ImGui::BeginTable("ScanResults", 3,
@@ -32,8 +32,8 @@ void DrawResults(Hardware::Bus& bus, const Control::ScannerState& scan) {
         return;
     }
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 90.0F);
-    ImGui::TableSetupColumn("Previous", ImGuiTableColumnFlags_WidthFixed, 110.0F);
+    ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 90.0F * uiScale);
+    ImGui::TableSetupColumn("Previous", ImGuiTableColumnFlags_WidthFixed, 110.0F * uiScale);
     ImGui::TableSetupColumn("Current");
     ImGui::TableHeadersRow();
 
@@ -152,7 +152,7 @@ void MemoryScannerPanel::Draw(DebuggerContext& ctx) {
     ImGui::EndDisabled();
 
     ImGui::Text("%zu results", scanner_.candidates.size());
-    DrawResults(bus, scanner_);
+    DrawResults(bus, scanner_, ctx.uiScale);
 }
 
 }  // namespace GUI

@@ -33,6 +33,27 @@ inline void ShowHoveredTooltip(std::string_view text, ImGuiHoveredFlags flags = 
     return ImGui::CalcTextSize(label).x + (ImGui::GetStyle().FramePadding.x * padMultiplier);
 }
 
+struct WrappingRow {
+    float availWidth = ImGui::GetContentRegionAvail().x;
+    float spacingX = ImGui::GetStyle().ItemSpacing.x;
+    float currentX = 0.0F;
+
+    void PlaceNext(float itemWidth) {
+        if (currentX > 0.0F && (currentX + spacingX + itemWidth) <= availWidth) {
+            ImGui::SameLine();
+            currentX += spacingX + itemWidth;
+            return;
+        }
+        currentX = itemWidth;
+    }
+};
+
+[[nodiscard]] inline ImVec2 ClampSizeToViewport(ImVec2 desired, ImVec2 workSize, float maxFraction = 0.95F) noexcept {
+    const float maxW = std::max(1.0F, workSize.x * maxFraction);
+    const float maxH = std::max(1.0F, workSize.y * maxFraction);
+    return {std::min(desired.x, maxW), std::min(desired.y, maxH)};
+}
+
 inline void ClosePopupModalIfOpen(const char* popupId) {
     if (ImGui::IsPopupOpen(popupId)) {
         if (ImGui::BeginPopupModal(popupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {

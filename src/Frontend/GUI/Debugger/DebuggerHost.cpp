@@ -2,6 +2,8 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/Control/EmulationState.h"
 #include "Frontend/GUI/Debugger/BreakpointWindow.h"
@@ -82,8 +84,8 @@ void DebuggerHost::SyncBackendAndTelemetry(Backend::IEmulatorBackend* current, c
 }
 
 void DebuggerHost::DrawModeButtons(DebuggerContext& ctx, float sidebarWidth) {
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 6));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0F * ctx.uiScale, 6.0F * ctx.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0F, 2.0F * ctx.uiScale));
     for (const auto& panel : panels_) {
         if (!panel) {
             continue;
@@ -107,11 +109,12 @@ void DebuggerHost::DrawModeButtons(DebuggerContext& ctx, float sidebarWidth) {
 void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) {
     const float buttonHeight = ImGui::GetFrameHeightWithSpacing();
     const float totalBottomSpace = (buttonHeight * 7.0F);
-    const float horizontalPadding = 5.0F;
+    const float horizontalPadding = 5.0F * ctx.uiScale;
     const float adjustedWidth = sidebarWidth - (horizontalPadding * 2.0F);
 
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - totalBottomSpace);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 6));
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y,
+                                  ImGui::GetWindowHeight() - totalBottomSpace));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0F * ctx.uiScale, 6.0F * ctx.uiScale));
 
     const bool isPaused = ctx.backend ? ctx.backend->IsPaused() : true;
     ImGui::BeginDisabled(!ctx.rom.loaded || !ctx.backend);
@@ -170,8 +173,7 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
 }
 
 void DebuggerHost::DrawSidebar(DebuggerContext& ctx, float sidebarWidth) {
-    if (ImGui::BeginChild("DebugSidebar", ImVec2(sidebarWidth, 0), ImGuiChildFlags_None,
-                          ImGuiWindowFlags_NoScrollbar)) {
+    if (ImGui::BeginChild("DebugSidebar", ImVec2(sidebarWidth, 0), ImGuiChildFlags_None)) {
         DrawModeButtons(ctx, sidebarWidth);
         DrawControlButtons(ctx, sidebarWidth);
     }
@@ -184,9 +186,12 @@ void DebuggerHost::Draw(DebuggerContext& ctx) {
         return;
     }
 
-    const ImVec2 vpSize = ImGui::GetMainViewport()->Size;
-    ImGui::SetNextWindowSize(ImVec2(vpSize.x * 0.75F, vpSize.y * 0.75F), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Debug Menu", &ctx.debugger.open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
+    const ImVec2 vpWork = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(std::min(vpWork.x * 0.95F, 520.0F * ctx.uiScale), std::min(vpWork.y * 0.95F, 360.0F * ctx.uiScale)),
+        ImVec2(vpWork.x * 0.96F, vpWork.y * 0.96F));
+    ImGui::SetNextWindowSize(ImVec2(vpWork.x * 0.78F, vpWork.y * 0.80F), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Debug Menu", &ctx.debugger.open, ImGuiWindowFlags_NoCollapse)) {
         SyncBackendAndTelemetry(ctx.backend, {});
         ImGui::End();
         return;

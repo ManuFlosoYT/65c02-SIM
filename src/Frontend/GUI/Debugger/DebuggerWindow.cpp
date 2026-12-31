@@ -63,7 +63,7 @@ void DrawMemoryRow(Backend::IEmulatorBackend& backend,
 
         ImGui::PushID(addr);
         ImGui::PushItemWidth(24.2F * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0F, ImGui::GetStyle().FramePadding.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0F * scale, ImGui::GetStyle().FramePadding.y));
         if (ImGui::InputScalar("##m", ImGuiDataType_U8, &val, nullptr, nullptr, "%02X",
                                ImGuiInputTextFlags_CharsHexadecimal)) {
             DebugExecutionController::WriteMemory(backend, addr, val);

@@ -1,5 +1,6 @@
 #include "Frontend/FrontendApplication.h"
 
+#include <algorithm>
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_impl_opengl3.h>
@@ -71,8 +72,17 @@ bool FrontendApplication::TryInitializeSDL() {
 
     const auto windowFlags = static_cast<SDL_WindowFlags>(
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_MAXIMIZED);
+    int initWidth = kDefaultWindowWidth;
+    int initHeight = kDefaultWindowHeight;
+    SDL_Rect usableBounds{};
+    const SDL_DisplayID primaryDisplay = SDL_GetPrimaryDisplay();
+    if (primaryDisplay != 0 && SDL_GetDisplayUsableBounds(primaryDisplay, &usableBounds) &&
+        usableBounds.w > 0 && usableBounds.h > 0) {
+        initWidth = std::min(initWidth, usableBounds.w);
+        initHeight = std::min(initHeight, usableBounds.h);
+    }
     window_ = SDL_CreateWindow("65C02 Simulator " PROJECT_VERSION,
-                               kDefaultWindowWidth, kDefaultWindowHeight, windowFlags);
+                               initWidth, initHeight, windowFlags);
     if (window_ == nullptr) {
         Core::Logger::Error("Failed to create window: {}", SDL_GetError());
         return false;
@@ -128,13 +138,6 @@ void FrontendApplication::InitializeImGui() {
     ImGuiIO& imguiIo = ImGui::GetIO();
     imguiIo.IniFilename = nullptr;
 
-    float dpiScale = SDL_GetWindowDisplayScale(window_);
-    if (dpiScale <= 0.0F) {
-        dpiScale = 1.0F;
-    }
-
-    imguiIo.FontGlobalScale = kDefaultFontScale / dpiScale;
-
     ImGui::StyleColorsDark();
     SetupImGuiStyle();
     SetupModernStyle();
@@ -143,9 +146,8 @@ void FrontendApplication::InitializeImGui() {
     styleBasis_ = std::make_unique<GUI::LayoutStyleBasis>();
     styleBasis_->compactStyle = ImGui::GetStyle();
     styleBasis_->compactFontScale = kDefaultFontScale;
-    ImGui::GetStyle().ScaleAllSizes(1.0F / dpiScale);
     styleBasis_->desktopStyle = ImGui::GetStyle();
-    styleBasis_->desktopFontScale = imguiIo.FontGlobalScale;
+    styleBasis_->desktopFontScale = kDefaultFontScale;
 
     ImGui_ImplSDL3_InitForOpenGL(window_, glContext_);
     ImGui_ImplOpenGL3_Init(Platform::DefaultGLSLVersion());
@@ -313,7 +315,9 @@ void FrontendApplication::TickFrame() {
 
     ImGui::Render();
     const ImGuiIO& imguiIo = ImGui::GetIO();
-    glViewport(0, 0, static_cast<int>(imguiIo.DisplaySize.x), static_cast<int>(imguiIo.DisplaySize.y));
+    glViewport(0, 0,
+               static_cast<int>(imguiIo.DisplaySize.x * imguiIo.DisplayFramebufferScale.x),
+               static_cast<int>(imguiIo.DisplaySize.y * imguiIo.DisplayFramebufferScale.y));
     glClearColor(0.0F, 0.0F, 0.0F, 1.00F);
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

@@ -191,13 +191,13 @@ void NetworkSnifferPanel::Draw(DebuggerContext& ctx) {
         constexpr ImGuiTableFlags tableFlags =
             ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
         if (ImGui::BeginTable("PacketsTable", 7, tableFlags)) {
-            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 35.0F);
-            ImGui::TableSetupColumn("Time (ms)", ImGuiTableColumnFlags_WidthFixed, 75.0F);
-            ImGui::TableSetupColumn("Dir", ImGuiTableColumnFlags_WidthFixed, 60.0F);
-            ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthFixed, 65.0F);
-            ImGui::TableSetupColumn("Link", ImGuiTableColumnFlags_WidthFixed, 40.0F);
+            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 35.0F * ctx.uiScale);
+            ImGui::TableSetupColumn("Time (ms)", ImGuiTableColumnFlags_WidthFixed, 75.0F * ctx.uiScale);
+            ImGui::TableSetupColumn("Dir", ImGuiTableColumnFlags_WidthFixed, 60.0F * ctx.uiScale);
+            ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthFixed, 65.0F * ctx.uiScale);
+            ImGui::TableSetupColumn("Link", ImGuiTableColumnFlags_WidthFixed, 40.0F * ctx.uiScale);
             ImGui::TableSetupColumn("Summary / Tag", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 55.0F);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 55.0F * ctx.uiScale);
             ImGui::TableHeadersRow();
 
             ImGuiListClipper clipper;

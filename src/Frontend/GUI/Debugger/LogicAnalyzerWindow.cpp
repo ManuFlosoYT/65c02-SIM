@@ -318,9 +318,10 @@ std::span<const Hardware::LogicSample> LogicAnalyzerPanel::ComputeVisibleSamples
 void LogicAnalyzerPanel::DrawTopBar(DebuggerContext& ctx,
                                     Hardware::LogicAnalyzer& analyzer,
                                     std::span<const Hardware::LogicSample> visibleSamples) {
-    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 8.0F, ImGui::GetCursorPosY() + 6.0F));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 5));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
+    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 8.0F * ctx.uiScale,
+                               ImGui::GetCursorPosY() + 6.0F * ctx.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0F * ctx.uiScale, 5.0F * ctx.uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0F * ctx.uiScale, 6.0F * ctx.uiScale));
 
     const bool isFrozen = analyzer.IsFrozen();
     if (isFrozen) {
@@ -393,7 +394,7 @@ void LogicAnalyzerPanel::DrawTopBar(DebuggerContext& ctx,
     ImGui::SameLine();
     ImGui::Checkbox("Bit-Level Ports", &showPortBits_);
 
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0F);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0F * ctx.uiScale);
     int targetIPS = ctx.backend->GetTargetIPS();
     if (targetIPS <= 0) {
         targetIPS = 1000000;
@@ -441,7 +442,8 @@ void LogicAnalyzerPanel::HandleWaveformHoverAndDrag(ImDrawList* drawList,
                                                     float rulerY,
                                                     float bottomY,
                                                     float canvasWidth,
-                                                    float pixelsPerCycle) {
+                                                    float pixelsPerCycle,
+                                                    float uiScale) {
     const int numVisible = static_cast<int>(visibleSamples.size());
     const ImVec2 mousePos = ImGui::GetMousePos();
     const bool mouseInCanvas = (mousePos.x >= originX && mousePos.x <= originX + canvasWidth &&
@@ -459,9 +461,9 @@ void LogicAnalyzerPanel::HandleWaveformHoverAndDrag(ImDrawList* drawList,
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             const float xA = originX + static_cast<float>(cursorA_) * pixelsPerCycle;
             const float xB = originX + static_cast<float>(cursorB_) * pixelsPerCycle;
-            if (std::abs(mousePos.x - xA) <= 7.0F) {
+            if (std::abs(mousePos.x - xA) <= 7.0F * uiScale) {
                 draggingCursor_ = DraggedCursor::CursorA;
-            } else if (std::abs(mousePos.x - xB) <= 7.0F) {
+            } else if (std::abs(mousePos.x - xB) <= 7.0F * uiScale) {
                 draggingCursor_ = DraggedCursor::CursorB;
             }
         }
@@ -486,24 +488,29 @@ void LogicAnalyzerPanel::DrawWaveformCursors(ImDrawList* drawList,
                                              float originX,
                                              float rulerY,
                                              float bottomY,
-                                             float pixelsPerCycle) const {
+                                             float pixelsPerCycle,
+                                             float uiScale) const {
     const int cA = std::clamp(cursorA_, 0, numVisible - 1);
     const int cB = std::clamp(cursorB_, 0, numVisible - 1);
     const float xA = originX + static_cast<float>(cA) * pixelsPerCycle + pixelsPerCycle * 0.5F;
     const float xB = originX + static_cast<float>(cB) * pixelsPerCycle + pixelsPerCycle * 0.5F;
 
     drawList->AddLine(ImVec2(xA, rulerY), ImVec2(xA, bottomY), IM_COL32(250, 204, 21, 230), 1.5F);
-    const std::array<ImVec2, 3> triA = {{ImVec2(xA - 6.0F, rulerY), ImVec2(xA + 6.0F, rulerY), ImVec2(xA, rulerY + 8.0F)}};
+    const std::array<ImVec2, 3> triA = {{ImVec2(xA - 6.0F * uiScale, rulerY),
+                                         ImVec2(xA + 6.0F * uiScale, rulerY),
+                                         ImVec2(xA, rulerY + 8.0F * uiScale)}};
     drawList->AddTriangleFilled(triA[0], triA[1], triA[2], IM_COL32(250, 204, 21, 255));
-    drawList->AddText(ImVec2(xA - 3.0F, rulerY - 1.0F), IM_COL32(10, 10, 10, 255), "A");
+    drawList->AddText(ImVec2(xA - 3.0F * uiScale, rulerY - 1.0F * uiScale), IM_COL32(10, 10, 10, 255), "A");
 
     drawList->AddLine(ImVec2(xB, rulerY), ImVec2(xB, bottomY), IM_COL32(56, 189, 248, 230), 1.5F);
-    const std::array<ImVec2, 3> triB = {{ImVec2(xB - 6.0F, rulerY), ImVec2(xB + 6.0F, rulerY), ImVec2(xB, rulerY + 8.0F)}};
+    const std::array<ImVec2, 3> triB = {{ImVec2(xB - 6.0F * uiScale, rulerY),
+                                         ImVec2(xB + 6.0F * uiScale, rulerY),
+                                         ImVec2(xB, rulerY + 8.0F * uiScale)}};
     drawList->AddTriangleFilled(triB[0], triB[1], triB[2], IM_COL32(56, 189, 248, 255));
-    drawList->AddText(ImVec2(xB - 3.0F, rulerY - 1.0F), IM_COL32(10, 10, 10, 255), "B");
+    drawList->AddText(ImVec2(xB - 3.0F * uiScale, rulerY - 1.0F * uiScale), IM_COL32(10, 10, 10, 255), "B");
 }
 
-void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> visibleSamples) {
+void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> visibleSamples, float uiScale) {
     if (visibleSamples.empty()) {
         ImGui::TextDisabled("No logic samples recorded. Start or step emulation to capture bus activity.");
         return;
@@ -519,18 +526,18 @@ void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> vi
         maxLabelW = std::max(maxLabelW, ImGui::CalcTextSize(ch.name).x);
         activeChannelCount++;
     }
-    const float labelWidth = std::max(maxLabelW + 16.0F, 110.0F);
-    constexpr float rulerHeight = 22.0F;
-    constexpr float trackHeight = 20.0F;
-    constexpr float trackSpacing = 3.0F;
+    const float labelWidth = std::max(maxLabelW + 16.0F * uiScale, 110.0F * uiScale);
+    const float rulerHeight = 22.0F * uiScale;
+    const float trackHeight = 20.0F * uiScale;
+    const float trackSpacing = 3.0F * uiScale;
     const float totalTracksHeight = rulerHeight + static_cast<float>(activeChannelCount) * (trackHeight + trackSpacing);
 
     ImGui::BeginChild("WaveformCanvasScroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImVec2 screenOrigin = ImGui::GetCursorScreenPos();
-    const float totalAvailWidth = std::max(ImGui::GetContentRegionAvail().x, 400.0F);
-    const float canvasWidth = totalAvailWidth - labelWidth - 16.0F;
+    const float totalAvailWidth = std::max(ImGui::GetContentRegionAvail().x, 400.0F * uiScale);
+    const float canvasWidth = totalAvailWidth - labelWidth - 16.0F * uiScale;
     const float pixelsPerCycle = canvasWidth / static_cast<float>(numVisible);
     const float originX = screenOrigin.x + labelWidth;
     const float rulerY = screenOrigin.y;
@@ -563,9 +570,10 @@ void LogicAnalyzerPanel::DrawWaveforms(std::span<const Hardware::LogicSample> vi
         currentY += trackHeight + trackSpacing;
     }
 
-    HandleWaveformHoverAndDrag(drawList, visibleSamples, originX, rulerY, currentY, canvasWidth, pixelsPerCycle);
+    HandleWaveformHoverAndDrag(drawList, visibleSamples, originX, rulerY, currentY, canvasWidth, pixelsPerCycle,
+                               uiScale);
     if (enableCursors_) {
-        DrawWaveformCursors(drawList, numVisible, originX, rulerY, currentY, pixelsPerCycle);
+        DrawWaveformCursors(drawList, numVisible, originX, rulerY, currentY, pixelsPerCycle, uiScale);
     }
 
     ImGui::Dummy(ImVec2(totalAvailWidth, totalTracksHeight + 12.0F));
@@ -612,15 +620,15 @@ void LogicAnalyzerPanel::Draw(DebuggerContext& ctx) {
     const ImVec2 contentSize = ImGui::GetContentRegionAvail();
 
     if (viewMode_ == AnalyzerViewMode::Waveforms) {
-        DrawWaveforms(visibleSamples);
+        DrawWaveforms(visibleSamples, ctx.uiScale);
     } else if (viewMode_ == AnalyzerViewMode::ICPinout) {
         ImGui::BeginChild("PinoutOnlyScroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None);
-        pinoutViewer_.Draw(inspectSample, busRanges, contentSize.x);
+        pinoutViewer_.Draw(inspectSample, busRanges, contentSize.x, ctx.uiScale);
         ImGui::EndChild();
     } else {
-        const float pinoutWidth = std::clamp(contentSize.x * 0.38F, 300.0F, 400.0F);
+        const float pinoutWidth = std::clamp(contentSize.x * 0.38F, 300.0F * ctx.uiScale, 400.0F * ctx.uiScale);
         ImGui::BeginChild("PinoutSplitPane", ImVec2(pinoutWidth, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None);
-        pinoutViewer_.Draw(inspectSample, busRanges, pinoutWidth - 12.0F);
+        pinoutViewer_.Draw(inspectSample, busRanges, pinoutWidth - 12.0F * ctx.uiScale, ctx.uiScale);
         ImGui::EndChild();
 
         ImGui::SameLine();
@@ -628,7 +636,7 @@ void LogicAnalyzerPanel::Draw(DebuggerContext& ctx) {
         ImGui::SameLine();
 
         ImGui::BeginChild("WaveformSplitPane", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-        DrawWaveforms(visibleSamples);
+        DrawWaveforms(visibleSamples, ctx.uiScale);
         ImGui::EndChild();
     }
 }

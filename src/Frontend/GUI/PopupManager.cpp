@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <format>
 #include <string>
 
@@ -26,24 +27,24 @@ namespace {
 constexpr ImGuiWindowFlags kAutoResizeModalFlags =
     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
 
-void DrawSimpleOkModal(const char* popupId, bool& triggerFlag, const char* message) {
+void DrawSimpleOkModal(const char* popupId, bool& triggerFlag, const char* message, float uiScale) {
     OpenModalIfIdle(popupId, triggerFlag);
-    DrawCenteredModal(popupId, kAutoResizeModalFlags, [message]() {
+    DrawCenteredModal(popupId, kAutoResizeModalFlags, [message, uiScale]() {
         ImGui::TextUnformatted(message);
-        if (ImGui::Button("OK", ImVec2(120, 0))) {
+        if (ImGui::Button("OK", ImVec2(std::max(120.0F * uiScale, CalcButtonWidth("OK")), 0.0F))) {
             ImGui::CloseCurrentPopup();
         }
     });
 }
 
-void DrawROMAndStatePopups(const Backend::IEmulatorBackend* backend, Control::PopupState& popups) {
+void DrawROMAndStatePopups(const Backend::IEmulatorBackend* backend, Control::PopupState& popups, float uiScale) {
     DrawSimpleOkModal("ErrorLoadingROM", popups.showErrorLoadingRom,
-                      "Error loading ROM. Please check the file.");
+                      "Error loading ROM. Please check the file.", uiScale);
     DrawSimpleOkModal("ErrorSavingState", popups.showErrorSavingState,
-                      "Error saving state. Please check your permissions.");
+                      "Error saving state. Please check your permissions.", uiScale);
 
     OpenModalIfIdle("SavestateFeedback", popups.showSavestateFeedback);
-    DrawCenteredModal("SavestateFeedback", kAutoResizeModalFlags, [backend]() {
+    DrawCenteredModal("SavestateFeedback", kAutoResizeModalFlags, [backend, uiScale]() {
         const auto result =
             backend != nullptr ? backend->GetLastLoadResult() : Core::SavestateLoadResult::GenericError;
         if (result == Core::SavestateLoadResult::VersionMismatch || result == Core::SavestateLoadResult::HashMismatch) {
@@ -71,25 +72,25 @@ void DrawROMAndStatePopups(const Backend::IEmulatorBackend* backend, Control::Po
         }
 
         ImGui::Spacing();
-        if (ImGui::Button("OK", ImVec2(120, 0))) {
+        if (ImGui::Button("OK", ImVec2(std::max(120.0F * uiScale, CalcButtonWidth("OK")), 0.0F))) {
             ImGui::CloseCurrentPopup();
         }
     });
 }
 
-void DrawSDCardPopups(Control::PopupState& popups, Control::StorageScriptController& storage) {
+void DrawSDCardPopups(Control::PopupState& popups, Control::StorageScriptController& storage, float uiScale) {
     OpenModalIfIdle("SD Card Disabled", popups.sdCardDisabled);
-    DrawCenteredModal("SD Card Disabled", kAutoResizeModalFlags, []() {
+    DrawCenteredModal("SD Card Disabled", kAutoResizeModalFlags, [uiScale]() {
         ImGui::TextUnformatted("The SD Card device is currently disabled in the Memory Layout.");
         ImGui::TextUnformatted("Please enable it in the Memory Layout (Debugger -> Memory Layout) to use it.");
         ImGui::Spacing();
-        if (ImGui::Button("OK", ImVec2(120, 0))) {
+        if (ImGui::Button("OK", ImVec2(std::max(120.0F * uiScale, CalcButtonWidth("OK")), 0.0F))) {
             ImGui::CloseCurrentPopup();
         }
     });
 
     OpenModalIfIdle("SD Card Web Warning", popups.sdCardWebWarning);
-    DrawCenteredModal("SD Card Web Warning", kAutoResizeModalFlags, []() {
+    DrawCenteredModal("SD Card Web Warning", kAutoResizeModalFlags, [uiScale]() {
         ImGui::TextUnformatted("SD Card Mounted (Web Port)");
         ImGui::Separator();
         ImGui::TextUnformatted("Due to browser security limitations, changes made to the SD card");
@@ -98,7 +99,7 @@ void DrawSDCardPopups(Control::PopupState& popups, Control::StorageScriptControl
         ImGui::TextUnformatted("To save your changes, you MUST use 'Unmount & Save (Download)'");
         ImGui::TextUnformatted("or the 'Save Changes' button in the Control Window.");
         ImGui::Spacing();
-        if (ImGui::Button("I Understand", ImVec2(120, 0))) {
+        if (ImGui::Button("I Understand", ImVec2(std::max(120.0F * uiScale, CalcButtonWidth("I Understand")), 0.0F))) {
             ImGui::CloseCurrentPopup();
         }
     });
@@ -133,9 +134,10 @@ void DrawSDCardPopups(Control::PopupState& popups, Control::StorageScriptControl
 
 void DrawCartridgePopups(const Backend::IEmulatorBackend* backend,
                          Control::PopupState& popups,
-                         Control::RomCartridgeController& romCartridge) {
+                         Control::RomCartridgeController& romCartridge,
+                         float uiScale) {
     OpenModalIfIdle("Cartridge Loaded", popups.showCartridgeLoaded);
-    DrawCenteredModal("Cartridge Loaded", kAutoResizeModalFlags, [backend]() {
+    DrawCenteredModal("Cartridge Loaded", kAutoResizeModalFlags, [backend, uiScale]() {
         if (backend != nullptr && backend->GetCartridge().loaded) {
             const auto& cart = backend->GetCartridge();
             const std::string nameLine = "Name: " + cart.metadata.name;
@@ -148,7 +150,7 @@ void DrawCartridgePopups(const Backend::IEmulatorBackend* backend,
             ImGui::TextUnformatted(cart.metadata.description.c_str());
         }
         ImGui::Separator();
-        if (ImGui::Button("OK", ImVec2(120, 0))) {
+        if (ImGui::Button("OK", ImVec2(std::max(120.0F * uiScale, CalcButtonWidth("OK")), 0.0F))) {
             ImGui::CloseCurrentPopup();
         }
     });
@@ -219,16 +221,16 @@ void DrawBackendFrozenPopup(Control::PopupState& popups,
 }  // namespace
 
 void DrawModals(ModalContext& ctx) {
-    DrawROMAndStatePopups(ctx.backend, ctx.popups);
-    DrawSDCardPopups(ctx.popups, ctx.storage);
-    DrawCartridgePopups(ctx.backend, ctx.popups, ctx.romCartridge);
+    DrawROMAndStatePopups(ctx.backend, ctx.popups, ctx.uiScale);
+    DrawSDCardPopups(ctx.popups, ctx.storage, ctx.uiScale);
+    DrawCartridgePopups(ctx.backend, ctx.popups, ctx.romCartridge, ctx.uiScale);
     DrawBackendFrozenPopup(ctx.popups, ctx.romCartridge, ctx.uiScale);
     DrawBackendErrorPopup(ctx.backendError, ctx.lifecycle, ctx.cachedSidSampleRate, ctx.uiScale, ctx.requestExit);
     if (Frontend::Platform::SupportsSDKUpdates()) {
         DrawSDKUpdatePopup(ctx.sdk, ctx.emulation, ctx.crt);
     }
     DrawUpdatePopup(ctx.update, ctx.requestExit);
-    DrawSDKBrowserPopup(ctx.sdk, ctx.romCartridge);
+    DrawSDKBrowserPopup(ctx.sdk, ctx.romCartridge, ctx.uiScale);
 }
 
 }  // namespace GUI::PopupManager

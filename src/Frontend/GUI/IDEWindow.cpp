@@ -238,7 +238,7 @@ void IDEPanel::DrawTabsAndEditor(Backend::IEmulatorBackend* backend,
                     lastTooltipBackend_ = backend;
                     lastTooltipRom_ = &rom;
                 }
-                tab.editor.Render("##CodeEditor", ImVec2(0.0F, height - 35.0F));
+                tab.editor.Render("##CodeEditor", ImVec2(0.0F, std::max(40.0F, ImGui::GetContentRegionAvail().y)));
 
                 const bool switchedTab = (tab.id != lastSyncedTabId_);
                 if (!tab.isReadOnly && (switchedTab || tab.editor.IsTextChanged())) {
@@ -478,7 +478,12 @@ void IDEPanel::Draw(Backend::IEmulatorBackend* backend,
         return;
     }
 
-    ImGui::SetNextWindowSize(ImVec2(800.0F * uiScale, 600.0F * uiScale), ImGuiCond_FirstUseEver);
+    const ImVec2 vpWork = ImGui::GetMainViewport()->WorkSize;
+    const ImVec2 initialSize = ClampSizeToViewport(ImVec2(800.0F * uiScale, 600.0F * uiScale), vpWork);
+    ImGui::SetNextWindowSize(initialSize, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(std::min(vpWork.x * 0.95F, 480.0F * uiScale), std::min(vpWork.y * 0.95F, 320.0F * uiScale)),
+        ImVec2(std::max(1.0F, vpWork.x * 0.96F), std::max(1.0F, vpWork.y * 0.96F)));
     if (ImGui::Begin("65C02 Code Editor (LLVM-MOS)", &ide.open)) {
         docStore_.InitTabs(ide);
 
@@ -487,7 +492,7 @@ void IDEPanel::Draw(Backend::IEmulatorBackend* backend,
 
         const float outputHeight = 150.0F * uiScale;
         const float availableHeight = ImGui::GetContentRegionAvail().y;
-        const float editorSectionHeight = availableHeight - outputHeight - (30.0F * uiScale);
+        const float editorSectionHeight = std::max(100.0F * uiScale, availableHeight - outputHeight - (30.0F * uiScale));
 
         const bool showSidebar = (ide.mode != Control::IDEMode::ASM);
         if (showSidebar) {
