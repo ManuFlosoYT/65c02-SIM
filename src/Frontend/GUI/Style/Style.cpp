@@ -37,7 +37,7 @@ void SetupImGuiStyle() {
     style.Colors[ImGuiCol_PopupBg] = Theme::WindowBg;
     style.Colors[ImGuiCol_Border] = Theme::BorderSubtle;
     style.Colors[ImGuiCol_BorderShadow] = ImVec4(0.0784313753247261F, 0.08627451211214066F, 0.1019607856869698F, 1.0F);
-    style.Colors[ImGuiCol_FrameBg] = Theme::DeepBg;
+    style.Colors[ImGuiCol_FrameBg] = Theme::Surface;
     style.Colors[ImGuiCol_FrameBgHovered] = Theme::SurfaceHover;
     style.Colors[ImGuiCol_FrameBgActive] = Theme::SurfaceHover;
     style.Colors[ImGuiCol_TitleBg] = ImVec4(0.047F, 0.055F, 0.071F, 1.0F);
