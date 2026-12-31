@@ -129,14 +129,16 @@ std::expected<std::vector<uint8_t>, std::string> CartridgeExporter::BuildCartrid
         mz_zip_writer_end(&zip);
         return std::unexpected("Failed to finalize in-memory cartridge ZIP.");
     }
+    if (bufSize == 0) {
+        mz_free(bufPtr);
+        mz_zip_writer_end(&zip);
+        return std::unexpected("Generated cartridge ZIP is empty.");
+    }
 
     const auto* bytePtr = static_cast<const uint8_t*>(bufPtr);
     std::vector<uint8_t> zipBytes(bytePtr, bytePtr + bufSize);
     mz_free(bufPtr);
     mz_zip_writer_end(&zip);
-    if (zipBytes.empty()) {
-        return std::unexpected("Generated cartridge ZIP is empty.");
-    }
     return zipBytes;
 }
 

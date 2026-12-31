@@ -9,7 +9,8 @@ option(ENABLE_WASM_SIMD "Enable WebAssembly SIMD128 (-msimd128) optimizations" O
 set(PGO_MODE "OFF" CACHE STRING "Profile-Guided Optimization mode (OFF, GENERATE, USE)")
 set_property(CACHE PGO_MODE PROPERTY STRINGS OFF GENERATE USE)
 
-if(NOT EMSCRIPTEN)
+# shortcut: MinGW GCC 16 LTO hits ICE in symtab.cc:binds_to_current_def_p; re-enable once upstream GCC fixes it
+if(NOT EMSCRIPTEN AND NOT (MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
 	include(CheckIPOSupported)
 	check_ipo_supported(RESULT lto_supported OUTPUT error)
 

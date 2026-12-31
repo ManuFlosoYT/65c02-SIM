@@ -104,7 +104,7 @@ struct SIDTrackerLogger {
             outLog.clear();
             return;
         }
-        outLog.resize(snapCount);
+        outLog.erase(outLog.begin() + static_cast<std::ptrdiff_t>(snapCount), outLog.end());
     }
 
     void Clear() noexcept {
