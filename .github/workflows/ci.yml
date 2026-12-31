@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_SLOPPINESS: pch_defines,time_macros
+      CC: gcc-14
+      CXX: g++-14
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates software-properties-common gnupg
+          add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build lld ccache git tar xz-utils python3 python3-pip pkg-config \
+            libssl-dev libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev \
+            libwayland-dev libxkbcommon-dev libgl-dev libpipewire-0.3-dev libpulse-dev libasound2-dev
+          pip3 install --no-cache-dir "cmake>=3.28"
+
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Fix Git Trust
+        run: git config --global --add safe.directory $GITHUB_WORKSPACE
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-
+
+      - name: Cache CMake dependencies
+        uses: actions/cache@v5
+        with:
+          path: build/release/_deps
+          key: deps-linux-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
+
+      - name: Build and Test Linux
+        run: |
+          cmake -S . -B build/release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DUSE_SYSTEM_SDL3=OFF \
+            -DUSE_SYSTEM_OPENSSL=ON \
+            -DUSE_SYSTEM_FFMPEG=CLI \
+            -DSTATIC_LIBSTDCXX=ON \
+            -DEMBED_SDK_ZIP=OFF
+          cmake --build build/release -j"$(nproc)"
+          ctest --test-dir build/release -j"$(nproc)" --output-on-failure
+
+      - name: Build Minimal NSF Core
+        run: |
+          cmake -S . -B build/nsf_core -G Ninja \
+            -DBUILD_NSF_RUNNER_ONLY=ON \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSTATIC_LIBSTDCXX=ON
+          cmake --build build/nsf_core -j"$(nproc)"
+
+  build-windows:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_SLOPPINESS: pch_defines,time_macros
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf -y update
+          dnf -y install ucrt64-gcc ucrt64-gcc-c++ ucrt64-crt ucrt64-headers ucrt64-binutils ninja-build cmake ccache git tar xz unzip python3
+
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Fix Git Trust
+        run: git config --global --add safe.directory $GITHUB_WORKSPACE
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.sha }}
+          restore-keys: |
+            ccache-windows-
+
+      - name: Cache CMake dependencies
+        uses: actions/cache@v5
+        with:
+          path: build_win/release/_deps
+          key: deps-windows-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
+
+      - name: Build Windows
+        run: |
+          cmake -S . -B build_win/release -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEMBED_SDK_ZIP=OFF
+          cmake --build build_win/release -j"$(nproc)"
+
+  build-web:
+    runs-on: ubuntu-latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_SLOPPINESS: pch_defines,time_macros
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache ninja-build
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: ccache-web-${{ github.sha }}
+          restore-keys: |
+            ccache-web-
+
+      - name: Cache CMake dependencies
+        uses: actions/cache@v5
+        with:
+          path: build/web/_deps
+          key: deps-web-${{ hashFiles('CMakeLists.txt', 'cmake/Dependencies.cmake') }}
+
+      - name: Build Web
+        run: |
+          emcmake cmake -S . -B build/web -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/web -j"$(nproc)"
