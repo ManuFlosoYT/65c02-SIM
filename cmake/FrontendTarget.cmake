@@ -30,7 +30,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(
         "${imguifiledialog_SOURCE_DIR}/ImGuiFileDialog.cpp"
         "${imguicolortextedit_SOURCE_DIR}/TextEditor.cpp"
-        PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
+        PROPERTIES
+            COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
+            SKIP_PRECOMPILE_HEADERS ON
     )
 endif()
 

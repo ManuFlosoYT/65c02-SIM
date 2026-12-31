@@ -503,3 +503,13 @@ Continuous Integration and Release Packaging are managed via **GitHub Actions** 
   7. **GitHub Release (`release`):** Attaches `SIM_65C02` (Linux), `SIM_65C02.exe` (Windows), `dev.manufloso.sim_65c02-x86_64.flatpak` (Flatpak x86_64), `dev.manufloso.sim_65c02-aarch64.flatpak` (Flatpak aarch64), `SDK.zip`, and `SDK.zip.sha256` to the GitHub release.
   8. **Wiki Synchronization (`update-wiki`):** Automatically syncs documentation from `wiki/` on the `master` branch to the live GitHub Wiki repository.
   9. **Flathub Manifest Sync (`update-flathub`):** Runs after `release` on version tags (`refs/tags/`). When the optional `FLATHUB_TOKEN` GitHub Secret is configured, it clones `flathub/dev.manufloso.sim_65c02`, copies `flatpak/dev.manufloso.sim_65c02.yml` and `flatpak/python3-modules.yml` with the tagged `tag` and `commit` SHA stamped on the `65c02-SIM` source, pushes `release/<tag>`, and opens a Pull Request against `master` if none is open; otherwise, it logs a notice and leaves tag tracking to Flathub's `flatpak-external-data-checker`.
+
+### Pull Request CI (`.github/workflows/ci.yml`)
+
+Every Pull Request is automatically validated before merge via **GitHub Actions** (`.github/workflows/ci.yml`):
+- **Triggers & Concurrency:** Runs on all `pull_request` events (and manual `workflow_dispatch`) with read-only permissions (`contents: read`) and `cancel-in-progress: true` per PR to abort superseded runs.
+- **Parallel Jobs:**
+  1. **`build-linux`:** Compiles the Linux Release binary and Google Test suite in `ubuntu:22.04` (`g++-14`, `-DEMBED_SDK_ZIP=OFF`), runs `ctest --output-on-failure`, and compiles the minimal headless NSF runner (`-DBUILD_NSF_RUNNER_ONLY=ON`).
+  2. **`build-windows`:** Cross-compiles `SIM_65C02.exe` and `unit_tests.exe` in `fedora:latest` (`ucrt64-gcc`, `-DEMBED_SDK_ZIP=OFF`).
+  3. **`build-web`:** Compiles the WebAssembly target with Emscripten (`emcmake`).
+- **Branch Protection:** To block Pull Request merges until compilation and tests pass, configure `build-linux`, `build-windows`, and `build-web` as **Required status checks** in the repository's GitHub Settings (*Branches* or *Rulesets*).

@@ -30,7 +30,7 @@ function(configure_minimal_nsf_runner_target TARGET_NAME)
     target_compile_definitions(${TARGET_NAME} PRIVATE PROJECT_VERSION="${GIT_VERSION}")
 
     if(NOT WIN32 AND NOT EMSCRIPTEN)
-        if(HAVE_STATIC_LIBSTDCXX)
+        if(STATIC_LIBSTDCXX AND HAVE_STATIC_LIBSTDCXX)
             target_link_options(${TARGET_NAME} PRIVATE
                 -static-libgcc
                 -static-libstdc++
