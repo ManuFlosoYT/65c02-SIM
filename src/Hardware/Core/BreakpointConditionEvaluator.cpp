@@ -583,12 +583,4 @@ std::string BreakpointConditionEvaluator::BreakpointSummary(const Breakpoint& bk
     return result;
 }
 
-std::string BreakCondition::ToString() const {
-    return BreakpointConditionEvaluator::ConditionToString(*this);
-}
-
-std::string Breakpoint::Summary() const {
-    return BreakpointConditionEvaluator::BreakpointSummary(*this);
-}
-
 }  // namespace Hardware

@@ -20,7 +20,6 @@ struct PulseChannelState {
     uint8_t sweepDivider = 0;
     uint16_t timer = 0;
     uint8_t lengthCounter = 0;
-    bool envStart = false;
     uint8_t envDecayLevel = 0;
     uint8_t envDivider = 0;
     bool enabled = true;
@@ -72,7 +71,6 @@ struct NoiseChannelState {
     uint8_t mode = 0;
     uint8_t periodIdx = 0;
     uint8_t lengthCounter = 0;
-    bool envStart = false;
     uint8_t envDecayLevel = 0;
     uint8_t envDivider = 0;
     bool enabled = true;

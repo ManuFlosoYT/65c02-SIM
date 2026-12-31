@@ -184,8 +184,8 @@ TEST(BuiltinRegistryTest, RegistrationLookupOverwriteAndVectorOverload) {
     ASSERT_TRUE(std::holds_alternative<std::string>(pingV1));
     EXPECT_EQ(std::get<std::string>(pingV1), "pong_v1");
 
-    // Overwrite existing builtin and verify constrained const std::vector<Value>& overload.
-    registry.define("custom.ping", [](const std::vector<Value>& args) -> Value {
+    // Overwrite existing builtin and verify lookup reflects updated handler.
+    registry.define("custom.ping", [](std::span<const Value> args) -> Value {
         return static_cast<int64_t>(args.size()) + int64_t{100};
     });
 

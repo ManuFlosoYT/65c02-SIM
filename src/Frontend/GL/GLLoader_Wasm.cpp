@@ -44,7 +44,6 @@ bool LoadFunctions() {
     Detail::p_glGetShaderInfoLog = ::glGetShaderInfoLog;
     Detail::p_glGetShaderiv = ::glGetShaderiv;
     Detail::p_glGetTexImage = [](GLenum, GLint, GLenum, GLenum, void*) {};
-    Detail::p_glGetTexLevelParameteriv = [](GLenum, GLint, GLenum, GLint*) {};
     Detail::p_glGetUniformLocation = ::glGetUniformLocation;
     Detail::p_glIsEnabled = ::glIsEnabled;
     Detail::p_glLinkProgram = ::glLinkProgram;

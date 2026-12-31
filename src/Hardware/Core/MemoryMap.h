@@ -15,7 +15,6 @@ constexpr Word ACIA_CMD = 0x5002;
 constexpr Word ACIA_CTRL = 0x5003;
 
 constexpr Word PORTB = 0x6000;
-constexpr Word PORTA = 0x6001;
 constexpr Word DDRB = 0x6002;
 constexpr Word DDRA = 0x6003;
 constexpr Word T1C_L = 0x6004;

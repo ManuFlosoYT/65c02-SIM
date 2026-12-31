@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Hardware/Core/BusTelemetry.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/IBusDevice.h"
 
 namespace Hardware {
@@ -53,8 +54,8 @@ class BusDeviceTable {
     [[nodiscard]] size_t GetMixedPageCount() const noexcept { return mixedPages.size(); }
 
     void BuildFromPages(const std::vector<DeviceRegistration>& devices,
-                        std::array<Byte*, 256>& pageReadMap,
-                        std::array<Byte*, 256>& pageWriteMap);
+                        std::array<Byte*, kPageCount>& pageReadMap,
+                        std::array<Byte*, kPageCount>& pageWriteMap);
 
     [[nodiscard]] inline BusSlot Resolve(Word address) const noexcept {
         const auto& entry = pages[static_cast<size_t>(address) >> 8U];
@@ -72,17 +73,17 @@ class BusDeviceTable {
     }
 
    private:
-    std::array<PageDeviceEntry, 256> pages{};
+    std::array<PageDeviceEntry, kPageCount> pages{};
     std::vector<IBusDevice*> devicePointers;
-    std::vector<std::array<CompactBusSlot, 256>> mixedPages;
+    std::vector<std::array<CompactBusSlot, kPageSize>> mixedPages;
 };
 
 class BusAddressMapper {
    public:
     static void RebuildMaps(const std::vector<DeviceRegistration>& devices,
                             BusDeviceTable& deviceTable,
-                            std::array<Byte*, 256>& pageReadMap,
-                            std::array<Byte*, 256>& pageWriteMap);
+                            std::array<Byte*, kPageCount>& pageReadMap,
+                            std::array<Byte*, kPageCount>& pageWriteMap);
 
     [[nodiscard]] static bool SaveLayout(std::ostream& out, const std::vector<DeviceRegistration>& devices);
     [[nodiscard]] static bool LoadLayout(std::istream& inStream, std::vector<DeviceRegistration>& devices);

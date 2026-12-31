@@ -40,20 +40,4 @@ std::vector<std::string> TrafficPayloadFormatter::FormatHexDumpLines(std::string
     return lines;
 }
 
-std::string TrafficPayloadFormatter::FormatHexDump(std::string_view data, size_t bytesPerLine) {
-    const auto lines = FormatHexDumpLines(data, bytesPerLine);
-    if (lines.empty()) {
-        return {};
-    }
-
-    std::string result;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        result += lines[i];
-        if (i + 1 < lines.size()) {
-            result += '\n';
-        }
-    }
-    return result;
-}
-
 }  // namespace GUI

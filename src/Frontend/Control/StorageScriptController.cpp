@@ -3,35 +3,27 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 
 #include "Frontend/Control/AppState.h"
 #include "Frontend/Control/BackendLifecycleController.h"
 #include "Frontend/Control/SDUtils.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Frontend/Platform/PlatformUtils.h"
+#include "Hardware/Core/FileUtils.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace Control {
 
 namespace {
 
 std::vector<uint8_t> ReadFileBytes(const std::filesystem::path& path) {
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs.is_open()) {
-        return {};
-    }
-    return std::vector<uint8_t>((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> bytes;
+    (void)Hardware::FileUtils::ReadBinaryFile(path, bytes);
+    return bytes;
 }
 
 bool WriteTempBytes(const std::filesystem::path& path, std::span<const uint8_t> bytes) {
-    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
-    if (!ofs.is_open()) {
-        return false;
-    }
-    ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    ofs.close();
-    return static_cast<bool>(ofs);
+    return Hardware::FileUtils::WriteBinaryFile(path, bytes);
 }
 
 }  // namespace
@@ -216,7 +208,7 @@ void StorageScriptController::RequestMountFolder(const std::string& folderPath) 
         state_.popups.sdCardDisabled = true;
         return;
     }
-    if (std::filesystem::exists(hostFolder / ".65C02_SIM_mount")) {
+    if (std::filesystem::exists(hostFolder / Hardware::kSdMountSentinel)) {
         Control::MountFolder(state_.backend.get(), folderPath, true);
     } else {
         state_.popups.sdCardMountSentinelWarning = true;

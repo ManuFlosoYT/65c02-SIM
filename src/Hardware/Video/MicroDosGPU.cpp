@@ -24,8 +24,8 @@ void MicroDosGPU::ClockMouseSlowPath() noexcept {
 void MicroDosGPU::LoadVRAM(std::span<const uint8_t> data) noexcept {
     GPU::LoadVRAM(data);
     const size_t limit = std::min(data.size(), MEMORY_SIZE);
-    for (size_t rowStart = VRAM_WIDTH; rowStart < limit; rowStart += 128U) {
-        const size_t copyCount = std::min<size_t>(128U - VRAM_WIDTH, limit - rowStart);
+    for (size_t rowStart = VRAM_WIDTH; rowStart < limit; rowStart += VideoConstants::kVramRowStride) {
+        const size_t copyCount = std::min<size_t>(VideoConstants::kVramRowStride - VRAM_WIDTH, limit - rowStart);
         std::memcpy(extraRam->data() + rowStart, data.data() + rowStart, copyCount);
     }
 }

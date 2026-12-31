@@ -57,7 +57,6 @@ public:
     [[nodiscard]] std::size_t GetSelectedTrackIndex() const noexcept { return selectedTrackIndex_; }
     void SetSelectedTrackIndex(std::size_t idx) noexcept { selectedTrackIndex_ = idx; }
 
-    [[nodiscard]] const std::vector<MIDINote>& GetCopiedNotes() const noexcept { return copiedNotes_; }
     [[nodiscard]] bool CanUndo() const noexcept { return !undoStack_.empty(); }
     [[nodiscard]] bool CanRedo() const noexcept { return !redoStack_.empty(); }
 
@@ -66,8 +65,6 @@ public:
 
     [[nodiscard]] std::uint64_t GetProjectRevision() const noexcept { return projectRevision_; }
 
-    [[nodiscard]] int GetMainChannel() const;
-    [[nodiscard]] int GetBassChannel() const;
     [[nodiscard]] MIDITrackRole GetEffectiveTrackRole(std::size_t trackIdx) const;
     [[nodiscard]] const SortedTrackNotes& GetSortedTrackNotes(std::size_t trackIdx) const;
     [[nodiscard]] PlayheadVoiceStats GetPlayheadVoiceStats(double playheadBeats) const noexcept;

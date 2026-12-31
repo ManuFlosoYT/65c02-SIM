@@ -69,7 +69,8 @@
             overscroll-behavior: contain;
         }
 
-        #browser-warning-dialog {
+        #browser-warning-dialog,
+        #mobile-layout-dialog {
             background-color: #242424;
             color: #e0e0e0;
             border: 1px solid #4a9eff;
@@ -79,13 +80,15 @@
             box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
         }
 
-        #browser-warning-dialog h1 {
+        #browser-warning-dialog h1,
+        #mobile-layout-dialog h1 {
             margin: 0 0 12px;
             font-size: 18px;
             color: #ffffff;
         }
 
-        #browser-warning-dialog p {
+        #browser-warning-dialog p,
+        #mobile-layout-dialog p {
             margin: 0 0 20px;
             font-size: 14px;
             line-height: 1.5;
@@ -97,7 +100,8 @@
             margin: 0;
         }
 
-        #browser-warning-dialog button {
+        #browser-warning-dialog button,
+        #mobile-layout-dialog button {
             background-color: #4a9eff;
             color: #111;
             border: none;
@@ -108,11 +112,13 @@
             cursor: pointer;
         }
 
-        #browser-warning-dialog button:hover {
+        #browser-warning-dialog button:hover,
+        #mobile-layout-dialog button:hover {
             background-color: #6ab0ff;
         }
 
-        #browser-warning-dialog button:focus-visible {
+        #browser-warning-dialog button:focus-visible,
+        #mobile-layout-dialog button:focus-visible {
             outline: 2px solid #ffffff;
             outline-offset: 2px;
         }
@@ -150,54 +156,12 @@
             }
         }
 
-        #mobile-layout-dialog {
-            background-color: #242424;
-            color: #e0e0e0;
-            border: 1px solid #4a9eff;
-            border-radius: 8px;
-            max-width: 460px;
-            padding: 24px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
-        }
-
-        #mobile-layout-dialog h1 {
-            margin: 0 0 12px;
-            font-size: 18px;
-            color: #ffffff;
-        }
-
-        #mobile-layout-dialog p {
-            margin: 0 0 20px;
-            font-size: 14px;
-            line-height: 1.5;
-        }
-
         #mobile-layout-dialog .dialog-actions {
             display: flex;
             flex-wrap: wrap;
             justify-content: flex-end;
             gap: 10px;
             margin: 0;
-        }
-
-        #mobile-layout-dialog button {
-            background-color: #4a9eff;
-            color: #111;
-            border: none;
-            border-radius: 6px;
-            padding: 8px 16px;
-            font-size: 14px;
-            font-weight: 600;
-            cursor: pointer;
-        }
-
-        #mobile-layout-dialog button:hover {
-            background-color: #6ab0ff;
-        }
-
-        #mobile-layout-dialog button:focus-visible {
-            outline: 2px solid #ffffff;
-            outline-offset: 2px;
         }
 
         #mobile-layout-dialog button.btn-secondary {

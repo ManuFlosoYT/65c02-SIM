@@ -441,9 +441,18 @@ To visualize instantaneous memory activity, the bus lazily allocates atomic heat
 - **Producer Publication (`RecordSample`)**: Writes `buffer[idx & (BUFFER_SIZE - 1)]` first, then advances `alignas(64) std::atomic<uint64_t> writeIndex` with `std::memory_order_release` (`frozen` sits on its own `alignas(64)` cache line).
 - **Consumer Snapshot (`CopyRecentSamples`)**: Loads `writeIndex` with `std::memory_order_acquire` and copies up to `out.size()` recent samples into `std::span<LogicSample> out` via at most two contiguous `std::copy_n` slices across the ring wraparound.
 
+### Shared Zero-Overhead Core Headers (`Hardware/Core/`)
+
+To eliminate duplicated constants and helpers across `Hardware`, `Scripting`, `Frontend`, and `MinimalNSFRunner` without adding runtime overhead or extra `.cpp` entries to `MinimalNSFRunnerSources.cmake`, the core provides three header-only utilities:
+
+- [`HardwareConstants.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/HardwareConstants.h): `constexpr` single source of truth for bus/CPU geometry (`kBusSize`, `kPageSize`, `kPageCount`, `kCacheLineSize`, `kVectorNMI`/`Reset`/`IRQ`, `kStackBase`, `kDefaultCpuClockHz`, `kMaxInstructionCycles`, `kMaxExecutionBatchSize`), `VideoConstants::*`, `SidConstants::*`, `kSectorSize`/`kSectorShift`, `kSdMountSentinel`, `kSavestateMagic`, and `kInitialRewindBufferCapacity`.
+- [`ByteUtils.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/ByteUtils.h): `constexpr` / `[[gnu::always_inline]]` primitives for `MakeWord`, LE/BE read/write/append, hex digits/formatting, locale-free ASCII trimming and case conversion, `std::from_chars`-based `ParseInteger`/`ParseHex`, `EncodeUtf8`, and `Fnv1a32`.
+- [`FileUtils.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/FileUtils.h): cold-path `ReadBinaryFile`, `ReadTextFile`, `WriteBinaryFile`, and `WriteTextFile` (single allocation, no intermediate `vector<char>` copies).
+- [`VIAConstants.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Comm/VIAConstants.h): circular-include-free bitmask constants shared across `VIA`, `VIATimer1`, `VIATimer2`, `VIAShiftRegister`, and `VIAControlLines`.
+
 ### Lock-Free SPSC Ring Buffer (`SPSCQueue`)
 
-[`Hardware::SPSCQueue<T, N>`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SPSCQueue.h) (also aliased as `Core::SPSCQueue`) provides wait-free single-producer/single-consumer queuing (e.g., audio/event streaming):
+[`Hardware::SPSCQueue<T, N>`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/SPSCQueue.h) provides wait-free single-producer/single-consumer queuing (e.g., audio/event streaming):
 - **Cache-Line Isolation**: Places `tail` + `cachedHead`, `head` + `cachedTail`, and `buffer` on separate `alignas(64)` cache lines to eliminate false sharing, using `cachedHead`/`cachedTail` to avoid cross-core atomic loads on the common path.
 - **Power-of-2 Bitmasking**: `next_index()` selects `(idx + 1) & (N - 1)` at compile time via `if constexpr (std::has_single_bit(N))` (falling back to `(idx + 1) % N` otherwise).
 

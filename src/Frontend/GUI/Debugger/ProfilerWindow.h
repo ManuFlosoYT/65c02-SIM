@@ -24,7 +24,6 @@ public:
         return {.subroutineProfiler = true};
     }
     void OnBackendChanged(Backend::IEmulatorBackend* backend) override;
-    void Reset() override;
     void Draw(DebuggerContext& ctx) override;
 
 private:

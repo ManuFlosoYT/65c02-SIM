@@ -26,68 +26,57 @@ std::unordered_map<std::string, PendingDialog>& GetPendingDialogs() {
     return dialogs;
 }
 
+void OpenFileDialogInternal(const FileDialogRequest& req,
+                            const char* filters,
+                            bool allowOverwriteConfirm,
+                            PendingDialog entry) {
+    if (ImGuiFileDialog::Instance()->IsOpened()) {
+        return;
+    }
+    IGFD::FileDialogConfig config;
+    config.path = req.defaultPath.empty() ? "." : req.defaultPath;
+    if (entry.kind != PendingKind::OpenDirectory) {
+        config.fileName = req.defaultFileName;
+    }
+    config.countSelectionMax = 1;
+    config.flags = ImGuiFileDialogFlags_Modal;
+    if (allowOverwriteConfirm) {
+        config.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;
+    }
+    ImGuiFileDialog::Instance()->OpenDialog(req.key, req.title, filters, config);
+    entry.centerOnViewport = req.centerOnViewport;
+    GetPendingDialogs()[req.key] = std::move(entry);
+}
+
 }  // namespace
 
 void OpenFile(const FileDialogRequest& req, OpenFileCallback onPicked) {
-    if (ImGuiFileDialog::Instance()->IsOpened()) {
-        return;
-    }
-    IGFD::FileDialogConfig config;
-    config.path = req.defaultPath.empty() ? "." : req.defaultPath;
-    config.fileName = req.defaultFileName;
-    config.countSelectionMax = 1;
-    config.flags = ImGuiFileDialogFlags_Modal;
-    ImGuiFileDialog::Instance()->OpenDialog(
-        req.key, req.title, req.nativeFilters.empty() ? nullptr : req.nativeFilters.c_str(), config);
-    GetPendingDialogs()[req.key] = PendingDialog{
-        .kind = PendingKind::OpenFile,
-        .centerOnViewport = req.centerOnViewport,
-        .onOpen = std::move(onPicked),
-    };
+    OpenFileDialogInternal(
+        req,
+        req.nativeFilters.empty() ? nullptr : req.nativeFilters.c_str(),
+        false,
+        PendingDialog{.kind = PendingKind::OpenFile, .onOpen = std::move(onPicked)});
 }
 
 void SaveFile(const FileDialogRequest& req, SavePathCallback onPathSelected) {
-    if (ImGuiFileDialog::Instance()->IsOpened()) {
-        return;
-    }
-    IGFD::FileDialogConfig config;
-    config.path = req.defaultPath.empty() ? "." : req.defaultPath;
-    config.fileName = req.defaultFileName;
-    config.countSelectionMax = 1;
-    config.flags = ImGuiFileDialogFlags_Modal;
-    if (req.showOverwriteConfirmation) {
-        config.flags |= ImGuiFileDialogFlags_ConfirmOverwrite;
-    }
-    ImGuiFileDialog::Instance()->OpenDialog(
-        req.key, req.title, req.nativeFilters.empty() ? nullptr : req.nativeFilters.c_str(), config);
-    GetPendingDialogs()[req.key] = PendingDialog{
-        .kind = PendingKind::SaveFile,
-        .centerOnViewport = req.centerOnViewport,
-        .onSave = std::move(onPathSelected),
-    };
+    OpenFileDialogInternal(
+        req,
+        req.nativeFilters.empty() ? nullptr : req.nativeFilters.c_str(),
+        req.showOverwriteConfirmation,
+        PendingDialog{.kind = PendingKind::SaveFile, .onSave = std::move(onPathSelected)});
 }
 
 void OpenDirectory(const FileDialogRequest& req, DirectoryCallback onDirSelected) {
-    if (ImGuiFileDialog::Instance()->IsOpened()) {
-        return;
-    }
-    IGFD::FileDialogConfig config;
-    config.path = req.defaultPath.empty() ? "." : req.defaultPath;
-    config.countSelectionMax = 1;
-    config.flags = ImGuiFileDialogFlags_Modal;
-    ImGuiFileDialog::Instance()->OpenDialog(req.key, req.title, nullptr, config);
-    GetPendingDialogs()[req.key] = PendingDialog{
-        .kind = PendingKind::OpenDirectory,
-        .centerOnViewport = req.centerOnViewport,
-        .onDir = std::move(onDirSelected),
-    };
+    OpenFileDialogInternal(
+        req,
+        nullptr,
+        false,
+        PendingDialog{.kind = PendingKind::OpenDirectory, .onDir = std::move(onDirSelected)});
 }
 
 void DownloadBytes(std::string_view /*filename*/, std::span<const uint8_t> /*data*/) {}
 
 void FetchUrlFile(std::string_view /*url*/, std::string_view /*filename*/, OpenFileCallback /*onFetched*/) {}
-
-void ShowNotification(std::string_view /*message*/) {}
 
 void PollPendingDialogs() {
     auto& pending = GetPendingDialogs();
@@ -150,10 +139,6 @@ void PollPendingDialogs() {
 
 void ClearPendingCallbacks() {
     GetPendingDialogs().clear();
-}
-
-bool IsAnyDialogOpen() noexcept {
-    return ImGuiFileDialog::Instance()->IsOpened();
 }
 
 }  // namespace Frontend::Platform

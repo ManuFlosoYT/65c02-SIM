@@ -1,21 +1,23 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 #include "Hardware/Audio/SID.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI::MIDI {
 
-inline constexpr std::uint8_t SID_WAVE_GATE = 0x01;
-inline constexpr std::uint8_t SID_WAVE_SYNC = 0x02;
-inline constexpr std::uint8_t SID_WAVE_RING = 0x04;
-inline constexpr std::uint8_t SID_WAVE_TEST = 0x08;
-inline constexpr std::uint8_t SID_WAVE_TRI = 0x10;
-inline constexpr std::uint8_t SID_WAVE_SAW = 0x20;
-inline constexpr std::uint8_t SID_WAVE_PULSE = 0x40;
-inline constexpr std::uint8_t SID_WAVE_NOISE = 0x80;
+inline constexpr std::uint8_t SID_WAVE_GATE = Hardware::SidConstants::kCtrlGate;
+inline constexpr std::uint8_t SID_WAVE_SYNC = Hardware::SidConstants::kCtrlSync;
+inline constexpr std::uint8_t SID_WAVE_RING = Hardware::SidConstants::kCtrlRing;
+inline constexpr std::uint8_t SID_WAVE_TEST = Hardware::SidConstants::kCtrlTest;
+inline constexpr std::uint8_t SID_WAVE_TRI = Hardware::SidConstants::kCtrlTriangle;
+inline constexpr std::uint8_t SID_WAVE_SAW = Hardware::SidConstants::kCtrlSawtooth;
+inline constexpr std::uint8_t SID_WAVE_PULSE = Hardware::SidConstants::kCtrlPulse;
+inline constexpr std::uint8_t SID_WAVE_NOISE = Hardware::SidConstants::kCtrlNoise;
 
 enum class SIDFeatureFlags : std::uint32_t {
     None = 0,
@@ -37,6 +39,31 @@ enum class SIDFeatureFlags : std::uint32_t {
     FilterLFO = 1U << 15U,
     TestReset = 1U << 16U
 };
+
+struct SIDFeatureEntry {
+    SIDFeatureFlags flag;
+    std::string_view name;
+};
+
+inline constexpr std::array<SIDFeatureEntry, 17> kSidFeatureEntries = {{
+    {SIDFeatureFlags::PWMSweep, "pwm_sweep"},
+    {SIDFeatureFlags::Vibrato, "vibrato"},
+    {SIDFeatureFlags::BassFilter, "bass_filter"},
+    {SIDFeatureFlags::VelocityFilter, "velocity_filter"},
+    {SIDFeatureFlags::FilterHP, "filter_hp"},
+    {SIDFeatureFlags::FilterBP, "filter_bp"},
+    {SIDFeatureFlags::HardSync, "hard_sync"},
+    {SIDFeatureFlags::RingMod, "ring_mod"},
+    {SIDFeatureFlags::KickSlide, "kick_slide"},
+    {SIDFeatureFlags::PCMSample, "pcm_sample"},
+    {SIDFeatureFlags::SnareMacro, "snare_macro"},
+    {SIDFeatureFlags::FilterPluck, "filter_pluck"},
+    {SIDFeatureFlags::FilterBrass, "filter_brass"},
+    {SIDFeatureFlags::LeadFilter, "lead_filter"},
+    {SIDFeatureFlags::PadFilter, "pad_filter"},
+    {SIDFeatureFlags::FilterLFO, "filter_lfo"},
+    {SIDFeatureFlags::TestReset, "test_reset"},
+}};
 
 struct SIDPatchParams {
     std::string_view name = "Piano";

@@ -22,6 +22,8 @@
 #include <thread>
 #include <vector>
 
+#include "Frontend/FrontendConstants.h"
+#include "Frontend/Platform/PlatformUtils.h"
 #include "Hardware/Core/Logger.h"
 
 namespace {
@@ -126,13 +128,9 @@ bool HasEncoderInListing(std::string_view listing, std::string_view target) {
 
 std::string SelectCliVideoEncoder(bool isMp4) {
     const std::string listing = ProbeEncoderListing();
-    constexpr std::array<std::string_view, 3> mp4Candidates = {"libx264", "libopenh264", "mpeg4"};
-    constexpr std::array<std::string_view, 6> mkvCandidates = {
-        "libx264", "libopenh264", "libvpx-vp9", "libvpx", "libsvtav1", "mpeg4"};
-
     const std::span<const std::string_view> candidates =
-        isMp4 ? std::span<const std::string_view>(mp4Candidates)
-              : std::span<const std::string_view>(mkvCandidates);
+        isMp4 ? std::span<const std::string_view>(Frontend::FFmpegPolicy::kMp4VideoEncoders)
+              : std::span<const std::string_view>(Frontend::FFmpegPolicy::kMkvVideoEncoders);
     for (const std::string_view name : candidates) {
         if (HasEncoderInListing(listing, name)) {
             return std::string(name);
@@ -165,35 +163,6 @@ std::vector<uint8_t> NormalizeRgbaFrame(std::span<const uint8_t> src,
         std::memcpy(out.data() + static_cast<size_t>(y) * dstRowBytes, src.data() + srcOff, copyRowBytes);
     }
     return out;
-}
-
-bool FfmpegExistsOnPath() {
-    const char* pathEnv = std::getenv("PATH");
-    if (pathEnv == nullptr || pathEnv[0] == '\0') {
-        return false;
-    }
-    const std::string_view pathView(pathEnv);
-    size_t start = 0;
-    while (start <= pathView.size()) {
-        const size_t sep = pathView.find(':', start);
-        const std::string_view dir = (sep == std::string_view::npos)
-                                         ? pathView.substr(start)
-                                         : pathView.substr(start, sep - start);
-        std::string candidate;
-        if (dir.empty()) {
-            candidate = "./ffmpeg";
-        } else {
-            candidate = std::string(dir) + "/ffmpeg";
-        }
-        if (::access(candidate.c_str(), X_OK) == 0) {
-            return true;
-        }
-        if (sep == std::string_view::npos) {
-            break;
-        }
-        start = sep + 1;
-    }
-    return false;
 }
 
 }  // namespace
@@ -284,7 +253,7 @@ FFmpegEncoder::~FFmpegEncoder() {
 bool FFmpegEncoder::IsAvailable() noexcept {
     static std::once_flag once;
     static bool available = false;
-    std::call_once(once, []() { available = FfmpegExistsOnPath(); });
+    std::call_once(once, []() { available = !Frontend::Platform::FindExecutableInPath("ffmpeg").empty(); });
     return available;
 }
 
@@ -356,7 +325,7 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
             "-f", "rawvideo",
             "-pix_fmt", "rgba",
             "-s", std::to_string(rawWidth) + "x" + std::to_string(rawHeight),
-            "-r", "60",
+            "-r", std::to_string(Frontend::kRecordingFps),
             "-i", "pipe:" + std::to_string(rawPipe[0])
         });
     }
@@ -366,7 +335,7 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
             "-f", "rawvideo",
             "-pix_fmt", "rgba",
             "-s", std::to_string(processedWidth) + "x" + std::to_string(processedHeight),
-            "-r", "60",
+            "-r", std::to_string(Frontend::kRecordingFps),
             "-i", "pipe:" + std::to_string(procPipe[0])
         });
     }
@@ -385,18 +354,19 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
         args.insert(args.end(), {
             "-map", std::to_string(rawInputIdx),
             "-filter:v:" + std::to_string(vIdx), "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
-            "-metadata:s:v:" + std::to_string(vIdx), "title=Raw Video",
+            "-metadata:s:v:" + std::to_string(vIdx), "title=" + std::string(Frontend::FFmpegPolicy::kTrackRawVideo),
             "-disposition:v:" + std::to_string(vIdx), "default"
         });
     }
     if (procInputIdx >= 0) {
         const int vIdx = nextOutVideoIdx++;
-        const std::string trackTitle =
-            (config.type == Control::RecordingType::SIDWindow) ? "title=SID Viewer" : "title=Processed Video";
+        const std::string_view trackName =
+            (config.type == Control::RecordingType::SIDWindow) ? Frontend::FFmpegPolicy::kTrackSidViewer
+                                                               : Frontend::FFmpegPolicy::kTrackProcessedVideo;
         args.insert(args.end(), {
             "-map", std::to_string(procInputIdx),
             "-filter:v:" + std::to_string(vIdx), "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
-            "-metadata:s:v:" + std::to_string(vIdx), trackTitle,
+            "-metadata:s:v:" + std::to_string(vIdx), "title=" + std::string(trackName),
             "-disposition:v:" + std::to_string(vIdx), (rawInputIdx < 0) ? "default" : "0"
         });
     }
@@ -405,17 +375,21 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
     if (!videoEncoder.empty()) {
         args.insert(args.end(), {"-c:v", videoEncoder});
         if (videoEncoder == "libx264") {
-            args.insert(args.end(), {"-crf", "23", "-preset", "ultrafast", "-tune", "zerolatency"});
+            args.insert(args.end(), {"-crf", std::string(Frontend::FFmpegPolicy::kX264Crf),
+                                     "-preset", std::string(Frontend::FFmpegPolicy::kX264Preset),
+                                     "-tune", std::string(Frontend::FFmpegPolicy::kX264Tune)});
         } else {
-            args.insert(args.end(), {"-b:v", "4M"});
+            args.insert(args.end(), {"-b:v", std::to_string(Frontend::FFmpegPolicy::kFallbackVideoBitrate / 1000000) + "M"});
         }
-        args.insert(args.end(), {"-g", "12", "-bf", "0"});
+        args.insert(args.end(), {"-g", std::to_string(Frontend::FFmpegPolicy::kVideoGopSize), "-bf", "0"});
     }
 
     if (audioFormat == Control::AudioFormat::FLAC) {
-        args.insert(args.end(), {"-c:a", "flac", "-compression_level", "5"});
+        args.insert(args.end(), {"-c:a", "flac", "-compression_level",
+                                 std::to_string(Frontend::FFmpegPolicy::kFlacCompressionLevel)});
     } else {
-        args.insert(args.end(), {"-c:a", "libopus", "-b:a", "320k"});
+        args.insert(args.end(), {"-c:a", "libopus", "-b:a",
+                                 std::to_string(Frontend::FFmpegPolicy::kOpusBitrate / 1000) + "k"});
     }
 
     const char* containerFmt = "matroska";
@@ -486,12 +460,7 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
     if (!cliState || aData.empty()) {
         return;
     }
-    audioS16Scratch.clear();
-    audioS16Scratch.reserve(aData.size() * 2);
-    for (int16_t sample : aData) {
-        audioS16Scratch.push_back(sample);
-        audioS16Scratch.push_back(sample);
-    }
+    Frontend::FFmpegPolicy::ExpandMonoToStereo(aData, audioS16Scratch);
     const size_t byteCount = audioS16Scratch.size() * sizeof(int16_t);
     std::vector<uint8_t> bytes(byteCount);
     std::memcpy(bytes.data(), audioS16Scratch.data(), byteCount);

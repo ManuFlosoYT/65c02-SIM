@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <span>
 #include "Scripting/Lang/Lexer.h"
 #include "Scripting/Lang/Parser.h"
 #include "Scripting/Lang/Interpreter.h"
@@ -24,7 +25,7 @@ TEST(InterpreterTest, BuiltinCall) {
 
     Interpreter interpreter;
     bool called = false;
-    interpreter.defineBuiltin("emu.test", [&](const std::vector<Value>& args) -> Value {
+    interpreter.defineBuiltin("emu.test", [&](std::span<const Value> args) -> Value {
         called = true;
         EXPECT_EQ(args.size(), 2);
         EXPECT_EQ(std::get<int64_t>(args[0]), 10);
@@ -44,7 +45,7 @@ TEST(InterpreterTest, WhileLoop) {
 
     Interpreter interpreter;
     int ticks = 0;
-    interpreter.defineBuiltin("emu.tick", [&](const std::vector<Value>& args) -> Value {
+    interpreter.defineBuiltin("emu.tick", [&](std::span<const Value>) -> Value {
         ticks++;
         return std::monostate{};
     });

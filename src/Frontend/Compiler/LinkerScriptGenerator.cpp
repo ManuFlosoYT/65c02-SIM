@@ -1,4 +1,5 @@
 #include "LinkerScriptGenerator.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -88,19 +89,19 @@ std::string LinkerScriptGenerator::GenerateLinkerScript(const std::string& code)
         std::string name;
     };
     std::vector<Block> res = {
-        {.start = 0x5000, .end = 0x5003, .name = "ACIA"},
-        {.start = 0x5008, .end = 0x500B, .name = "SD Card"},
-        {.start = 0x6000, .end = 0x600F, .name = "VIA"}
+        {.start = Hardware::DefaultMap::ACIA_START, .end = Hardware::DefaultMap::ACIA_END, .name = "ACIA"},
+        {.start = Hardware::DefaultMap::SD_START, .end = Hardware::DefaultMap::SD_END, .name = "SD Card"},
+        {.start = Hardware::DefaultMap::VIA_START, .end = Hardware::DefaultMap::VIA_END, .name = "VIA"}
     };
 
     if (hw.sid) {
-        res.push_back({.start = 0x4800, .end = 0x481F, .name = "SID"});
+        res.push_back({.start = Hardware::DefaultMap::SID_START, .end = Hardware::DefaultMap::SID_END, .name = "SID"});
     }
     if (hw.net) {
-        res.push_back({.start = 0x5004, .end = 0x5007, .name = "ESP8266"});
+        res.push_back({.start = Hardware::DefaultMap::ESP_START, .end = Hardware::DefaultMap::ESP_END, .name = "ESP8266"});
     }
     if (hw.gpu || hasDoubleBuffer) {
-        res.push_back({.start = 0x2000, .end = 0x3FFF, .name = "GPU VRAM Front Buffer"});
+        res.push_back({.start = Hardware::DefaultMap::GPU_START, .end = Hardware::DefaultMap::GPU_END, .name = "GPU VRAM Front Buffer"});
     }
     if (hasDoubleBuffer) {
         res.push_back({.start = 0x6010, .end = 0x790F, .name = "GPU VRAM Back Buffer"});
@@ -127,7 +128,7 @@ std::string LinkerScriptGenerator::GenerateLinkerScript(const std::string& code)
 
     std::vector<Block> ram;
     uint32_t current = 0x0400;
-    uint32_t ramEnd = 0x8000;
+    uint32_t ramEnd = Hardware::DefaultMap::ROM_START;
     for (const auto& block : merged) {
         if (current < block.start) {
             ram.push_back({.start = current, .end = block.start - 1, .name = ""});
@@ -156,7 +157,8 @@ std::string LinkerScriptGenerator::GenerateLinkerScript(const std::string& code)
            << ", LENGTH = 0x" << size << "\n";
     }
 
-    ld << "    rom          (rx) : ORIGIN = 0x8000,     LENGTH = 0x8000\n";
+    ld << std::format("    rom          (rx) : ORIGIN = 0x{:04X},     LENGTH = 0x{:04X}\n",
+                      Hardware::DefaultMap::ROM_START, Hardware::ROM_SIZE);
     ld << "}\n\n";
 
     std::string mainRam = "ram_1";
@@ -169,9 +171,10 @@ std::string LinkerScriptGenerator::GenerateLinkerScript(const std::string& code)
     ld << "        *(.input_buffer)\n";
     ld << "    } > input_buffer\n\n";
     ld << "    INCLUDE c.ld\n\n";
-    ld << "    .vectors 0xFFFA : {\n";
+    ld << std::format("    .vectors 0x{:04X} : {{\n", Hardware::kVectorNMI);
     ld << "        SHORT(DEFINED(_nmi) ? _nmi : 0x0F00)\n";
-    ld << "        SHORT(DEFINED(_start) ? _start : (DEFINED(_reset) ? _reset : 0x8000))\n";
+    ld << std::format("        SHORT(DEFINED(_start) ? _start : (DEFINED(_reset) ? _reset : 0x{:04X}))\n",
+                      Hardware::DefaultMap::ROM_START);
     ld << "        SHORT(DEFINED(IRQ_HANDLER) ? IRQ_HANDLER : (DEFINED(_irq) ? _irq : 0))\n";
     ld << "    } > rom\n";
     ld << "}\n\n";

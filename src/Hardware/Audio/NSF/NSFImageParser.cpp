@@ -1,4 +1,5 @@
 #include "Hardware/Audio/NSF/NSFImageParser.h"
+#include "Hardware/Core/ByteUtils.h"
 
 #include <algorithm>
 #include <array>
@@ -24,20 +25,19 @@ std::string ReadFixedCString(std::span<const uint8_t> bytes) {
     return out;
 }
 
-uint16_t ReadLE16(std::span<const uint8_t> data, size_t offset) {
-    return static_cast<uint16_t>(data[offset]) | (static_cast<uint16_t>(data[offset + 1U]) << 8U);
-}
-
-uint32_t ReadLE32(std::span<const uint8_t> data, size_t offset) {
-    return static_cast<uint32_t>(data[offset]) | (static_cast<uint32_t>(data[offset + 1U]) << 8U) |
-           (static_cast<uint32_t>(data[offset + 2U]) << 16U) | (static_cast<uint32_t>(data[offset + 3U]) << 24U);
+bool ValidateLoadAddr(ParsedNSFImage& img) {
+    if (img.loadAddr < 0x6000U) {
+        img.error = "NSF load address below $6000 is unsupported";
+        return false;
+    }
+    return true;
 }
 
 void ParseNSFeChunks(std::span<const uint8_t> chunkStream, int targetSongZeroBased, ParsedNSFImage& out,
                      bool allowDataAndInfo) {
     size_t pos = 0;
     while (pos + 8U <= chunkStream.size()) {
-        const uint32_t chunkSize = ReadLE32(chunkStream, pos);
+        const uint32_t chunkSize = ByteUtils::ReadLE32(chunkStream, pos);
         const std::array<char, 4> fourCCBytes = {
             static_cast<char>(chunkStream[pos + 4U]),
             static_cast<char>(chunkStream[pos + 5U]),
@@ -56,9 +56,9 @@ void ParseNSFeChunks(std::span<const uint8_t> chunkStream, int targetSongZeroBas
             break;
         }
         if (allowDataAndInfo && fourCC == "INFO" && chunk.size() >= 9U) {
-            out.loadAddr = ReadLE16(chunk, 0U);
-            out.initAddr = ReadLE16(chunk, 2U);
-            out.playAddr = ReadLE16(chunk, 4U);
+            out.loadAddr = ByteUtils::ReadLE16(chunk, 0U);
+            out.initAddr = ByteUtils::ReadLE16(chunk, 2U);
+            out.playAddr = ByteUtils::ReadLE16(chunk, 4U);
             out.palNtscBits = chunk[6U];
             out.totalSongs = std::max<uint8_t>(1U, chunk[8U]);
             out.startingSong = (chunk.size() >= 10U) ? static_cast<uint8_t>(chunk[9U] + 1U) : 1U;
@@ -72,7 +72,7 @@ void ParseNSFeChunks(std::span<const uint8_t> chunkStream, int targetSongZeroBas
         } else if (fourCC == "time") {
             const size_t idx = static_cast<size_t>(std::max(0, targetSongZeroBased));
             if ((idx + 1U) * 4U <= chunk.size()) {
-                const auto ms = static_cast<int32_t>(ReadLE32(chunk, idx * 4U));
+                const auto ms = static_cast<int32_t>(ByteUtils::ReadLE32(chunk, idx * 4U));
                 if (ms > 0) {
                     out.metaDurationSec = static_cast<double>(ms) / 1000.0;
                 }
@@ -113,8 +113,7 @@ ParsedNSFImage NSFImageParser::Parse(std::span<const uint8_t> nsfData, int reque
             img.error = "NSFE image missing DATA chunk";
             return img;
         }
-        if (img.loadAddr < 0x6000U) {
-            img.error = "NSF load address below $6000 is unsupported";
+        if (!ValidateLoadAddr(img)) {
             return img;
         }
         img.valid = true;
@@ -130,23 +129,22 @@ ParsedNSFImage NSFImageParser::Parse(std::span<const uint8_t> nsfData, int reque
     img.version = nsfData[5];
     img.totalSongs = std::max<uint8_t>(1U, nsfData[6]);
     img.startingSong = std::clamp<uint8_t>(nsfData[7], 1U, img.totalSongs);
-    img.loadAddr = ReadLE16(nsfData, 8U);
-    img.initAddr = ReadLE16(nsfData, 10U);
-    img.playAddr = ReadLE16(nsfData, 12U);
+    img.loadAddr = ByteUtils::ReadLE16(nsfData, 8U);
+    img.initAddr = ByteUtils::ReadLE16(nsfData, 10U);
+    img.playAddr = ByteUtils::ReadLE16(nsfData, 12U);
     img.songName = ReadFixedCString(nsfData.subspan(0x0EU, 32U));
     img.artist = ReadFixedCString(nsfData.subspan(0x2EU, 32U));
     img.copyright = ReadFixedCString(nsfData.subspan(0x4EU, 32U));
-    img.playSpeedNtsc = ReadLE16(nsfData, 0x6EU);
+    img.playSpeedNtsc = ByteUtils::ReadLE16(nsfData, 0x6EU);
     for (size_t i = 0; i < 8U; ++i) {
         img.bankswitchInit[i] = nsfData[0x70U + i];
     }
     img.hasExplicitBanks =
         std::any_of(img.bankswitchInit.begin(), img.bankswitchInit.end(), [](uint8_t b) { return b != 0U; });
-    img.playSpeedPal = ReadLE16(nsfData, 0x78U);
+    img.playSpeedPal = ByteUtils::ReadLE16(nsfData, 0x78U);
     img.palNtscBits = nsfData[0x7AU];
 
-    if (img.loadAddr < 0x6000U) {
-        img.error = "NSF load address below $6000 is unsupported";
+    if (!ValidateLoadAddr(img)) {
         return img;
     }
 

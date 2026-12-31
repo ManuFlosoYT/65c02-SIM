@@ -1,12 +1,11 @@
 #pragma once
 
-#include <cstdint>
 #include <type_traits>
 
-namespace Hardware {
+#include "Hardware/Core/HardwareConstants.h"
+#include "Hardware/Core/MemoryMap.h"
 
-using Byte = uint8_t;
-using Word = uint16_t;
+namespace Hardware {
 
 struct CPURegisters {
     Word PC{};
@@ -25,8 +24,8 @@ struct CPURegisters {
     Byte N{0};
 
     constexpr void Reset() noexcept {
-        PC = 0xFFFC;
-        SP = 0x01FF;
+        PC = kVectorReset;
+        SP = static_cast<Word>(kStackBase | kStackInitialSP);
         A = 0;
         X = 0;
         Y = 0;

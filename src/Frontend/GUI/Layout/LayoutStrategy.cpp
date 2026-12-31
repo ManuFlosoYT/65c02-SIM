@@ -7,6 +7,7 @@
 #include "Frontend/Control/EmulationState.h"
 #include "Frontend/Control/IDEState.h"
 #include "Frontend/Control/UIModalState.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/GUI/ConsoleWindow.h"
 #include "Frontend/GUI/ControlWindow.h"
 #include "Frontend/GUI/Debugger/DebuggerHost.h"
@@ -35,8 +36,8 @@ void DrawMidiWorkspace(WorkspaceContext& ctx,
                        const LayoutMetrics& metrics,
                        ImGuiWindowFlags baseFlags) {
     const WindowSlot sidSlot{
-        ImVec2(metrics.workPos.x + (metrics.workSize.x * 0.47F), metrics.workPos.y),
-        ImVec2(metrics.workSize.x * 0.53F, metrics.topSectionHeight),
+        ImVec2(metrics.workPos.x + (metrics.workSize.x * Frontend::kLeftColumnRatio), metrics.workPos.y),
+        ImVec2(metrics.workSize.x * (1.0F - Frontend::kLeftColumnRatio), metrics.topSectionHeight),
         baseFlags, false, false};
     panels.sidPanel.Draw(ctx.backend, ctx.emulation, ctx.render, panels.midi.IsAudioActive(), sidSlot);
     panels.midi.Draw(ctx.backend, ctx.ide, metrics.uiScale, ctx.romCartridge,
@@ -87,7 +88,7 @@ public:
 
         ImVec2 workPos = viewport.WorkPos;
         ImVec2 workSize = viewport.WorkSize;
-        float topSectionHeight = workSize.y * 0.36F;
+        float topSectionHeight = workSize.y * Frontend::kTopSectionRatio;
         float uiScale = 1.0F;
 
         if (workSize.y > 0.0F && workSize.x > 0.0F) {
@@ -95,7 +96,7 @@ public:
             const float idealHeight = workSize.x / targetAspect;
             const float missingHeight = idealHeight - workSize.y;
             if (missingHeight > 0.0F && missingHeight <= idealHeight * 0.15F) {
-                topSectionHeight = idealHeight * 0.36F;
+                topSectionHeight = idealHeight * Frontend::kTopSectionRatio;
             } else {
                 const float currentAspect = workSize.x / workSize.y;
                 if (currentAspect > targetAspect) {
@@ -107,7 +108,7 @@ public:
                     workPos.y += (workSize.y - targetHeight) * 0.5F;
                     workSize.y = targetHeight;
                 }
-                topSectionHeight = workSize.y * 0.36F;
+                topSectionHeight = workSize.y * Frontend::kTopSectionRatio;
             }
 
             uiScale = std::max(0.25F, workSize.x / 1920.0F);
@@ -135,7 +136,7 @@ public:
             return;
         }
 
-        const float mainColWidth = metrics.workSize.x * 0.47F;
+        const float mainColWidth = metrics.workSize.x * Frontend::kLeftColumnRatio;
         const float lcdHeight = metrics.workSize.y * 0.144F;
         const float controlHeight = metrics.topSectionHeight - lcdHeight;
         const float sidWidth = metrics.workSize.x - mainColWidth;
@@ -189,7 +190,7 @@ public:
 
         const ImVec2 workPos = viewport.WorkPos;
         const ImVec2 workSize = viewport.WorkSize;
-        const float topSectionHeight = workSize.y * 0.36F;
+        const float topSectionHeight = workSize.y * Frontend::kTopSectionRatio;
         float uiScale = 1.0F;
 
         if (workSize.y > 0.0F && workSize.x > 0.0F) {

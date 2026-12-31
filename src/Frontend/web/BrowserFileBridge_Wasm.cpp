@@ -60,30 +60,7 @@ EM_JS(void, impl_open_browser_file_picker, (const char* accept), {
         var reader = new FileReader();
         reader.onload = function() {
             var data = new Uint8Array(reader.result);
-            if (!Module._malloc) {
-                console.error("Module._malloc is not defined!");
-                return;
-            }
-            var buffer = Module._malloc(data.length);
-            var heap = Module['HEAPU8'] || Module.HEAPU8;
-            if (!heap) {
-                console.error("Emscripten HEAPU8 not found! Module properties:", Object.keys(Module));
-                Module._free(buffer);
-                return;
-            }
-            heap.set(data, buffer);
-            var filenameBytes = lengthBytesUTF8(file.name) + 1;
-            var filenamePtr = Module._malloc(filenameBytes);
-            stringToUTF8(file.name, filenamePtr, filenameBytes);
-
-            Module['ccall']('Wasm_OnFilePicked',
-                null,
-                ['number', 'number', 'number'],
-                [filenamePtr, buffer, data.length]
-            );
-
-            Module._free(filenamePtr);
-            Module._free(buffer);
+            Module._dispatchFileToWasm(data, file.name);
         };
         reader.readAsArrayBuffer(file);
     };
@@ -115,21 +92,7 @@ EM_JS(void, impl_fetch_file, (const char* url, const char* filename), {
         })
         .then(buffer => {
             const data = new Uint8Array(buffer);
-            const dataPtr = Module._malloc(data.length);
-            Module.HEAPU8.set(data, dataPtr);
-
-            const filenameBytes = lengthBytesUTF8(fileStr) + 1;
-            const filenamePtr = Module._malloc(filenameBytes);
-            stringToUTF8(fileStr, filenamePtr, filenameBytes);
-
-            Module['ccall']('Wasm_OnFilePicked',
-                null,
-                ['number', 'number', 'number'],
-                [filenamePtr, dataPtr, data.length]
-            );
-
-            Module._free(filenamePtr);
-            Module._free(dataPtr);
+            Module._dispatchFileToWasm(data, fileStr);
         })
         .catch(err => console.error("Fetch failed:", err));
 });
@@ -138,7 +101,47 @@ EM_JS(void, impl_fetch_file, (const char* url, const char* filename), {
 
 namespace Frontend {
 
+namespace {
+
+void EnsureWasmDispatchHelper() {
+    static const bool initialized = []() {
+        EM_ASM({
+            Module._dispatchFileToWasm = function(data, filename) {
+                if (!Module._malloc) {
+                    console.error("Module._malloc is not defined!");
+                    return;
+                }
+                var buffer = Module._malloc(data.length);
+                var heap = Module['HEAPU8'] || Module.HEAPU8;
+                if (!heap) {
+                    console.error("Emscripten HEAPU8 not found! Module properties:", Object.keys(Module));
+                    Module._free(buffer);
+                    return;
+                }
+                heap.set(data, buffer);
+                var filenameBytes = lengthBytesUTF8(filename) + 1;
+                var filenamePtr = Module._malloc(filenameBytes);
+                stringToUTF8(filename, filenamePtr, filenameBytes);
+
+                Module['ccall']('Wasm_OnFilePicked',
+                    null,
+                    ['number', 'number', 'number'],
+                    [filenamePtr, buffer, data.length]
+                );
+
+                Module._free(filenamePtr);
+                Module._free(buffer);
+            };
+        });
+        return true;
+    }();
+    (void)initialized;
+}
+
+}  // namespace
+
 void BrowserFileBridge::OpenFilePicker(const char* accept) {
+    EnsureWasmDispatchHelper();
     impl_open_browser_file_picker(accept);
 }
 
@@ -147,6 +150,7 @@ void BrowserFileBridge::DownloadFile(const char* filename, const uint8_t* data, 
 }
 
 void BrowserFileBridge::FetchFile(const char* url, const char* filename) {
+    EnsureWasmDispatchHelper();
     impl_fetch_file(url, filename);
 }
 

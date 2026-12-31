@@ -33,11 +33,6 @@ class AudioRecorder {
     void Stop();
 
     void PushAudio(std::span<const int16_t> samples);
-    void PushAudio(const int16_t* data, size_t numSamples) {
-        if (data != nullptr && numSamples > 0) {
-            PushAudio(std::span<const int16_t>(data, numSamples));
-        }
-    }
 
    private:
     void WorkerThread();

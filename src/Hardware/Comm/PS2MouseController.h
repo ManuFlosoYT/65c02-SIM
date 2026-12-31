@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdint>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/ISerializable.h"
 
 namespace Hardware {
@@ -20,8 +21,8 @@ enum class PS2LinkState : uint8_t {
 };
 
 struct PS2MouseController {
-    static constexpr uint8_t MAX_X = 99U;
-    static constexpr uint8_t MAX_Y = 74U;
+    static constexpr uint8_t MAX_X = VideoConstants::kVramWidth - 1U;
+    static constexpr uint8_t MAX_Y = VideoConstants::kVramHeight - 1U;
     static constexpr uint32_t INHIBIT_CYCLES = 100U;
 
     [[nodiscard]] static constexpr uint16_t EncodeFrame(uint8_t data) noexcept {
@@ -131,6 +132,15 @@ struct PS2MouseController {
         ReceiveFrame(EncodeFrame(data));
     }
 
+    [[nodiscard]] static constexpr int16_t DecodeDelta(uint8_t raw, uint8_t status, uint8_t signMask,
+                                                       uint8_t overflowMask) noexcept {
+        const bool negative = (status & signMask) != 0U;
+        if ((status & overflowMask) != 0U) {
+            return negative ? static_cast<int16_t>(-255) : static_cast<int16_t>(255);
+        }
+        return negative ? static_cast<int16_t>(static_cast<int16_t>(raw) - 256) : static_cast<int16_t>(raw);
+    }
+
     constexpr void ProcessPacketByte(uint8_t b) noexcept {
         if (packetIndex == 0U) {
             if ((b & 0x08U) == 0U) {
@@ -148,20 +158,10 @@ struct PS2MouseController {
         packet[2] = b;
         packetIndex = 0U;
 
-        uint8_t status = packet[0];
+        const uint8_t status = packet[0];
         buttons = static_cast<uint8_t>(status & 0x07U);
-        int16_t dx = ((status & 0x10U) != 0U)
-                         ? static_cast<int16_t>(static_cast<int16_t>(packet[1]) - 256)
-                         : static_cast<int16_t>(packet[1]);
-        if ((status & 0x40U) != 0U) {
-            dx = ((status & 0x10U) != 0U) ? -255 : 255;
-        }
-        int16_t dy = ((status & 0x20U) != 0U)
-                         ? static_cast<int16_t>(static_cast<int16_t>(packet[2]) - 256)
-                         : static_cast<int16_t>(packet[2]);
-        if ((status & 0x80U) != 0U) {
-            dy = ((status & 0x20U) != 0U) ? -255 : 255;
-        }
+        const int16_t dx = DecodeDelta(packet[1], status, 0x10U, 0x40U);
+        const int16_t dy = DecodeDelta(packet[2], status, 0x20U, 0x80U);
         posX = static_cast<uint8_t>(
             std::clamp<int16_t>(static_cast<int16_t>(posX) + dx, 0, static_cast<int16_t>(MAX_X)));
         posY = static_cast<uint8_t>(

@@ -35,10 +35,7 @@ void SaveFile(const FileDialogRequest& req, SavePathCallback onPathSelected);
 void OpenDirectory(const FileDialogRequest& req, DirectoryCallback onDirSelected);
 void DownloadBytes(std::string_view filename, std::span<const uint8_t> data);
 void FetchUrlFile(std::string_view url, std::string_view filename, OpenFileCallback onFetched);
-void ShowNotification(std::string_view message);
 void PollPendingDialogs();
 void ClearPendingCallbacks();
-
-[[nodiscard]] bool IsAnyDialogOpen() noexcept;
 
 }  // namespace Frontend::Platform

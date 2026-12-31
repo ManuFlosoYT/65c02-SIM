@@ -7,6 +7,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "Hardware/Core/HardwareConstants.h"
+
 namespace Hardware {
 
 template <typename T, size_t N>
@@ -14,11 +16,11 @@ class SPSCQueue {
     static_assert(N > 0, "SPSCQueue capacity N must be positive");
 
     // Separate producer, consumer, and buffer onto distinct cache lines to prevent false sharing.
-    alignas(64) std::atomic<size_t> tail{0};
+    alignas(kCacheLineSize) std::atomic<size_t> tail{0};
     size_t cachedHead{0};
-    alignas(64) std::atomic<size_t> head{0};
+    alignas(kCacheLineSize) std::atomic<size_t> head{0};
     size_t cachedTail{0};
-    alignas(64) std::array<T, N> buffer{};
+    alignas(kCacheLineSize) std::array<T, N> buffer{};
 
     [[nodiscard]] static constexpr size_t next_index(size_t idx) noexcept {
         if constexpr (std::has_single_bit(N)) {
@@ -28,10 +30,8 @@ class SPSCQueue {
         }
     }
 
-   public:
-    SPSCQueue() = default;
-
-    bool push(T&& item) noexcept(std::is_nothrow_move_assignable_v<T>) {
+    template <typename U>
+    bool pushImpl(U&& item) noexcept(std::is_nothrow_assignable_v<T&, U&&>) {
         const auto current_tail = tail.load(std::memory_order_relaxed);
         const auto next_tail = next_index(current_tail);
         if (next_tail == cachedHead) [[unlikely]] {
@@ -40,23 +40,20 @@ class SPSCQueue {
                 return false;
             }
         }
-        buffer[current_tail] = std::move(item);
+        buffer[current_tail] = std::forward<U>(item);
         tail.store(next_tail, std::memory_order_release);
         return true;
     }
 
+   public:
+    SPSCQueue() = default;
+
+    bool push(T&& item) noexcept(std::is_nothrow_move_assignable_v<T>) {
+        return pushImpl(std::move(item));
+    }
+
     bool push(const T& item) noexcept(std::is_nothrow_copy_assignable_v<T>) {
-        const auto current_tail = tail.load(std::memory_order_relaxed);
-        const auto next_tail = next_index(current_tail);
-        if (next_tail == cachedHead) [[unlikely]] {
-            cachedHead = head.load(std::memory_order_acquire);
-            if (next_tail == cachedHead) [[unlikely]] {
-                return false;
-            }
-        }
-        buffer[current_tail] = item;
-        tail.store(next_tail, std::memory_order_release);
-        return true;
+        return pushImpl(item);
     }
 
     bool pop(T& item) noexcept(std::is_nothrow_move_assignable_v<T>) {
@@ -94,7 +91,3 @@ class SPSCQueue {
 };
 
 }  // namespace Hardware
-
-namespace Core {
-using Hardware::SPSCQueue;
-}

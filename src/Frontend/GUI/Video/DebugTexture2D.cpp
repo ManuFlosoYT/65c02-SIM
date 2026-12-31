@@ -50,8 +50,10 @@ std::optional<uint16_t> ScreenPosToMemoryAddress(ImVec2 mousePos, ImVec2 imgMin,
     if (relX < 0.0F || relX >= 1.0F || relY < 0.0F || relY >= 1.0F) {
         return std::nullopt;
     }
-    const int px = std::clamp(static_cast<int>(relX * 256.0F), 0, 255);
-    const int py = std::clamp(static_cast<int>(relY * 256.0F), 0, 255);
+    const int px = std::clamp(static_cast<int>(relX * static_cast<float>(DebugTexture2D::kSize)),
+                              0, DebugTexture2D::kSize - 1);
+    const int py = std::clamp(static_cast<int>(relY * static_cast<float>(DebugTexture2D::kSize)),
+                              0, DebugTexture2D::kSize - 1);
     return static_cast<uint16_t>((py << 8) | px);
 }
 

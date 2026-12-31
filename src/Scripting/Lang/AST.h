@@ -71,7 +71,7 @@ struct UnaryExpr : public Expr {
 };
 
 struct LiteralExpr : public Expr {
-    std::variant<std::monostate, int64_t, std::string, bool> value;
+    std::variant<int64_t, std::string, bool> value;
     
     explicit LiteralExpr(int64_t v) : Expr(ExprKind::Literal), value(v) {}
     explicit LiteralExpr(std::string v) : Expr(ExprKind::Literal), value(std::move(v)) {}

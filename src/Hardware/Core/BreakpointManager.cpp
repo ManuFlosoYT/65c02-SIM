@@ -53,6 +53,16 @@ void BreakpointManager::ClearAll() {
     UpdateFastPath();
 }
 
+uint32_t BreakpointManager::RecordBreakpointHit(Breakpoint& entry) {
+    entry.hitCount++;
+    if (entry.hitOnce) {
+        entry.enabled = false;
+        UpdateFastPath();
+    }
+    watchpointTriggered.store(false, std::memory_order_release);
+    return entry.id;
+}
+
 uint32_t BreakpointManager::Evaluate(const CPU& cpu, const Bus& bus) {
     if (!hasAnyBreakpoints.load(std::memory_order_relaxed)) {
         return 0;
@@ -78,13 +88,7 @@ uint32_t BreakpointManager::Evaluate(const CPU& cpu, const Bus& bus) {
             if (entry.conditions.front().address != cpu.PC) {
                 continue;
             }
-            entry.hitCount++;
-            if (entry.hitOnce) {
-                entry.enabled = false;
-                UpdateFastPath();
-            }
-            watchpointTriggered.store(false, std::memory_order_release);
-            return entry.id;
+            return RecordBreakpointHit(entry);
         }
         for (const std::size_t idx : pcGatedComplexIndices) {
             auto& entry = breakpoints[idx];
@@ -92,13 +96,7 @@ uint32_t BreakpointManager::Evaluate(const CPU& cpu, const Bus& bus) {
                 continue;
             }
             if (conditionEvaluator.CheckBreakpoint(entry, cpu, bus, wpHit, wpAddr)) {
-                entry.hitCount++;
-                if (entry.hitOnce) {
-                    entry.enabled = false;
-                    UpdateFastPath();
-                }
-                watchpointTriggered.store(false, std::memory_order_release);
-                return entry.id;
+                return RecordBreakpointHit(entry);
             }
         }
     }
@@ -110,13 +108,7 @@ uint32_t BreakpointManager::Evaluate(const CPU& cpu, const Bus& bus) {
                 continue;
             }
             if (conditionEvaluator.CheckBreakpoint(entry, cpu, bus, wpHit, wpAddr)) {
-                entry.hitCount++;
-                if (entry.hitOnce) {
-                    entry.enabled = false;
-                    UpdateFastPath();
-                }
-                watchpointTriggered.store(false, std::memory_order_release);
-                return entry.id;
+                return RecordBreakpointHit(entry);
             }
         }
     }
@@ -128,13 +120,7 @@ uint32_t BreakpointManager::Evaluate(const CPU& cpu, const Bus& bus) {
                 continue;
             }
             if (conditionEvaluator.CheckBreakpoint(entry, cpu, bus, wpHit, wpAddr)) {
-                entry.hitCount++;
-                if (entry.hitOnce) {
-                    entry.enabled = false;
-                    UpdateFastPath();
-                }
-                watchpointTriggered.store(false, std::memory_order_release);
-                return entry.id;
+                return RecordBreakpointHit(entry);
             }
         }
     }
@@ -149,20 +135,16 @@ std::vector<Breakpoint> BreakpointManager::GetBreakpointsSnapshot() const {
 }
 
 void BreakpointManager::NotifyWrite(uint16_t address, uint8_t /*value*/) {
-    if ((watchpointWriteMask[address >> 6].load(std::memory_order_relaxed) & (1ULL << (address & 63U))) == 0) {
+    if ((watchpointWriteMask[MaskWordIndex(address)].load(std::memory_order_relaxed) & MaskBit(address)) == 0) {
         return;
     }
     watchpointAddress.store(address, std::memory_order_relaxed);
     watchpointTriggered.store(true, std::memory_order_release);
 }
 
-void BreakpointManager::ClearWatchpointHit() {
-    watchpointTriggered.store(false, std::memory_order_release);
-}
-
 void BreakpointManager::UpdateFastPath() {
-    std::array<uint64_t, 1024> nextPcMask{};
-    std::array<uint64_t, 1024> nextWatchMask{};
+    std::array<uint64_t, kMaskWords> nextPcMask{};
+    std::array<uint64_t, kMaskWords> nextWatchMask{};
     simplePCBreakpointIndices.clear();
     pcGatedComplexIndices.clear();
     watchpointGatedComplexIndices.clear();
@@ -183,7 +165,7 @@ void BreakpointManager::UpdateFastPath() {
 
         if (isSimplePCOnly) {
             const uint16_t addr = breakpointEntry.conditions.front().address;
-            nextPcMask[addr >> 6] |= (1ULL << (addr & 63U));
+            nextPcMask[MaskWordIndex(addr)] |= MaskBit(addr);
             simplePCBreakpointIndices.push_back(i);
             continue;
         }
@@ -193,11 +175,11 @@ void BreakpointManager::UpdateFastPath() {
         bool hasWP = false;
         for (const auto& cond : breakpointEntry.conditions) {
             if (cond.type == BreakpointType::PCAddress) {
-                nextPcMask[cond.address >> 6] |= (1ULL << (cond.address & 63U));
+                nextPcMask[MaskWordIndex(cond.address)] |= MaskBit(cond.address);
                 hasPC = true;
             }
             if (cond.type == BreakpointType::MemoryWatchpoint) {
-                nextWatchMask[cond.address >> 6] |= (1ULL << (cond.address & 63U));
+                nextWatchMask[MaskWordIndex(cond.address)] |= MaskBit(cond.address);
                 watchpoints = true;
                 hasWP = true;
             }
@@ -212,7 +194,7 @@ void BreakpointManager::UpdateFastPath() {
         }
     }
     // Publish bitmasks word-by-word to avoid a transient zeroed blanking window
-    for (std::size_t i = 0; i < 1024; ++i) {
+    for (std::size_t i = 0; i < kMaskWords; ++i) {
         pcBreakpointMask[i].store(nextPcMask[i], std::memory_order_release);
         watchpointWriteMask[i].store(nextWatchMask[i], std::memory_order_release);
     }

@@ -6,6 +6,7 @@
 #include "Frontend/Control/SymbolLoaderService.h"
 #include "Hardware/Core/CartridgeLoader.h"
 #include "Hardware/Core/Console.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace Control {
 
@@ -31,7 +32,7 @@ void ApplyCartridgeConfig(Backend::IEmulatorBackend& backend,
     backend.SetCartridge(cart);
 
     emulation.gpuEnabled = cart.config.gpuEnabled.value_or(false);
-    emulation.instructionsPerFrame = cart.config.targetIPS.value_or(1000000);
+    emulation.instructionsPerFrame = cart.config.targetIPS.value_or(Hardware::kDefaultCpuClockHz);
     emulation.cycleAccurate = cart.config.cycleAccurate.value_or(true);
     emulation.sdEnabled = cart.config.sdEnabled.value_or(false);
     emulation.espEnabled = cart.config.espEnabled.value_or(false);

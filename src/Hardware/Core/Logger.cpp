@@ -54,10 +54,6 @@ void Logger::SetLevel(LogLevel level) noexcept {
     m_level.store(level, std::memory_order_relaxed);
 }
 
-LogLevel Logger::GetLevel() const noexcept {
-    return m_level.load(std::memory_order_relaxed);
-}
-
 void Logger::SetMode(LogMode mode) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_mode.store(mode, std::memory_order_relaxed);

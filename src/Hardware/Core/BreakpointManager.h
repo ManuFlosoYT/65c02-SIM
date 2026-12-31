@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Hardware/Core/BreakpointConditionEvaluator.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace Hardware {
 
@@ -36,7 +37,6 @@ class BreakpointManager {
     [[nodiscard]] std::vector<Breakpoint> GetBreakpointsSnapshot() const;
 
     void NotifyWrite(uint16_t address, uint8_t value);
-    void ClearWatchpointHit();
 
     [[nodiscard]] bool HasAnyBreakpointsFast() const noexcept { return hasAnyBreakpoints.load(std::memory_order_relaxed); }
     [[nodiscard]] bool HasComplexBreakpoints() const noexcept { return hasComplexBreakpoints.load(std::memory_order_relaxed); }
@@ -45,7 +45,7 @@ class BreakpointManager {
         return watchpointTriggered.load(std::memory_order_relaxed);
     }
     [[nodiscard]] bool IsPCBreakpoint(uint16_t address) const noexcept {
-        return (pcBreakpointMask[address >> 6].load(std::memory_order_relaxed) & (1ULL << (address & 63U))) != 0;
+        return (pcBreakpointMask[MaskWordIndex(address)].load(std::memory_order_relaxed) & MaskBit(address)) != 0;
     }
     [[nodiscard]] bool NeedsEvaluate(uint16_t pc) const noexcept {
         return hasAnyBreakpoints.load(std::memory_order_relaxed) &&
@@ -58,23 +58,32 @@ class BreakpointManager {
         return BreakpointConditionEvaluator::ValidateExpression(expr, outError);
     }
 
-    [[nodiscard]] const BreakpointConditionEvaluator& GetConditionEvaluator() const { return conditionEvaluator; }
-
    private:
+    static constexpr size_t kMaskWords = kBusSize / 64U;
+
+    [[nodiscard]] static constexpr size_t MaskWordIndex(uint16_t address) noexcept {
+        return static_cast<size_t>(address) >> 6U;
+    }
+
+    [[nodiscard]] static constexpr uint64_t MaskBit(uint16_t address) noexcept {
+        return 1ULL << (address & 63U);
+    }
+
+    uint32_t RecordBreakpointHit(Breakpoint& entry);
     void UpdateFastPath();
 
     // Hot read-mostly state isolated from bpMutex and mutated vectors
-    alignas(64) std::atomic<bool> hasAnyBreakpoints{false};
+    alignas(kCacheLineSize) std::atomic<bool> hasAnyBreakpoints{false};
     std::atomic<bool> hasComplexBreakpoints{false};
     std::atomic<bool> hasAlwaysComplex{false};
     std::atomic<bool> hasWatchpoints{false};
     std::atomic<bool> watchpointTriggered{false};
     std::atomic<uint16_t> watchpointAddress{0};
     std::atomic<uint64_t> version{0};
-    std::array<std::atomic<uint64_t>, 1024> pcBreakpointMask{};
-    std::array<std::atomic<uint64_t>, 1024> watchpointWriteMask{};
+    std::array<std::atomic<uint64_t>, kMaskWords> pcBreakpointMask{};
+    std::array<std::atomic<uint64_t>, kMaskWords> watchpointWriteMask{};
 
-    alignas(64) mutable std::mutex bpMutex;
+    alignas(kCacheLineSize) mutable std::mutex bpMutex;
     std::vector<Breakpoint> breakpoints;
     std::vector<std::size_t> simplePCBreakpointIndices;
     std::vector<std::size_t> pcGatedComplexIndices;

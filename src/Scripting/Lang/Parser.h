@@ -47,6 +47,8 @@ private:
     std::unique_ptr<Expr> finishCall(std::unique_ptr<Expr> callee);
     std::unique_ptr<Expr> primary();
 
+    template <typename NextFn>
+    std::unique_ptr<Expr> parseLeftAssociativeBinary(std::initializer_list<TokenType> types, NextFn next);
     bool match(std::initializer_list<TokenType> types);
     [[nodiscard]] bool check(TokenType type) const;
     const Token& advance();

@@ -1,7 +1,6 @@
 #include "Frontend/Control/ConfigManager.h"
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -12,33 +11,15 @@
 #include "Frontend/Control/ConfigWatcher.h"
 #include "Frontend/Control/EmulationState.h"
 #include "Frontend/Platform/PlatformUtils.h"
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/Core/Logger.h"
 
 namespace Control {
 
 namespace {
 
-std::string_view Trim(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
-        s.remove_prefix(1);
-    }
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
-        s.remove_suffix(1);
-    }
-    return s;
-}
-
-std::string ToLower(std::string_view s) {
-    std::string res;
-    res.reserve(s.size());
-    for (char c : s) {
-        res.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    }
-    return res;
-}
-
 bool ParseBool(std::string_view s, bool defaultVal) {
-    const auto low = ToLower(Trim(s));
+    const auto low = Hardware::ByteUtils::ToLowerAscii(Hardware::ByteUtils::TrimAscii(s));
     if (low == "true" || low == "1" || low == "on" || low == "yes") {
         return true;
     }
@@ -50,7 +31,7 @@ bool ParseBool(std::string_view s, bool defaultVal) {
 
 float ParseFloat(std::string_view s, float defaultVal) {
     try {
-        std::string str(Trim(s));
+        std::string str(Hardware::ByteUtils::TrimAscii(s));
         if (str.empty()) {
             return defaultVal;
         }
@@ -62,7 +43,7 @@ float ParseFloat(std::string_view s, float defaultVal) {
 }
 
 CRTMonitorType ParseMonitorType(std::string_view s, CRTMonitorType defaultVal) {
-    const auto low = ToLower(Trim(s));
+    const auto low = Hardware::ByteUtils::ToLowerAscii(Hardware::ByteUtils::TrimAscii(s));
     if (low == "rgb" || low == "0") {
         return CRTMonitorType::RGB;
     }
@@ -171,13 +152,13 @@ bool ConfigManager::Load(EmulationState& emulation, CRTParams& crt) {
     std::string currentSection;
 
     while (std::getline(ifs, line)) {
-        const auto trimmed = Trim(line);
+        const auto trimmed = Hardware::ByteUtils::TrimAscii(line);
         if (trimmed.empty() || trimmed.starts_with('#') || trimmed.starts_with(';')) {
             continue;
         }
 
         if (trimmed.starts_with('[') && trimmed.ends_with(']')) {
-            currentSection = ToLower(Trim(trimmed.substr(1, trimmed.size() - 2)));
+            currentSection = Hardware::ByteUtils::ToLowerAscii(Hardware::ByteUtils::TrimAscii(trimmed.substr(1, trimmed.size() - 2)));
             continue;
         }
 
@@ -186,8 +167,8 @@ bool ConfigManager::Load(EmulationState& emulation, CRTParams& crt) {
             continue;
         }
 
-        const auto key = ToLower(Trim(trimmed.substr(0, eqPos)));
-        const auto val = Trim(trimmed.substr(eqPos + 1));
+        const auto key = Hardware::ByteUtils::ToLowerAscii(Hardware::ByteUtils::TrimAscii(trimmed.substr(0, eqPos)));
+        const auto val = Hardware::ByteUtils::TrimAscii(trimmed.substr(eqPos + 1));
 
         if (currentSection == "emulation") {
             if (key == "cycle_accurate") {

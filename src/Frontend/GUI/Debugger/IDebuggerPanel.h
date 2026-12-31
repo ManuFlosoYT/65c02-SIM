@@ -24,7 +24,6 @@ public:
     [[nodiscard]] virtual const char* Title() const noexcept = 0;
     [[nodiscard]] virtual TelemetryRequirements Telemetry() const noexcept { return {}; }
     virtual void OnBackendChanged(Backend::IEmulatorBackend* backend) {}
-    virtual void Reset() {}
     virtual void Draw(DebuggerContext& ctx) = 0;
 };
 

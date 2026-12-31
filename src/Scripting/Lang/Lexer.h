@@ -8,7 +8,7 @@
 
 namespace System::Hardware::Scripting::Lang {
 
-static inline bool ParseIntegerLiteral(std::string_view str, int base, int64_t& outVal) {
+inline bool ParseIntegerLiteral(std::string_view str, int base, int64_t& outVal) {
     if (str.empty()) {
         return false;
     }
@@ -19,10 +19,6 @@ static inline bool ParseIntegerLiteral(std::string_view str, int base, int64_t& 
 class Lexer {
 public:
     explicit Lexer(std::string_view source);
-
-    static inline bool ParseIntegerLiteral(std::string_view str, int base, int64_t& outVal) {
-        return Lang::ParseIntegerLiteral(str, base, outVal);
-    }
 
     std::vector<Token> scanTokens();
 

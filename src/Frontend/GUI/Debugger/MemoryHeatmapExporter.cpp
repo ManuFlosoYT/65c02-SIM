@@ -18,13 +18,17 @@ namespace GUI {
 
 namespace {
 
-bool SavePixelsAsBmpFile(std::span<const uint32_t> pixels, const std::string& path) {
-    SDL_Surface* surface = SDL_CreateSurfaceFrom(
+SDL_Surface* CreateRgbaSurface(std::span<const uint32_t> pixels) {
+    return SDL_CreateSurfaceFrom(
         DebugTexture2D::kSize,
         DebugTexture2D::kSize,
         SDL_PIXELFORMAT_RGBA32,
         const_cast<uint32_t*>(pixels.data()),
         DebugTexture2D::kSize * static_cast<int>(sizeof(uint32_t)));
+}
+
+bool SavePixelsAsBmpFile(std::span<const uint32_t> pixels, const std::string& path) {
+    SDL_Surface* surface = CreateRgbaSurface(pixels);
     if (surface == nullptr) {
         return false;
     }
@@ -34,12 +38,7 @@ bool SavePixelsAsBmpFile(std::span<const uint32_t> pixels, const std::string& pa
 }
 
 std::vector<uint8_t> EncodePixelsAsBmpBytes(std::span<const uint32_t> pixels) {
-    SDL_Surface* surface = SDL_CreateSurfaceFrom(
-        DebugTexture2D::kSize,
-        DebugTexture2D::kSize,
-        SDL_PIXELFORMAT_RGBA32,
-        const_cast<uint32_t*>(pixels.data()),
-        DebugTexture2D::kSize * static_cast<int>(sizeof(uint32_t)));
+    SDL_Surface* surface = CreateRgbaSurface(pixels);
     if (surface == nullptr) {
         return {};
     }

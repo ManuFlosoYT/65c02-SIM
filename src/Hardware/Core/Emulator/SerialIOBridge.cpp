@@ -4,7 +4,9 @@
 
 #include "Hardware/Comm/ACIA.h"
 #include "Hardware/Comm/ESP8266/ESP8266.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/ISerializable.h"
+#include "Hardware/Core/MemoryMap.h"
 
 namespace Core {
 
@@ -106,7 +108,7 @@ void SerialIOBridge::ProcessSerialInput(Hardware::ACIA& acia, int targetIps, std
         }
         int ips = targetIps;
         if (ips <= 0) {
-            ips = 1000000;
+            ips = Hardware::kDefaultCpuClockHz;
         }
         int frameBits = acia.GetFrameBits();
         if (frameBits <= 0) {
@@ -131,7 +133,7 @@ void SerialIOBridge::ForwardOutputIfBridged(char c, Hardware::ESP8266& esp8266) 
     }
     esp8266.RecordTraffic(Hardware::TrafficDirection::TX, Hardware::TrafficChannel::ATCommand, -1,
                           "ACIA -> ESP8266", std::string_view(&c, 1));
-    esp8266.Write(0x5004, static_cast<uint8_t>(c));
+    esp8266.Write(Hardware::DefaultMap::ESP_START, static_cast<uint8_t>(c));
 }
 
 void SerialIOBridge::SerializeBuffer(std::ostream& out) const {

@@ -1,5 +1,6 @@
 #include <SDL3/SDL_main.h>
 
+#include <array>
 #include <iostream>
 #include <span>
 #include <string_view>
@@ -7,6 +8,7 @@
 #include "Frontend/CliArgsParser.h"
 #include "Frontend/Control/EmulationState.h"
 #include "Frontend/FrontendApplication.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/HeadlessRunner.h"
 #include "Frontend/Platform/PlatformUtils.h"
 #include "Frontend/PlatformBootstrap.h"
@@ -20,18 +22,15 @@ void ConfigureLogger(const Frontend::Args& args) {
     if (!args.logFile.empty()) {
         Core::Logger::Instance().SetFileSink(args.logFile);
     }
-    if (args.logLevel == "trace") {
-        Core::Logger::Instance().SetLevel(Core::LogLevel::Trace);
-    } else if (args.logLevel == "debug") {
-        Core::Logger::Instance().SetLevel(Core::LogLevel::Debug);
-    } else if (args.logLevel == "info") {
-        Core::Logger::Instance().SetLevel(Core::LogLevel::Info);
-    } else if (args.logLevel == "warn") {
-        Core::Logger::Instance().SetLevel(Core::LogLevel::Warn);
-    } else if (args.logLevel == "error") {
-        Core::Logger::Instance().SetLevel(Core::LogLevel::Error);
-    } else if (args.logLevel == "off") {
-        Core::Logger::Instance().SetLevel(Core::LogLevel::Off);
+    static constexpr std::array<Core::LogLevel, 6> kLevels = {
+        Core::LogLevel::Trace, Core::LogLevel::Debug, Core::LogLevel::Info,
+        Core::LogLevel::Warn, Core::LogLevel::Error, Core::LogLevel::Off,
+    };
+    for (std::size_t i = 0; i < Frontend::kLogLevelNames.size(); ++i) {
+        if (args.logLevel == Frontend::kLogLevelNames[i]) {
+            Core::Logger::Instance().SetLevel(kLevels[i]);
+            break;
+        }
     }
 }
 

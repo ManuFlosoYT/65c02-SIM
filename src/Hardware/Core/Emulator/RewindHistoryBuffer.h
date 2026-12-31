@@ -44,12 +44,12 @@ public:
     void SetEnabled(bool enabled);
     [[nodiscard]] bool IsEnabled() const noexcept { return rewindSnapshotsEnabled.load(std::memory_order_relaxed); }
 
-    void SetInterval(int n) noexcept;
-    [[nodiscard]] int GetInterval() const noexcept { return rewindInterval.load(std::memory_order_relaxed); }
-
     bool ShouldCaptureOnSlice() noexcept;
 
 private:
+    void PushStateImpl(std::string& currentStateStr, uint64_t currentCycles, uint64_t currentInstructions,
+                       bool skipIfUnchanged);
+    void ClearLocked(bool releaseCapacity);
     void PushDeltaLocked(SnapshotDelta&& delta, std::string& currentStateStr, std::string& prevState,
                          uint64_t currentCycles, uint64_t currentInstructions);
 

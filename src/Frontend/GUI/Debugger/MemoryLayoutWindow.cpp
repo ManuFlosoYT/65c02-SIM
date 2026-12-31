@@ -10,8 +10,10 @@
 
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/Debugger/MemoryDataFormatter.h"
 #include "Frontend/GUI/Debugger/MemoryLayoutController.h"
 #include "Frontend/GUI/Debugger/MemoryMapRasterizer.h"
+#include "Frontend/GUI/PopupManager.h"
 #include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 
@@ -29,14 +31,13 @@ void DrawMemoryLayoutTooltip(std::span<const Hardware::DeviceRegistration> devic
     if (ImGui::BeginItemTooltip()) {
         ImGui::TextUnformatted(std::format("Address: 0x{:04X}", addr).c_str());
 
-        for (const auto& reg : devices) {
-            if (reg.enabled && !reg.isVirtual && reg.device != nullptr &&
-                addr >= reg.startAddress && addr <= reg.endAddress) {
+        ForEachActiveBusDevice(devices, [addr](const Hardware::DeviceRegistration& reg) {
+            if (addr >= reg.startAddress && addr <= reg.endAddress) {
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::GetDeviceColor(reg.device->GetName()));
                 ImGui::Text("- %s", reg.device->GetName().c_str());
                 ImGui::PopStyleColor();
             }
-        }
+        });
         ImGui::EndTooltip();
     }
 }
@@ -49,10 +50,6 @@ void MemoryLayoutPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/)
     layoutDirty_ = true;
     collisionError_.clear();
     showCollisionError_ = false;
-}
-
-void MemoryLayoutPanel::Reset() {
-    OnBackendChanged(nullptr);
 }
 
 void MemoryLayoutPanel::RebuildTexture() {
@@ -222,10 +219,9 @@ void MemoryLayoutPanel::Draw(DebuggerContext& ctx) {
         showCollisionError_ = false;
     }
 
-    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5F, 0.5F));
-    if (ImGui::BeginPopupModal("Collision Error", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.0F, 0.0F, 1.0F));
+    PopupManager::DrawCenteredModal("Collision Error",
+                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove, [this]() {
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::Error);
         ImGui::TextUnformatted("Hardware Configuration Error:");
         ImGui::PopStyleColor();
         ImGui::PushTextWrapPos(0.0F);
@@ -235,8 +231,7 @@ void MemoryLayoutPanel::Draw(DebuggerContext& ctx) {
         if (ImGui::Button("OK", ImVec2(120, 0))) {
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
-    }
+    });
 
     ImGui::Columns(1);
 }

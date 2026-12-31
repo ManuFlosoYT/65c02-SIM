@@ -12,14 +12,18 @@ ATHandler::ATHandler(IESPModemSink* espPtr)
     Reset();
 }
 
-void ATHandler::Reset() {
-    currentState = ATState::Idle;
-    commandBuffer.clear();
+void ATHandler::TrimCipsendBufferIfOversized() {
     if (cipsendBuffer.capacity() > kCipsendShrinkThreshold) {
         std::string().swap(cipsendBuffer);
     } else {
         cipsendBuffer.clear();
     }
+}
+
+void ATHandler::Reset() {
+    currentState = ATState::Idle;
+    commandBuffer.clear();
+    TrimCipsendBufferIfOversized();
     cipsendLinkId = 0;
     cipsendLength = 0;
     cipsendReceived = 0;
@@ -30,37 +34,11 @@ void ATHandler::Reset() {
 
 void ATHandler::SetNetworkLoop(NetworkLoop* loop) { networkLoop = loop; }
 
-NetworkLoop* ATHandler::GetNetworkLoop() const { return networkLoop; }
-
-void ATHandler::SetMuxEnabled(bool enabled) { muxEnabled.store(enabled, std::memory_order_relaxed); }
-
 CWMode ATHandler::GetCWMode() const { return wifiState.cwMode; }
-
-void ATHandler::SetCWMode(CWMode mode) { wifiState.cwMode = mode; }
 
 bool ATHandler::IsWifiConnected() const { return wifiState.wifiConnected; }
 
-void ATHandler::SetWifiConnected(bool connected) { wifiState.wifiConnected = connected; }
-
 const std::string& ATHandler::GetConnectedSSID() const { return wifiState.connectedSSID; }
-
-void ATHandler::SetConnectedSSID(const std::string& ssid) { wifiState.connectedSSID = ssid; }
-
-bool ATHandler::IsEchoEnabled() const { return echoEnabled; }
-
-void ATHandler::SetEchoEnabled(bool enabled) { echoEnabled = enabled; }
-
-ATState ATHandler::GetState() const { return currentState; }
-
-void ATHandler::SetState(ATState state) { currentState = state; }
-
-const std::string& ATHandler::GetCommandBuffer() const { return commandBuffer; }
-
-void ATHandler::SetCommandBuffer(const std::string& buf) { commandBuffer = buf; }
-
-void ATHandler::SetResponseCallback(std::function<void(const std::string&)> cb) {
-    responseCallback = std::move(cb);
-}
 
 void ATHandler::SetResetCallback(std::function<void()> cb) {
     resetCallback = std::move(cb);
@@ -73,9 +51,6 @@ void ATHandler::EnqueueResponse(std::string_view response) {
         esp->EnqueueResponse(response);
     } else {
         lastResponse.assign(response);
-        if (responseCallback) {
-            responseCallback(lastResponse);
-        }
     }
 }
 
@@ -120,11 +95,7 @@ void ATHandler::HandleWrite(Byte data) {
             }
             EnqueueResponse("\r\nSEND OK\r\n");
             currentState = ATState::Idle;
-            if (cipsendBuffer.capacity() > kCipsendShrinkThreshold) {
-                std::string().swap(cipsendBuffer);
-            } else {
-                cipsendBuffer.clear();
-            }
+            TrimCipsendBufferIfOversized();
         }
     } else {
         if (data == '\n') {
@@ -256,7 +227,7 @@ void ATHandler::HandleCWJAP(std::string_view cmd) {
 }
 
 void ATHandler::HandleCWLAP() {
-    EnqueueResponse("\r\n+CWLAP:(3,\"Simulator_AP\",-40,\"00:11:22:33:44:55\",1)\r\nOK\r\n");
+    EnqueueResponse("\r\n+CWLAP:(3,\"Simulator_AP\",-40,\"" + std::string(kDefaultStaMac) + "\",1)\r\nOK\r\n");
 }
 
 void ATHandler::HandleCWQAP() {
@@ -271,8 +242,8 @@ void ATHandler::HandleCIFSR() {
         return;
     }
 
-    std::string localIp = networkLoop ? networkLoop->GetLocalIP() : "127.0.0.1";
-    EnqueueResponse("\r\n+CIFSR:STAIP,\"" + localIp + "\"\r\n+CIFSR:STAMAC,\"00:11:22:33:44:55\"\r\nOK\r\n");
+    std::string localIp = networkLoop ? networkLoop->GetLocalIP() : std::string(kDefaultLocalIp);
+    EnqueueResponse("\r\n+CIFSR:STAIP,\"" + localIp + "\"\r\n+CIFSR:STAMAC,\"" + std::string(kDefaultStaMac) + "\"\r\nOK\r\n");
 }
 
 void ATHandler::HandleCIPSTART(std::string_view cmd) {
@@ -288,21 +259,15 @@ void ATHandler::HandleCIPSTART(std::string_view cmd) {
     int linkId = -1;
     if (muxEnabled.load(std::memory_order_relaxed)) {
         linkId = ParseIntParam(params, ppos);
-        if (ppos < params.size() && params[ppos] == ',') {
-            ppos++;
-        }
+        ATCommandParser::SkipComma(params, ppos);
     } else {
         linkId = 0;
     }
 
     std::string_view type = ParseQuotedParam(params, ppos);
-    if (ppos < params.size() && params[ppos] == ',') {
-        ppos++;
-    }
+    ATCommandParser::SkipComma(params, ppos);
     std::string_view host = ParseQuotedParam(params, ppos);
-    if (ppos < params.size() && params[ppos] == ',') {
-        ppos++;
-    }
+    ATCommandParser::SkipComma(params, ppos);
     int port = ParseIntParam(params, ppos);
 
     if (linkId < 0 || linkId >= kMaxConnections) {
@@ -358,9 +323,7 @@ void ATHandler::HandleCIPSEND(std::string_view cmd) {
 
     if (muxEnabled.load(std::memory_order_relaxed)) {
         cipsendLinkId = ParseIntParam(params, ppos);
-        if (ppos < params.size() && params[ppos] == ',') {
-            ppos++;
-        }
+        ATCommandParser::SkipComma(params, ppos);
         cipsendLength = ParseIntParam(params, ppos);
     } else {
         cipsendLinkId = 0;
@@ -405,7 +368,7 @@ void ATHandler::HandleCIPCLOSE(std::string_view cmd) {
         EnqueueResponse("\r\nERROR\r\n");
         return;
     }
-    if (linkId == 5) {
+    if (linkId == kCloseAllLinksSentinel) {
         if (networkLoop) {
             networkLoop->DisconnectAll();
         }
@@ -468,10 +431,10 @@ void ATHandler::HandleCIPSERVER(std::string_view cmd) {
 
     size_t start = pos + 1;
     int mode = ParseIntParam(cmd, start);
-    int port = 333;
+    int port = kDefaultServerPort;
 
     if (start < cmd.size() && cmd[start] == ',') {
-        start++;
+        ATCommandParser::SkipComma(cmd, start);
         port = ParseIntParam(cmd, start);
     }
 
@@ -518,13 +481,9 @@ void ATHandler::HandleHTTPCLIENT(std::string_view cmd) {
     }
     size_t ppos = eqPos + 1;
     int opt = ParseIntParam(cmd, ppos);
-    if (ppos < cmd.size() && cmd[ppos] == ',') {
-        ppos++;
-    }
+    ATCommandParser::SkipComma(cmd, ppos);
     int contentType = ParseIntParam(cmd, ppos);
-    if (ppos < cmd.size() && cmd[ppos] == ',') {
-        ppos++;
-    }
+    ATCommandParser::SkipComma(cmd, ppos);
     std::string_view url = ParseQuotedParam(cmd, ppos);
     if (url.empty()) {
         EnqueueResponse("\r\nERROR\r\n");
@@ -532,25 +491,23 @@ void ATHandler::HandleHTTPCLIENT(std::string_view cmd) {
     }
     std::string_view host;
     if (ppos < cmd.size() && cmd[ppos] == ',') {
-        ppos++;
+        ATCommandParser::SkipComma(cmd, ppos);
         host = ParseQuotedParam(cmd, ppos);
     }
     std::string_view path;
     if (ppos < cmd.size() && cmd[ppos] == ',') {
-        ppos++;
+        ATCommandParser::SkipComma(cmd, ppos);
         path = ParseQuotedParam(cmd, ppos);
     }
-    int dataType = 0;
     if (ppos < cmd.size() && cmd[ppos] == ',') {
-        ppos++;
-        dataType = ParseIntParam(cmd, ppos);
+        ATCommandParser::SkipComma(cmd, ppos);
+        (void)ParseIntParam(cmd, ppos);
     }
     std::string_view postData;
     if (ppos < cmd.size() && cmd[ppos] == ',') {
-        ppos++;
+        ATCommandParser::SkipComma(cmd, ppos);
         postData = ParseQuotedParam(cmd, ppos);
     }
-    (void)dataType;
 
     if (networkLoop) {
         networkLoop->StartHttpClientRequest(opt, contentType, url, host, path, postData);

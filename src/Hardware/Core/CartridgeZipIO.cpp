@@ -102,30 +102,15 @@ bool CartridgeZipIO::LoadFromMemory(std::span<const uint8_t> data, Cartridge& ou
     return success;
 }
 
-bool CartridgeZipIO::LoadFromMemory(const uint8_t* data, size_t size, Cartridge& outCartridge, std::string& errorMsg) {
-    return LoadFromMemory(std::span<const uint8_t>(data, size), outCartridge, errorMsg);
-}
-
 bool CartridgeZipIO::LoadInternal(void* zip_archive_ptr, Cartridge& outCartridge, std::string& errorMsg) {
     auto* zip_archive = static_cast<mz_zip_archive*>(zip_archive_ptr);
 
-    mz_uint32 manifestIndex = 0;
-    if (mz_zip_reader_locate_file_v2(zip_archive, "manifest.json", nullptr, 0, &manifestIndex) == MZ_FALSE) {
+    std::vector<uint8_t> manifestBytes;
+    if (!ExtractEntryToVector(zip_archive, "manifest.json", manifestBytes)) {
         errorMsg = "Cartridge is missing manifest.json";
         return false;
     }
-    mz_zip_archive_file_stat manifestStat{};
-    if (mz_zip_reader_file_stat(zip_archive, manifestIndex, &manifestStat) == MZ_FALSE) {
-        errorMsg = "Cartridge is missing manifest.json";
-        return false;
-    }
-    std::string manifestStr(static_cast<size_t>(manifestStat.m_uncomp_size), '\0');
-    if (!manifestStr.empty() &&
-        mz_zip_reader_extract_to_mem(zip_archive, manifestIndex, manifestStr.data(), manifestStr.size(), 0) ==
-            MZ_FALSE) {
-        errorMsg = "Failed to extract manifest.json";
-        return false;
-    }
+    const std::string manifestStr(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
 
     try {
         auto manifestJson = nlohmann::json::parse(manifestStr);
@@ -263,6 +248,28 @@ bool CartridgeZipIO::SaveSDToZip(const Cartridge& cart) {
         return false;
     }
 
+    struct ZipCleanupGuard {
+        mz_zip_archive* src;
+        mz_zip_archive* dst;
+        const std::filesystem::path* tempPath;
+        bool active = true;
+        ~ZipCleanupGuard() {
+            if (!active) {
+                return;
+            }
+            if (src != nullptr) {
+                mz_zip_reader_end(src);
+            }
+            if (dst != nullptr) {
+                mz_zip_writer_end(dst);
+            }
+            if (tempPath != nullptr) {
+                std::error_code ec;
+                std::filesystem::remove(*tempPath, ec);
+            }
+        }
+    } guard{&src_archive, &dst_archive, &tempZipPath};
+
     bool sdUpdated = false;
     mz_uint numFiles = mz_zip_reader_get_num_files(&src_archive);
     for (mz_uint i = 0; i < numFiles; i++) {
@@ -274,17 +281,11 @@ bool CartridgeZipIO::SaveSDToZip(const Cartridge& cart) {
         if (strcmp(file_stat.m_filename, "sdcard.img") == 0) {
             if (mz_zip_writer_add_file(&dst_archive, "sdcard.img", cart.sdCardPath.c_str(), nullptr, 0,
                                        MZ_BEST_COMPRESSION) == MZ_FALSE) {
-                mz_zip_reader_end(&src_archive);
-                mz_zip_writer_end(&dst_archive);
-                std::filesystem::remove(tempZip);
                 return false;
             }
             sdUpdated = true;
         } else {
             if (mz_zip_writer_add_from_zip_reader(&dst_archive, &src_archive, i) == MZ_FALSE) {
-                mz_zip_reader_end(&src_archive);
-                mz_zip_writer_end(&dst_archive);
-                std::filesystem::remove(tempZip);
                 return false;
             }
         }
@@ -293,20 +294,18 @@ bool CartridgeZipIO::SaveSDToZip(const Cartridge& cart) {
     if (!sdUpdated) {
         if (mz_zip_writer_add_file(&dst_archive, "sdcard.img", cart.sdCardPath.c_str(), nullptr, 0,
                                    MZ_BEST_COMPRESSION) == MZ_FALSE) {
-            mz_zip_reader_end(&src_archive);
-            mz_zip_writer_end(&dst_archive);
-            std::filesystem::remove(tempZip);
             return false;
         }
     }
 
     mz_zip_reader_end(&src_archive);
+    guard.src = nullptr;
     if (mz_zip_writer_finalize_archive(&dst_archive) == MZ_FALSE) {
-        mz_zip_writer_end(&dst_archive);
-        std::filesystem::remove(tempZipPath);
         return false;
     }
     mz_zip_writer_end(&dst_archive);
+    guard.dst = nullptr;
+    guard.active = false;
 
     return ReplaceFileWithBackup(sourceZipPath, tempZipPath);
 }

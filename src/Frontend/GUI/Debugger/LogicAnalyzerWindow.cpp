@@ -14,6 +14,9 @@
 
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/Debugger/MemoryDataFormatter.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
+#include "Frontend/GUI/Style/Style.h"
 
 namespace GUI {
 
@@ -43,22 +46,14 @@ std::string FormatTime(double seconds) {
 }
 
 std::string FormatFreq(double hz) {
-    if (hz >= 1e6) {
-        return std::format("{:.2f} MHz", hz / 1e6);
-    }
-    if (hz >= 1e3) {
-        return std::format("{:.2f} kHz", hz / 1e3);
-    }
-    return std::format("{:.1f} Hz", hz);
+    std::array<char, 32> buf{};
+    return std::string(FormatFrequencyHz(hz, buf));
 }
 
 BusDeviceRanges QueryBusDeviceRanges(const Hardware::Bus& bus) {
     BusDeviceRanges ranges;
-    for (const auto& reg : bus.GetRegisteredDevices()) {
-        if (!reg.enabled || reg.isVirtual || reg.device == nullptr) {
-            continue;
-        }
-        const std::string name = reg.device->GetName();
+    ForEachActiveBusDevice(bus.GetRegisteredDevices(), [&ranges](const Hardware::DeviceRegistration& reg) {
+        const std::string_view name = reg.device->GetName();
         if (name == "VIA") {
             ranges.viaStart = reg.startAddress;
             ranges.viaEnd = reg.endAddress;
@@ -66,7 +61,7 @@ BusDeviceRanges QueryBusDeviceRanges(const Hardware::Bus& bus) {
             ranges.aciaStart = reg.startAddress;
             ranges.aciaEnd = reg.endAddress;
         }
-    }
+    });
     return ranges;
 }
 
@@ -276,7 +271,7 @@ void DrawSampleTooltip(const Hardware::LogicSample& sHover, int cycleOffset) {
     if (!ImGui::BeginTooltip()) {
         return;
     }
-    ImGui::TextColored(ImVec4(0.22F, 0.74F, 0.97F, 1.0F),
+    ImGui::TextColored(Theme::AccentPrimary,
                        "Cycle: #%llu (+%d in view)",
                        static_cast<unsigned long long>(sHover.cycle),
                        cycleOffset);
@@ -308,11 +303,6 @@ void LogicAnalyzerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/
     lastScrollOffset_ = -1;
     lastVisibleCycles_ = -1;
     sampleScratch_.clear();
-}
-
-void LogicAnalyzerPanel::Reset() {
-    OnBackendChanged(nullptr);
-    pinoutViewer_.Reset();
 }
 
 std::span<const Hardware::LogicSample> LogicAnalyzerPanel::ComputeVisibleSamples(size_t copied) const noexcept {
@@ -431,7 +421,7 @@ void LogicAnalyzerPanel::DrawTopBar(DebuggerContext& ctx,
 
         ImGui::TextColored(ImVec4(0.98F, 0.80F, 0.08F, 1.0F), "A:#%llu", static_cast<unsigned long long>(sA.cycle));
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.22F, 0.74F, 0.97F, 1.0F), "B:#%llu", static_cast<unsigned long long>(sB.cycle));
+        ImGui::TextColored(Theme::AccentPrimary, "B:#%llu", static_cast<unsigned long long>(sB.cycle));
         ImGui::SameLine();
         ImGui::Text("Δ: %lld cyc (%s, %s)",
                     static_cast<long long>(deltaCyc),

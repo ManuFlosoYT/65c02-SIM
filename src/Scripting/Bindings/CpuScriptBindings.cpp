@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <variant>
 
 #include "Hardware/CPU/CPU.h"
@@ -19,83 +21,30 @@ void CpuScriptBindings::Register(BuiltinRegistry& registry, Core::Emulator& emu)
     auto& cpu = emu.GetCPU();
     auto& bus = emu.GetMem();
 
-    registry.define("emu.get_pc", [&cpu](std::span<const Value>) -> Value {
-        return static_cast<int64_t>(cpu.PC);
-    });
-
-    registry.define("emu.set_pc", [&cpu, &bus](std::span<const Value> args) -> Value {
-        const auto pc = ScriptingBindings::tryGetInt(args, 0);
-        if (!pc.has_value()) {
+    auto bindRegister = [&registry](std::string_view name, auto getter, auto setter) {
+        registry.define("emu.get_" + std::string(name), [getter](std::span<const Value>) -> Value {
+            return static_cast<int64_t>(getter());
+        });
+        registry.define("emu.set_" + std::string(name), [setter](std::span<const Value> args) -> Value {
+            const auto val = ScriptingBindings::tryGetInt(args, 0);
+            if (!val.has_value()) {
+                return std::monostate{};
+            }
+            setter(*val);
             return std::monostate{};
-        }
-        cpu.PC = static_cast<uint16_t>(*pc);
+        });
+    };
+
+    bindRegister("pc", [&cpu]() { return cpu.PC; }, [&cpu, &bus](int64_t val) {
+        cpu.PC = static_cast<uint16_t>(val);
         cpu.UpdatePagePtr(bus);
-        return std::monostate{};
     });
-
-    registry.define("emu.get_a", [&cpu](std::span<const Value>) -> Value {
-        return static_cast<int64_t>(cpu.A);
-    });
-
-    registry.define("emu.set_a", [&cpu](std::span<const Value> args) -> Value {
-        const auto val = ScriptingBindings::tryGetInt(args, 0);
-        if (!val.has_value()) {
-            return std::monostate{};
-        }
-        cpu.A = static_cast<uint8_t>(*val);
-        return std::monostate{};
-    });
-
-    registry.define("emu.get_x", [&cpu](std::span<const Value>) -> Value {
-        return static_cast<int64_t>(cpu.X);
-    });
-
-    registry.define("emu.set_x", [&cpu](std::span<const Value> args) -> Value {
-        const auto val = ScriptingBindings::tryGetInt(args, 0);
-        if (!val.has_value()) {
-            return std::monostate{};
-        }
-        cpu.X = static_cast<uint8_t>(*val);
-        return std::monostate{};
-    });
-
-    registry.define("emu.get_y", [&cpu](std::span<const Value>) -> Value {
-        return static_cast<int64_t>(cpu.Y);
-    });
-
-    registry.define("emu.set_y", [&cpu](std::span<const Value> args) -> Value {
-        const auto val = ScriptingBindings::tryGetInt(args, 0);
-        if (!val.has_value()) {
-            return std::monostate{};
-        }
-        cpu.Y = static_cast<uint8_t>(*val);
-        return std::monostate{};
-    });
-
-    registry.define("emu.get_sp", [&cpu](std::span<const Value>) -> Value {
-        return static_cast<int64_t>(cpu.SP);
-    });
-
-    registry.define("emu.set_sp", [&cpu](std::span<const Value> args) -> Value {
-        const auto val = ScriptingBindings::tryGetInt(args, 0);
-        if (!val.has_value()) {
-            return std::monostate{};
-        }
-        cpu.SP = static_cast<uint16_t>(*val);
-        return std::monostate{};
-    });
-
-    registry.define("emu.get_status", [&cpu](std::span<const Value>) -> Value {
-        return static_cast<int64_t>(cpu.GetStatus());
-    });
-
-    registry.define("emu.set_status", [&cpu](std::span<const Value> args) -> Value {
-        const auto val = ScriptingBindings::tryGetInt(args, 0);
-        if (!val.has_value()) {
-            return std::monostate{};
-        }
-        cpu.SetStatus(static_cast<uint8_t>(*val));
-        return std::monostate{};
+    bindRegister("a", [&cpu]() { return cpu.A; }, [&cpu](int64_t val) { cpu.A = static_cast<uint8_t>(val); });
+    bindRegister("x", [&cpu]() { return cpu.X; }, [&cpu](int64_t val) { cpu.X = static_cast<uint8_t>(val); });
+    bindRegister("y", [&cpu]() { return cpu.Y; }, [&cpu](int64_t val) { cpu.Y = static_cast<uint8_t>(val); });
+    bindRegister("sp", [&cpu]() { return cpu.SP; }, [&cpu](int64_t val) { cpu.SP = static_cast<uint16_t>(val); });
+    bindRegister("status", [&cpu]() { return cpu.GetStatus(); }, [&cpu](int64_t val) {
+        cpu.SetStatus(static_cast<uint8_t>(val));
     });
 
     registry.define("emu.trigger_irq", [&emu](std::span<const Value>) -> Value {

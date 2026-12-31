@@ -15,11 +15,6 @@ namespace GUI::MIDI {
 
 namespace {
 
-constexpr std::array<ImU32, 3> SID_VOICE_COLORS = {
-    IM_COL32(79, 195, 247, 230),
-    IM_COL32(255, 183, 77, 230),
-    IM_COL32(240, 98, 146, 230)
-};
 constexpr ImU32 SID_CULLED_COLOR = IM_COL32(185, 70, 70, 165);
 
 [[nodiscard]] ImVec4 GetRoleBadgeColor(MIDITrackRole role) {
@@ -126,10 +121,12 @@ void RenderGridAndNotes(ImDrawList* dl, const PianoRollController& controller, c
             continue;
         }
 
-        ImU32 fillCol = IM_COL32(79, 195, 247, 230);
+        ImU32 fillCol = Theme::WithAlpha(Theme::SidVoiceColors.at(0), 230U);
         if (controller.GetColorBySidVoice()) {
-            if (note.assignedSidVoice >= 0 && note.assignedSidVoice < 3) {
-                fillCol = SID_VOICE_COLORS.at(static_cast<std::size_t>(note.assignedSidVoice));
+            if (note.assignedSidVoice >= 0 &&
+                note.assignedSidVoice < static_cast<int>(Hardware::SidConstants::kMaxVoices)) {
+                fillCol = Theme::WithAlpha(
+                    Theme::SidVoiceColors.at(static_cast<std::size_t>(note.assignedSidVoice)), 230U);
             } else {
                 fillCol = SID_CULLED_COLOR;
             }

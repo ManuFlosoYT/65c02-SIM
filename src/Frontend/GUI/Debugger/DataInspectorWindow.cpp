@@ -11,8 +11,10 @@
 
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformInput.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI {
 
@@ -41,42 +43,32 @@ void DataInspectorPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/
     cachedArraySnippet_.clear();
 }
 
-void DataInspectorPanel::Reset() {
-    OnBackendChanged(nullptr);
-    startAddr_ = 0x0000;
-    endAddr_ = 0x00FF;
-    sizeMode_ = RangeEndMode::EndAddress;
-    intWidth_ = DataWidth::Byte8;
-}
-
 void DataInspectorPanel::DrawRangeControls(std::span<const Hardware::DeviceRegistration> devices, float scale) {
     RenderTextDisabled("Presets:");
     ImGui::SameLine();
     if (ImGui::SmallButton("Zero Page")) {
-        startAddr_ = 0x0000;
-        endAddr_ = 0x00FF;
+        startAddr_ = 0x0000U;
+        endAddr_ = static_cast<uint16_t>(Hardware::kPageSize - 1U);
         selectedDeviceIdx_ = -1;
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Stack")) {
-        startAddr_ = 0x0100;
-        endAddr_ = 0x01FF;
+        startAddr_ = Hardware::kStackBase;
+        endAddr_ = static_cast<uint16_t>(Hardware::kStackBase + Hardware::kPageSize - 1U);
         selectedDeviceIdx_ = -1;
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Vectors")) {
-        startAddr_ = 0xFFFA;
-        endAddr_ = 0xFFFF;
+        startAddr_ = Hardware::kVectorNMI;
+        endAddr_ = static_cast<uint16_t>(Hardware::kBusSize - 1U);
         selectedDeviceIdx_ = -1;
     }
 
     std::vector<const Hardware::DeviceRegistration*> validDevices;
     validDevices.reserve(devices.size());
-    for (const auto& reg : devices) {
-        if (reg.enabled && !reg.isVirtual && reg.device != nullptr) {
-            validDevices.push_back(&reg);
-        }
-    }
+    ForEachActiveBusDevice(devices, [&validDevices](const Hardware::DeviceRegistration& reg) {
+        validDevices.push_back(&reg);
+    });
 
     if (!validDevices.empty()) {
         ImGui::SameLine();
@@ -283,18 +275,9 @@ void DataInspectorPanel::DrawPointersView(const Hardware::Bus& bus,
                 RenderText(std::format("0x{:04X}", targetPtr));
 
                 ImGui::TableSetColumnIndex(3);
-                const Hardware::DeviceRegistration* hitDev = nullptr;
-                for (const auto& reg : devices) {
-                    if (reg.enabled && !reg.isVirtual && reg.device != nullptr &&
-                        targetPtr >= reg.startAddress && targetPtr <= reg.endAddress) {
-                        hitDev = &reg;
-                        break;
-                    }
-                }
+                const Hardware::DeviceRegistration* hitDev = FindActiveBusDeviceAt(devices, targetPtr);
                 if (hitDev != nullptr) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, Theme::GetDeviceColor(hitDev->device->GetName()));
-                    ImGui::TextUnformatted(hitDev->device->GetName().c_str());
-                    ImGui::PopStyleColor();
+                    DrawColoredText(Theme::GetDeviceColor(hitDev->device->GetName()), hitDev->device->GetName());
                 } else {
                     RenderTextDisabled("Unmapped");
                 }

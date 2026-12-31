@@ -1,8 +1,11 @@
 #include "Frontend/CliArgsParser.h"
 
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <string_view>
+
+#include "Frontend/FrontendConstants.h"
 
 namespace Frontend {
 
@@ -26,6 +29,44 @@ bool ParseStrictDouble(std::string_view text, double& outValue) {
     const char* end = text.data() + text.size();
     auto [ptr, ec] = std::from_chars(begin, end, outValue);
     return ec == std::errc() && ptr == end;
+}
+
+bool ParseOnOffFlag(std::span<const char* const> argv, std::size_t& idx, std::string_view flag,
+                    bool& outValue, ParseArgsResult& result) {
+    if (idx + 1 >= argv.size()) {
+        result.ok = false;
+        result.error = "Missing value for " + std::string(flag);
+        return false;
+    }
+    const std::string_view value = argv[++idx];
+    if (value == "on") {
+        outValue = true;
+        return true;
+    }
+    if (value == "off") {
+        outValue = false;
+        return true;
+    }
+    result.ok = false;
+    result.error = "Invalid value for " + std::string(flag) + ": " + std::string(value);
+    return false;
+}
+
+bool ParseNonNegativeInt(std::span<const char* const> argv, std::size_t& idx, std::string_view flag,
+                         int& outValue, ParseArgsResult& result) {
+    if (idx + 1 >= argv.size()) {
+        result.ok = false;
+        result.error = "Missing value for " + std::string(flag);
+        return false;
+    }
+    int parsed = 0;
+    if (!ParseStrictInt(argv[++idx], parsed) || parsed < 0) {
+        result.ok = false;
+        result.error = "Invalid value for " + std::string(flag) + ": " + std::string(argv[idx]);
+        return false;
+    }
+    outValue = parsed;
+    return true;
 }
 
 }  // namespace
@@ -64,35 +105,11 @@ ParseArgsResult CliArgsParser::Parse(std::span<const char* const> argv) {
         } else if (arg == "--profile-sid") {
             args.profileSID = true;
         } else if (arg == "--sid-sound") {
-            if (i + 1 >= argv.size()) {
-                result.ok = false;
-                result.error = "Missing value for --sid-sound";
-                return result;
-            }
-            std::string_view value = argv[++i];
-            if (value == "on") {
-                args.sidSound = true;
-            } else if (value == "off") {
-                args.sidSound = false;
-            } else {
-                result.ok = false;
-                result.error = "Invalid value for --sid-sound: " + std::string(value);
+            if (!ParseOnOffFlag(argv, i, "--sid-sound", args.sidSound, result)) {
                 return result;
             }
         } else if (arg == "--sid-device") {
-            if (i + 1 >= argv.size()) {
-                result.ok = false;
-                result.error = "Missing value for --sid-device";
-                return result;
-            }
-            std::string_view value = argv[++i];
-            if (value == "on") {
-                args.sidDevice = true;
-            } else if (value == "off") {
-                args.sidDevice = false;
-            } else {
-                result.ok = false;
-                result.error = "Invalid value for --sid-device: " + std::string(value);
+            if (!ParseOnOffFlag(argv, i, "--sid-device", args.sidDevice, result)) {
                 return result;
             }
         } else if (arg == "--script") {
@@ -103,18 +120,9 @@ ParseArgsResult CliArgsParser::Parse(std::span<const char* const> argv) {
             }
             args.scriptPath = argv[++i];
         } else if (arg == "--run-cycles") {
-            if (i + 1 >= argv.size()) {
-                result.ok = false;
-                result.error = "Missing value for --run-cycles";
+            if (!ParseNonNegativeInt(argv, i, "--run-cycles", args.runCycles, result)) {
                 return result;
             }
-            int parsedCycles = 0;
-            if (!ParseStrictInt(argv[++i], parsedCycles) || parsedCycles < 0) {
-                result.ok = false;
-                result.error = "Invalid value for --run-cycles: " + std::string(argv[i]);
-                return result;
-            }
-            args.runCycles = parsedCycles;
         } else if (arg == "--dump-mem") {
             if (i + 1 >= argv.size()) {
                 result.ok = false;
@@ -150,18 +158,9 @@ ParseArgsResult CliArgsParser::Parse(std::span<const char* const> argv) {
             }
             args.nsfMaxDuration = parsedDuration;
         } else if (arg == "--nsf-song") {
-            if (i + 1 >= argv.size()) {
-                result.ok = false;
-                result.error = "Missing value for --nsf-song";
+            if (!ParseNonNegativeInt(argv, i, "--nsf-song", args.nsfSong, result)) {
                 return result;
             }
-            int parsedSong = 0;
-            if (!ParseStrictInt(argv[++i], parsedSong) || parsedSong < 0) {
-                result.ok = false;
-                result.error = "Invalid value for --nsf-song: " + std::string(argv[i]);
-                return result;
-            }
-            args.nsfSong = parsedSong;
         } else if (arg == "--log-console") {
             args.logConsole = true;
         } else if (arg == "--log-file") {
@@ -178,8 +177,7 @@ ParseArgsResult CliArgsParser::Parse(std::span<const char* const> argv) {
                 return result;
             }
             std::string_view value = argv[++i];
-            if (value != "trace" && value != "debug" && value != "info" &&
-                value != "warn" && value != "error" && value != "off") {
+            if (std::ranges::find(kLogLevelNames, value) == kLogLevelNames.end()) {
                 result.ok = false;
                 result.error = "Invalid value for --log-level: " + std::string(value);
                 return result;

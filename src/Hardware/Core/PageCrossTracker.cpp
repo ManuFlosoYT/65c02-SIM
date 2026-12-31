@@ -28,12 +28,4 @@ void PageCrossTracker::ClearAlerts() {
     alertIndexByKey.clear();
 }
 
-uint32_t PageCrossTracker::GetTotalPenalties() const {
-    uint32_t total = 0;
-    for (const auto& alert : alerts) {
-        total += alert.count;
-    }
-    return total;
-}
-
 }  // namespace Hardware

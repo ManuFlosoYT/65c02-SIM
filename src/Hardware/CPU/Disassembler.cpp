@@ -2,26 +2,22 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <utility>
 
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/CPU/Instructions/InstructionSet.h"
 
 namespace Hardware {
 
 namespace {
 
-constexpr char kHex[] = "0123456789ABCDEF";
-
 inline void FormatHex2(char* dst, uint8_t val) noexcept {
-    dst[0] = kHex[(val >> 4) & 0x0FU];
-    dst[1] = kHex[val & 0x0FU];
+    ByteUtils::FormatHex2(val, std::span<char, 2>(dst, 2), true);
 }
 
 inline void FormatHex4(char* dst, uint16_t val) noexcept {
-    dst[0] = kHex[(val >> 12) & 0x0FU];
-    dst[1] = kHex[(val >> 8) & 0x0FU];
-    dst[2] = kHex[(val >> 4) & 0x0FU];
-    dst[3] = kHex[val & 0x0FU];
+    ByteUtils::FormatHex4(val, std::span<char, 4>(dst, 4), true);
 }
 
 }  // namespace
@@ -71,7 +67,7 @@ DecodedInstruction Disassembler::DecodeInstruction(const Bus& bus, uint16_t addr
             inst.size = 3;
             uint8_t low = bus.ReadDirect(addr + 1);
             uint8_t high = bus.ReadDirect(addr + 2);
-            inst.operandValue = static_cast<uint16_t>(low | (high << 8));
+            inst.operandValue = ByteUtils::MakeWord(low, high);
             break;
         }
         case AddressingMode::Relative: {

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "UnitTests/TestHelpers/CpuTestFixture.h"
 
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/CPU/Instructions/InstructionSet.h"
@@ -7,16 +8,7 @@
 
 using namespace Hardware;
 
-class Programs_MemoryBlock : public ::testing::Test {
-protected:
-    void SetUp() override {
-        bus.RegisterDevice(0x0000, 0xFFFF, &ram);
-        cpu.Reset();
-    }
-    Bus bus;
-    RAM ram{0x10000};
-    CPU cpu;
-};
+using Programs_MemoryBlock = TestHelpers::CpuTestFixture;
 
 TEST_F(Programs_MemoryBlock, CopyBlock) {
 

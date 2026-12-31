@@ -16,7 +16,6 @@ class MIDISequencerTransport {
     void Play(const MIDIProject& project);
     void Pause();
     void Stop();
-    void Reset();
 
     [[nodiscard]] bool IsPlaying() const { return playing_; }
 
@@ -24,18 +23,14 @@ class MIDISequencerTransport {
     void SetPlayheadBeats(double beats, SIDLiveSynthesizer& synth);
 
     [[nodiscard]] double GetPlayheadSeconds() const { return playheadSeconds_; }
-    void SetPlayheadSeconds(double seconds) { playheadSeconds_ = seconds; }
 
     [[nodiscard]] bool IsLoopEnabled() const { return loopEnabled_; }
     void SetLoopEnabled(bool loop) { loopEnabled_ = loop; }
 
-    [[nodiscard]] double GetLoopStartBeats() const { return loopStartBeats_; }
-    [[nodiscard]] double GetLoopEndBeats() const { return loopEndBeats_; }
     void SetLoopRegion(double startBeats, double endBeats);
 
     void ClearSequenceNotes() { activeNotes_.clear(); }
     void SetProjectRevision(std::uint64_t revision) noexcept;
-    void InvalidateEventIndex() noexcept { indexBuilt_ = false; }
 
     void StepSequencerSlice(Hardware::SID& sid, const MIDIProject& project, double sliceStartSec,
                             double sliceEndSec, SIDLiveSynthesizer& synth, int mainChannel, int bassChannel);

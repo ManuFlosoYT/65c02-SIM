@@ -10,8 +10,8 @@
 namespace Hardware {
 
 void BusDeviceTable::BuildFromPages(const std::vector<DeviceRegistration>& devices,
-                                    std::array<Byte*, 256>& pageReadMap,
-                                    std::array<Byte*, 256>& pageWriteMap) {
+                                    std::array<Byte*, kPageCount>& pageReadMap,
+                                    std::array<Byte*, kPageCount>& pageWriteMap) {
     Clear();
 
     auto findOrAddDevice = [this](IBusDevice* device) -> uint16_t {
@@ -28,55 +28,42 @@ void BusDeviceTable::BuildFromPages(const std::vector<DeviceRegistration>& devic
         return newIdx;
     };
 
-    for (size_t page = 0; page < 256; ++page) {
+    for (size_t page = 0; page < kPageCount; ++page) {
         pageReadMap[page] = nullptr;
         pageWriteMap[page] = nullptr;
 
         const size_t pageStart = page << 8U;
         const size_t pageEnd = pageStart + 0xFFU;
-        std::array<BusSlot, 256> pageSlots{};
+        std::array<BusSlot, kPageSize> pageSlots{};
 
-        for (const auto& reg : devices) {
-            if (reg.isVirtual || !reg.enabled || reg.ignoreCollision) {
-                continue;
-            }
-            const auto regStart = static_cast<size_t>(reg.startAddress);
-            const auto regEnd = static_cast<size_t>(reg.endAddress);
-            if (regEnd < pageStart || regStart > pageEnd) {
-                continue;
-            }
-            const size_t lo = std::max(pageStart, regStart);
-            const size_t hi = std::min(pageEnd, regEnd);
-            for (size_t addr = lo; addr <= hi; ++addr) {
-                auto& slot = pageSlots[addr - pageStart];
-                if (slot.device != nullptr) {
-                    throw std::runtime_error(
-                        "Memory collision detected during "
-                        "RebuildDeviceMap for: " +
-                        reg.device->GetName());
+        auto mapPass = [&](bool allowCollision) {
+            for (const auto& reg : devices) {
+                if (reg.isVirtual || !reg.enabled || reg.ignoreCollision != allowCollision) {
+                    continue;
                 }
-                slot.device = reg.device;
-                slot.offset = static_cast<Word>(addr - regStart);
+                const auto regStart = static_cast<size_t>(reg.startAddress);
+                const auto regEnd = static_cast<size_t>(reg.endAddress);
+                if (regEnd < pageStart || regStart > pageEnd) {
+                    continue;
+                }
+                const size_t lo = std::max(pageStart, regStart);
+                const size_t hi = std::min(pageEnd, regEnd);
+                for (size_t addr = lo; addr <= hi; ++addr) {
+                    auto& slot = pageSlots[addr - pageStart];
+                    if (!allowCollision && slot.device != nullptr) {
+                        throw std::runtime_error(
+                            "Memory collision detected during "
+                            "RebuildDeviceMap for: " +
+                            reg.device->GetName());
+                    }
+                    slot.device = reg.device;
+                    slot.offset = static_cast<Word>(addr - regStart);
+                }
             }
-        }
+        };
 
-        for (const auto& reg : devices) {
-            if (reg.isVirtual || !reg.enabled || !reg.ignoreCollision) {
-                continue;
-            }
-            const auto regStart = static_cast<size_t>(reg.startAddress);
-            const auto regEnd = static_cast<size_t>(reg.endAddress);
-            if (regEnd < pageStart || regStart > pageEnd) {
-                continue;
-            }
-            const size_t lo = std::max(pageStart, regStart);
-            const size_t hi = std::min(pageEnd, regEnd);
-            for (size_t addr = lo; addr <= hi; ++addr) {
-                auto& slot = pageSlots[addr - pageStart];
-                slot.device = reg.device;
-                slot.offset = static_cast<Word>(addr - regStart);
-            }
-        }
+        mapPass(false);
+        mapPass(true);
 
         bool anyMapped = false;
         for (const auto& slot : pageSlots) {
@@ -95,7 +82,7 @@ void BusDeviceTable::BuildFromPages(const std::vector<DeviceRegistration>& devic
         if (firstDevice == nullptr) {
             pageIsUniform = false;
         } else {
-            for (size_t i = 1; i < 256; ++i) {
+            for (size_t i = 1; i < kPageSize; ++i) {
                 if (pageSlots[i].device != firstDevice ||
                     pageSlots[i].offset != static_cast<size_t>(expectedOffset) + i) {
                     pageIsUniform = false;
@@ -113,7 +100,7 @@ void BusDeviceTable::BuildFromPages(const std::vector<DeviceRegistration>& devic
                 const size_t devSize = firstDevice->GetRawMemorySize();
                 const auto baseOffset = static_cast<size_t>(expectedOffset);
 
-                if (baseOffset >= devSize || (devSize - baseOffset) < 256) {
+                if (baseOffset >= devSize || (devSize - baseOffset) < kPageSize) {
                     throw std::runtime_error(std::format(
                         "Invalid memory mapping for device {}: page 0x{:02X} exceeds raw memory size (offset=0x{:04X}, size=0x{:04X})",
                         firstDevice->GetName(), page, baseOffset, devSize));
@@ -130,7 +117,7 @@ void BusDeviceTable::BuildFromPages(const std::vector<DeviceRegistration>& devic
         } else {
             const auto mixedIdx = static_cast<uint16_t>(mixedPages.size());
             auto& mixed = mixedPages.emplace_back();
-            for (size_t i = 0; i < 256; ++i) {
+            for (size_t i = 0; i < kPageSize; ++i) {
                 if (pageSlots[i].device != nullptr) {
                     mixed[i] = {findOrAddDevice(pageSlots[i].device), pageSlots[i].offset};
                 }
@@ -142,8 +129,8 @@ void BusDeviceTable::BuildFromPages(const std::vector<DeviceRegistration>& devic
 
 void BusAddressMapper::RebuildMaps(const std::vector<DeviceRegistration>& devices,
                                    BusDeviceTable& deviceTable,
-                                   std::array<Byte*, 256>& pageReadMap,
-                                   std::array<Byte*, 256>& pageWriteMap) {
+                                   std::array<Byte*, kPageCount>& pageReadMap,
+                                   std::array<Byte*, kPageCount>& pageWriteMap) {
     deviceTable.BuildFromPages(devices, pageReadMap, pageWriteMap);
 }
 

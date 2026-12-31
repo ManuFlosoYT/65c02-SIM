@@ -3,14 +3,9 @@
 
 #include <cstdlib>
 #include <filesystem>
-#include <sstream>
 #include <vector>
 
 namespace fs = std::filesystem;
-
-fs::path ToolchainLocator::GetExecutableDir() {
-    return Frontend::Platform::GetExecutableDirectory();
-}
 
 std::string ToolchainLocator::NormalizePath(const fs::path& p) {
     return fs::absolute(p).lexically_normal().string();
@@ -42,7 +37,7 @@ std::string ToolchainLocator::FindCompiler() {
     }
 #endif
 
-    const auto exeDir = GetExecutableDir();
+    const auto exeDir = Frontend::Platform::GetExecutableDirectory();
     const std::vector<fs::path> searchRoots = {
         exeDir,
         exeDir.parent_path(),
@@ -72,21 +67,10 @@ std::string ToolchainLocator::FindCompiler() {
         }
     }
 
-    const char* pathEnv = std::getenv("PATH");
-    if (pathEnv != nullptr) {
-        std::stringstream stringStream(pathEnv);
-        std::string dir;
-        char delimiter = Frontend::Platform::GetEnvPathDelimiter();
-        while (std::getline(stringStream, dir, delimiter)) {
-            if (dir.empty()) {
-                continue;
-            }
-            for (const auto* name : {"mos-common-clang", "mos-clang"}) {
-                fs::path p = fs::path(dir) / Frontend::Platform::AppendExecutableExtension(name);
-                if (fs::exists(p)) {
-                    return NormalizePath(p);
-                }
-            }
+    for (const auto* name : {"mos-common-clang", "mos-clang"}) {
+        const fs::path found = Frontend::Platform::FindExecutableInPath(name);
+        if (!found.empty()) {
+            return NormalizePath(found);
         }
     }
 
@@ -107,19 +91,10 @@ std::string ToolchainLocator::FindTool(const std::string& toolName) {
         }
     }
 
-    const char* pathEnv = std::getenv("PATH");
-    if (pathEnv != nullptr) {
-        std::stringstream ss(pathEnv);
-        std::string dir;
-        char delimiter = Frontend::Platform::GetEnvPathDelimiter();
-        while (std::getline(ss, dir, delimiter)) {
-            if (dir.empty()) continue;
-            for (const auto& name : names) {
-                fs::path p = fs::path(dir) / name;
-                if (fs::exists(p)) {
-                    return NormalizePath(p);
-                }
-            }
+    for (const auto& name : names) {
+        const fs::path found = Frontend::Platform::FindExecutableInPath(name);
+        if (!found.empty()) {
+            return NormalizePath(found);
         }
     }
 

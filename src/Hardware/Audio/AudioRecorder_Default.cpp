@@ -1,26 +1,30 @@
 #include "Hardware/Audio/AudioRecorder.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/Logger.h"
 
 #include <algorithm>
 #include <bit>
-#include <iostream>
 #include <span>
 
 namespace Hardware {
 
 namespace {
 
+constexpr std::streamoff kWavChunkSizeOffset = 4;
+constexpr std::streamoff kWavDataSizeOffset = 40;
+constexpr uint32_t kWavHeaderDataBaseSize = 36U;
+
 #pragma pack(push, 1)
 struct WavHeader {
     char riff[4]{'R', 'I', 'F', 'F'};
-    uint32_t chunkSize{36};
+    uint32_t chunkSize{kWavHeaderDataBaseSize};
     char wave[4]{'W', 'A', 'V', 'E'};
     char fmt[4]{'f', 'm', 't', ' '};
     uint32_t subchunk1Size{16};
     uint16_t audioFormat{1};
     uint16_t numChannels{1};
-    uint32_t sampleRate{44100};
-    uint32_t byteRate{88200};
+    uint32_t sampleRate{static_cast<uint32_t>(SidConstants::kDefaultSampleRate)};
+    uint32_t byteRate{static_cast<uint32_t>(SidConstants::kDefaultSampleRate) * 2U};
     uint16_t blockAlign{2};
     uint16_t bitsPerSample{16};
     char data[4]{'d', 'a', 't', 'a'};
@@ -93,10 +97,10 @@ void AudioRecorder::Stop() {
     }
 
     if (outFile.is_open()) {
-        const uint32_t fileSize = totalDataBytes + 36;
-        outFile.seekp(4);
+        const uint32_t fileSize = totalDataBytes + kWavHeaderDataBaseSize;
+        outFile.seekp(kWavChunkSizeOffset);
         outFile.write(std::bit_cast<const char*>(&fileSize), sizeof(fileSize));
-        outFile.seekp(40);
+        outFile.seekp(kWavDataSizeOffset);
         outFile.write(std::bit_cast<const char*>(&totalDataBytes), sizeof(totalDataBytes));
         outFile.close();
     }

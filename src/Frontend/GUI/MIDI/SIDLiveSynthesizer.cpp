@@ -6,40 +6,43 @@
 #include <cstdint>
 #include <limits>
 #include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI::MIDI {
 
 namespace {
+
+using namespace Hardware::SidConstants;
 
 constexpr std::array<double, 16> SID_RELEASE_TIMES = {
     0.006, 0.024, 0.048, 0.072, 0.114, 0.168, 0.204, 0.240,
     0.300, 0.750, 1.500, 2.400, 3.000, 9.000, 15.000, 24.000
 };
 
-constexpr std::uint8_t REG_FREQ_LO = 0x00;
-constexpr std::uint8_t REG_FREQ_HI = 0x01;
-constexpr std::uint8_t REG_PW_LO = 0x02;
-constexpr std::uint8_t REG_PW_HI = 0x03;
-constexpr std::uint8_t REG_CTRL = 0x04;
-constexpr std::uint8_t REG_AD = 0x05;
-constexpr std::uint8_t REG_SR = 0x06;
+constexpr std::uint8_t REG_FREQ_LO = kRegFreqLo;
+constexpr std::uint8_t REG_FREQ_HI = kRegFreqHi;
+constexpr std::uint8_t REG_PW_LO = kRegPwLo;
+constexpr std::uint8_t REG_PW_HI = kRegPwHi;
+constexpr std::uint8_t REG_CTRL = kRegControl;
+constexpr std::uint8_t REG_AD = kRegAttackDecay;
+constexpr std::uint8_t REG_SR = kRegSustainRelease;
 
-constexpr std::uint8_t REG_CUTOFF_LO = 0x15;
-constexpr std::uint8_t REG_CUTOFF_HI = 0x16;
-constexpr std::uint8_t REG_RESON_FILT = 0x17;
-constexpr std::uint8_t REG_MODE_VOL = 0x18;
+constexpr std::uint8_t REG_CUTOFF_LO = kRegFilterFcLo;
+constexpr std::uint8_t REG_CUTOFF_HI = kRegFilterFcHi;
+constexpr std::uint8_t REG_RESON_FILT = kRegFilterResFilt;
+constexpr std::uint8_t REG_MODE_VOL = kRegFilterModeVol;
 
-constexpr std::uint8_t FILT_LP = 0x10;
-constexpr std::uint8_t FILT_BP = 0x20;
-constexpr std::uint8_t FILT_HP = 0x40;
+constexpr std::uint8_t FILT_LP = kModeLP;
+constexpr std::uint8_t FILT_BP = kModeBP;
+constexpr std::uint8_t FILT_HP = kModeHP;
 
 constexpr std::uint8_t ENV_NONE = 0;
 constexpr std::uint8_t ENV_PLUCK = 1;
 constexpr std::uint8_t ENV_SWELL = 2;
 constexpr std::uint8_t ENV_LFO = 3;
 
-constexpr double CLOCK_NTSC_HZ = 1000000.0;
-constexpr double CLOCK_PAL_HZ = 985248.0;
+constexpr double CLOCK_NTSC_HZ = kNativeClockNtscHz;
+constexpr double CLOCK_PAL_HZ = kNativeClockPalHz;
 
 constexpr bool HasFeature(std::uint32_t features, SIDFeatureFlags flag) {
     return (features & static_cast<std::uint32_t>(flag)) != 0;
@@ -64,15 +67,12 @@ void SIDLiveSynthesizer::WriteReg(Hardware::SID& sid, std::uint8_t reg, std::uin
 std::uint16_t SIDLiveSynthesizer::NoteToSIDFreq(double midiNote) const {
     const double sidClock = isNTSC_ ? CLOCK_NTSC_HZ : CLOCK_PAL_HZ;
     const double hz = 440.0 * std::pow(2.0, (midiNote - 69.0) / 12.0);
-    const double freq = std::round((hz * 16777216.0) / sidClock);
+    const double freq = std::round((hz * kPhaseAccumulatorScale) / sidClock);
     const double clamped = std::clamp(freq, 0.0, 65535.0);
     return static_cast<std::uint16_t>(clamped);
 }
 
-std::uint16_t SIDLiveSynthesizer::FreqHzToCutoffDAC(double hz, Hardware::SIDModel model) const {
-    if (!isNTSC_ && hz < -1.0) {
-        return 0;
-    }
+std::uint16_t SIDLiveSynthesizer::FreqHzToCutoffDAC(double hz, Hardware::SIDModel model) noexcept {
     const double safeHz = std::max(0.0, hz);
     int dac = 0;
     if (model == Hardware::SIDModel::MOS6581) {
@@ -84,10 +84,7 @@ std::uint16_t SIDLiveSynthesizer::FreqHzToCutoffDAC(double hz, Hardware::SIDMode
 }
 
 int SIDLiveSynthesizer::ComputePriority(int note, int channel, MIDITrackRole role, int mainChannel,
-                                        int bassChannel) const {
-    if (!isNTSC_ && note < -128) {
-        return 0;
-    }
+                                        int bassChannel) {
     const MIDITrackRole effectiveRole =
         MIDIVoiceAllocator::ResolveTrackRole(role, channel, mainChannel, bassChannel);
     return MIDIVoiceAllocator::ComputeNotePriority(note, effectiveRole, false, channel);
@@ -814,13 +811,6 @@ void SIDLiveSynthesizer::ReleaseAllActiveVoices() {
             v.released = true;
             v.releaseTimerSec = 0.0;
         }
-    }
-}
-
-void SIDLiveSynthesizer::Reset() {
-    sidRegCache_.fill(-1);
-    for (auto& v : voices_) {
-        v.noteId = 0;
     }
 }
 

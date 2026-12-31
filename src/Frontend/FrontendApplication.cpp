@@ -13,6 +13,7 @@
 #include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SettingsController.h"
 #include "Frontend/Control/StorageScriptController.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/GL/GLLoader.h"
 #include "Frontend/GUI/ConsoleWindow.h"
 #include "Frontend/GUI/ControlWindow.h"
@@ -23,7 +24,6 @@
 #include "Frontend/GUI/Layout/LayoutStrategy.h"
 #include "Frontend/GUI/MIDI/MIDIWorkspaceWindow.h"
 #include "Frontend/GUI/PopupManager.h"
-#include "Frontend/GUI/RegistersWindow.h"
 #include "Frontend/GUI/ScriptConsoleWindow.h"
 #include "Frontend/GUI/SIDViewerWindow.h"
 #include "Frontend/GUI/Style/FontLoader.h"
@@ -71,7 +71,8 @@ bool FrontendApplication::TryInitializeSDL() {
 
     const auto windowFlags = static_cast<SDL_WindowFlags>(
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_MAXIMIZED);
-    window_ = SDL_CreateWindow("65C02 Simulator " PROJECT_VERSION, 1920, 1080, windowFlags);
+    window_ = SDL_CreateWindow("65C02 Simulator " PROJECT_VERSION,
+                               kDefaultWindowWidth, kDefaultWindowHeight, windowFlags);
     if (window_ == nullptr) {
         Core::Logger::Error("Failed to create window: {}", SDL_GetError());
         return false;
@@ -132,7 +133,7 @@ void FrontendApplication::InitializeImGui() {
         dpiScale = 1.0F;
     }
 
-    imguiIo.FontGlobalScale = 1.5F / dpiScale;
+    imguiIo.FontGlobalScale = kDefaultFontScale / dpiScale;
 
     ImGui::StyleColorsDark();
     SetupImGuiStyle();
@@ -141,7 +142,7 @@ void FrontendApplication::InitializeImGui() {
 
     styleBasis_ = std::make_unique<GUI::LayoutStyleBasis>();
     styleBasis_->compactStyle = ImGui::GetStyle();
-    styleBasis_->compactFontScale = 1.5F;
+    styleBasis_->compactFontScale = kDefaultFontScale;
     ImGui::GetStyle().ScaleAllSizes(1.0F / dpiScale);
     styleBasis_->desktopStyle = ImGui::GetStyle();
     styleBasis_->desktopFontScale = imguiIo.FontGlobalScale;
@@ -170,7 +171,6 @@ bool FrontendApplication::Initialize(const Args& args) {
     videoSurface_ = std::make_unique<GUI::VideoRenderSurface>();
     debuggerHost_ = std::make_unique<GUI::DebuggerHost>();
     controlPanel_ = std::make_unique<GUI::ControlPanel>();
-    registersPanel_ = std::make_unique<GUI::RegistersPanel>();
     lcdPanel_ = std::make_unique<GUI::LCDPanel>();
     consolePanel_ = std::make_unique<GUI::ConsolePanel>();
     scriptConsolePanel_ = std::make_unique<GUI::ScriptConsolePanel>();
@@ -281,7 +281,6 @@ void FrontendApplication::TickFrame() {
 
     GUI::WorkspacePanels panels{
         .controlPanel = *controlPanel_,
-        .registersPanel = *registersPanel_,
         .lcdPanel = *lcdPanel_,
         .vramPanel = *vramPanel_,
         .sidPanel = *sidPanel_,
@@ -351,7 +350,6 @@ void FrontendApplication::Shutdown() {
     // Release GL resources owned by panels and surface while the GL context is still active.
     debuggerHost_.reset();
     controlPanel_.reset();
-    registersPanel_.reset();
     lcdPanel_.reset();
     consolePanel_.reset();
     scriptConsolePanel_.reset();

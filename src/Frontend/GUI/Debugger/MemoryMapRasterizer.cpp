@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 
+#include "Frontend/GUI/Debugger/MemoryDataFormatter.h"
 #include "Frontend/GUI/Style/Style.h"
 
 namespace GUI {
@@ -24,11 +25,7 @@ void MemoryMapRasterizer::BuildMapPixels(std::span<const Hardware::DeviceRegistr
                                          std::span<uint32_t, DebugTexture2D::kPixelCount> outPixels) {
     std::fill(outPixels.begin(), outPixels.end(), PackRGBA(0, 0, 0));
 
-    for (const auto& reg : devices) {
-        if (!reg.enabled || reg.isVirtual || reg.device == nullptr) {
-            continue;
-        }
-
+    ForEachActiveBusDevice(devices, [&outPixels](const Hardware::DeviceRegistration& reg) {
         const ImVec4 color = Theme::GetDeviceColor(reg.device->GetName());
         const auto red = static_cast<uint8_t>(color.x * 255.0F);
         const auto green = static_cast<uint8_t>(color.y * 255.0F);
@@ -48,7 +45,7 @@ void MemoryMapRasterizer::BuildMapPixels(std::span<const Hardware::DeviceRegistr
                 outPixels[static_cast<size_t>(addr)] = PackRGBA(red, green, blue);
             }
         }
-    }
+    });
 }
 
 }  // namespace GUI

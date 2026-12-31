@@ -53,7 +53,7 @@ void GPU::Reset() {
 
 void GPU::LoadVRAM(std::span<const uint8_t> data) noexcept {
     for (size_t yIndex = 0; yIndex < VRAM_HEIGHT; ++yIndex) {
-        const size_t rowOffset = yIndex * 128U;
+        const size_t rowOffset = yIndex * VideoConstants::kVramRowStride;
         if (rowOffset >= data.size()) {
             break;
         }

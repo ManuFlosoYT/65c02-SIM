@@ -14,6 +14,42 @@ std::filesystem::path SDBlockStorage::PathFromUtf8(std::string_view str) {
     return VirtualFAT16Synchronizer::PathFromUtf8(str);
 }
 
+bool SDBlockStorage::OpenImageAndInitCache(const std::filesystem::path& fsPath, bool allowCreate,
+                                           bool& outReadOnly, uint32_t& outTotalBlocks) {
+    imageFile.open(fsPath, std::ios::in | std::ios::out | std::ios::binary);
+    if (imageFile.is_open()) {
+        outReadOnly = false;
+    } else {
+        imageFile.clear();
+        imageFile.open(fsPath, std::ios::in | std::ios::binary);
+        if (imageFile.is_open()) {
+            outReadOnly = true;
+        } else if (allowCreate) {
+            imageFile.clear();
+            imageFile.open(fsPath, std::ios::out | std::ios::binary);
+            if (imageFile.is_open()) {
+                imageFile.close();
+                imageFile.open(fsPath, std::ios::in | std::ios::out | std::ios::binary);
+                outReadOnly = false;
+            }
+        }
+    }
+
+    if (!imageFile.is_open()) {
+        return false;
+    }
+
+    imageFile.seekg(0, std::ios::end);
+    const std::streamoff fileSize = imageFile.tellg();
+    outTotalBlocks = (fileSize > 0) ? static_cast<uint32_t>(static_cast<uint64_t>(fileSize) >> kSectorShift) : 0U;
+    imageFile.seekg(0, std::ios::beg);
+    lastFileOffset = -1;
+    lastWasWrite = false;
+    EnsureSectorCache();
+    InvalidateSectorCache();
+    return true;
+}
+
 bool SDBlockStorage::Mount(const std::string& imagePath) {
     const std::filesystem::path fsPath = PathFromUtf8(imagePath);
     if (std::filesystem::is_directory(fsPath)) {
@@ -24,38 +60,9 @@ bool SDBlockStorage::Mount(const std::string& imagePath) {
         Unmount();
     }
 
-    imageFile.open(fsPath, std::ios::in | std::ios::out | std::ios::binary);
-    if (imageFile.is_open()) {
-        is_read_only = false;
-    } else {
-        imageFile.clear();
-        imageFile.open(fsPath, std::ios::in | std::ios::binary);
-        if (imageFile.is_open()) {
-            is_read_only = true;
-        } else {
-            imageFile.clear();
-            imageFile.open(fsPath, std::ios::out | std::ios::binary);
-            if (imageFile.is_open()) {
-                imageFile.close();
-                imageFile.open(fsPath, std::ios::in | std::ios::out | std::ios::binary);
-                is_read_only = false;
-            }
-        }
-    }
-
-    if (imageFile.is_open()) {
+    if (OpenImageAndInitCache(fsPath, true, is_read_only, total_blocks)) {
         currentPath = imagePath;
         mounted = true;
-
-        imageFile.seekg(0, std::ios::end);
-        const std::streamoff fileSize = imageFile.tellg();
-        total_blocks = (fileSize > 0) ? static_cast<uint32_t>(static_cast<uint64_t>(fileSize) >> 9) : 0U;
-        imageFile.seekg(0, std::ios::beg);
-        lastFileOffset = -1;
-        lastWasWrite = false;
-        EnsureSectorCache();
-        InvalidateSectorCache();
-
         is_modified = false;
         return true;
     }
@@ -74,7 +81,7 @@ bool SDBlockStorage::MountFolder(const std::string& folderPath, bool allowDeleti
         return false;
     }
 
-    if (std::filesystem::exists(hostFolder / ".65C02_SIM_mount")) {
+    if (std::filesystem::exists(hostFolder / kSdMountSentinel)) {
         allow_host_deletion = true;
     } else {
         allow_host_deletion = allowDeletion;
@@ -160,8 +167,8 @@ void SDBlockStorage::InvalidateSectorCache() const noexcept {
     }
 }
 
-void SDBlockStorage::ReadSectorFromFile(uint32_t lba, std::span<uint8_t, 512> out) const {
-    const std::streamoff targetOffset = static_cast<std::streamoff>(lba) * 512;
+void SDBlockStorage::ReadSectorFromFile(uint32_t lba, std::span<uint8_t, kSectorSize> out) const {
+    const std::streamoff targetOffset = static_cast<std::streamoff>(lba) * static_cast<std::streamoff>(kSectorSize);
     if (lastWasWrite) {
         imageFile.flush();
         lastWasWrite = false;
@@ -172,18 +179,18 @@ void SDBlockStorage::ReadSectorFromFile(uint32_t lba, std::span<uint8_t, 512> ou
         imageFile.seekg(targetOffset, std::ios::beg);
     }
     BinarySerializer::Deserialize(imageFile, out);
-    lastFileOffset = imageFile.good() ? (targetOffset + 512) : -1;
+    lastFileOffset = imageFile.good() ? (targetOffset + static_cast<std::streamoff>(kSectorSize)) : -1;
 }
 
-void SDBlockStorage::WriteSectorToFile(uint32_t lba, std::span<const uint8_t, 512> in) const {
-    const std::streamoff targetOffset = static_cast<std::streamoff>(lba) * 512;
+void SDBlockStorage::WriteSectorToFile(uint32_t lba, std::span<const uint8_t, kSectorSize> in) const {
+    const std::streamoff targetOffset = static_cast<std::streamoff>(lba) * static_cast<std::streamoff>(kSectorSize);
     if (!lastWasWrite || lastFileOffset != targetOffset || !imageFile.good()) {
         imageFile.clear();
         imageFile.seekp(targetOffset, std::ios::beg);
     }
     BinarySerializer::Serialize(imageFile, in);
     if (imageFile.good()) {
-        lastFileOffset = targetOffset + 512;
+        lastFileOffset = targetOffset + static_cast<std::streamoff>(kSectorSize);
         lastWasWrite = true;
     } else {
         lastFileOffset = -1;
@@ -191,7 +198,7 @@ void SDBlockStorage::WriteSectorToFile(uint32_t lba, std::span<const uint8_t, 51
     }
 }
 
-void SDBlockStorage::ReadBlock(uint32_t lba, std::span<uint8_t, 512> out) {
+void SDBlockStorage::ReadBlock(uint32_t lba, std::span<uint8_t, kSectorSize> out) {
     if (is_folder_mount) {
         if (lba < total_blocks && lba < SparseDiskImage::kTotalSectors) {
             virtual_disk.ReadSector(lba, out);
@@ -209,7 +216,7 @@ void SDBlockStorage::ReadBlock(uint32_t lba, std::span<uint8_t, 512> out) {
     EnsureSectorCache();
     CacheEntry& entry = sectorCache->at(lba & kCacheMask);
     if (entry.valid && entry.lba == lba) {
-        std::memcpy(out.data(), entry.data.data(), 512);
+        std::memcpy(out.data(), entry.data.data(), kSectorSize);
         return;
     }
     if (entry.valid && entry.dirty) {
@@ -220,10 +227,10 @@ void SDBlockStorage::ReadBlock(uint32_t lba, std::span<uint8_t, 512> out) {
     entry.lba = lba;
     entry.valid = true;
     entry.dirty = false;
-    std::memcpy(out.data(), entry.data.data(), 512);
+    std::memcpy(out.data(), entry.data.data(), kSectorSize);
 }
 
-void SDBlockStorage::WriteBlock(uint32_t lba, std::span<const uint8_t, 512> in) {
+void SDBlockStorage::WriteBlock(uint32_t lba, std::span<const uint8_t, kSectorSize> in) {
     if (is_folder_mount) {
         if (is_read_only) {
             return;
@@ -244,7 +251,7 @@ void SDBlockStorage::WriteBlock(uint32_t lba, std::span<const uint8_t, 512> in) 
     if (entry.valid && entry.dirty && entry.lba != lba) {
         WriteSectorToFile(entry.lba, entry.data);
     }
-    std::memcpy(entry.data.data(), in.data(), 512);
+    std::memcpy(entry.data.data(), in.data(), kSectorSize);
     entry.lba = lba;
     entry.valid = true;
     entry.dirty = true;
@@ -293,24 +300,7 @@ void SDBlockStorage::RemountFromState(const std::string& savedPath,
                 inOutTotalBlocks = static_cast<uint32_t>(SparseDiskImage::kTotalSectors);
             }
         } else {
-            imageFile.open(fsPath, std::ios::in | std::ios::out | std::ios::binary);
-            if (!imageFile.is_open()) {
-                imageFile.clear();
-                imageFile.open(fsPath, std::ios::in | std::ios::binary);
-                if (imageFile.is_open()) {
-                    inOutReadOnly = true;
-                }
-            } else {
-                inOutReadOnly = false;
-            }
-            if (imageFile.is_open()) {
-                imageFile.seekg(0, std::ios::end);
-                const std::streamoff fileSize = imageFile.tellg();
-                inOutTotalBlocks = (fileSize > 0) ? static_cast<uint32_t>(static_cast<uint64_t>(fileSize) >> 9) : 0U;
-                imageFile.seekg(0, std::ios::beg);
-                EnsureSectorCache();
-                InvalidateSectorCache();
-            } else {
+            if (!OpenImageAndInitCache(fsPath, false, inOutReadOnly, inOutTotalBlocks)) {
                 sectorCache.reset();
                 inOutMounted = false;
             }

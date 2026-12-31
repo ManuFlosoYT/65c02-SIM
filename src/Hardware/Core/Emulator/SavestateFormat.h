@@ -41,18 +41,6 @@ class SavestateFormat {
                          std::string& outLoadVersion,
                          const std::function<void()>& onResetHardware);
 
-    static bool SaveToBuffer(std::string& target,
-                             std::span<Hardware::ISerializable* const> components,
-                             const HardwareRig& rig,
-                             int targetIps,
-                             bool autoReload);
-
-    static bool LoadFromBuffer(std::span<char> buffer,
-                               std::span<Hardware::ISerializable* const> components,
-                               HardwareRig& rig,
-                               int& outTargetIps,
-                               bool& outAutoReload);
-
     static bool SaveRewindBuffer(std::string& target,
                                  const HardwareRig& rig,
                                  int targetIps,

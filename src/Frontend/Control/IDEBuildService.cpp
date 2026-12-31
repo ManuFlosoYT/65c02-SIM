@@ -1,8 +1,6 @@
 #include "Frontend/Control/IDEBuildService.h"
 
-#include <bit>
 #include <filesystem>
-#include <fstream>
 #include <utility>
 #include <vector>
 
@@ -15,21 +13,29 @@
 #include "Frontend/Control/StorageScriptController.h"
 #include "Frontend/Control/SymbolLoaderService.h"
 #include "Frontend/Platform/PlatformUtils.h"
+#include "Hardware/Core/FileUtils.h"
 
 namespace Control {
 
 namespace {
 
 bool WriteBinaryFile(const std::filesystem::path& path, const std::vector<uint8_t>& data) {
-    if (data.empty()) {
-        return false;
+    return Hardware::FileUtils::WriteBinaryFile(path, data, false, false);
+}
+
+std::expected<BuildResult, BuildDeployError> CompileCurrentOrError(IDEState& ide) {
+    if (ide.currentFilePath.empty()) {
+        const std::string err = "Error: Please save your file before compiling.";
+        ide.outputLog = err;
+        return std::unexpected(BuildDeployError{.message = err, .diagnostics = {}});
     }
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
-        return false;
+
+    auto result = IDEBuildService::CompileCurrentFile(ide);
+    if (!result.success || result.binary.empty()) {
+        return std::unexpected(
+            BuildDeployError{.message = result.log, .diagnostics = std::move(result.diagnostics)});
     }
-    out.write(std::bit_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    return static_cast<bool>(out);
+    return result;
 }
 
 bool LoadBuiltSymbols(ROMState& rom,
@@ -212,45 +218,31 @@ std::expected<BuildDeployResult, BuildDeployError> IDEBuildService::CompileAndDe
     Backend::IEmulatorBackend* backend,
     RomCartridgeController& romCartridge,
     StorageScriptController& storage) {
-    if (ide.currentFilePath.empty()) {
-        const std::string err = "Error: Please save your file before compiling.";
-        ide.outputLog = err;
-        return std::unexpected(BuildDeployError{.message = err, .diagnostics = {}});
-    }
-
-    auto result = CompileCurrentFile(ide);
-    if (!result.success || result.binary.empty()) {
-        return std::unexpected(
-            BuildDeployError{.message = result.log, .diagnostics = std::move(result.diagnostics)});
+    auto result = CompileCurrentOrError(ide);
+    if (!result) {
+        return std::unexpected(std::move(result.error()));
     }
 
     if (ide.mode == IDEMode::MicroDOS) {
-        return DeployMicroDosApp(ide, rom, backend, storage, result);
+        return DeployMicroDosApp(ide, rom, backend, storage, *result);
     }
-    return DeployRomBinary(ide, rom, emulation, backend, romCartridge, result);
+    return DeployRomBinary(ide, rom, emulation, backend, romCartridge, *result);
 }
 
 std::expected<ExportCompileResult, BuildDeployError> IDEBuildService::CompileForExport(IDEState& ide) {
-    if (ide.currentFilePath.empty()) {
-        const std::string err = "Error: Please save your file before compiling.";
-        ide.outputLog = err;
-        return std::unexpected(BuildDeployError{.message = err, .diagnostics = {}});
+    auto result = CompileCurrentOrError(ide);
+    if (!result) {
+        return std::unexpected(std::move(result.error()));
     }
 
-    auto result = CompileCurrentFile(ide);
-    if (!result.success || result.binary.empty()) {
-        return std::unexpected(
-            BuildDeployError{.message = result.log, .diagnostics = std::move(result.diagnostics)});
-    }
-
-    ide.exportBinary = std::move(result.binary);
+    ide.exportBinary = std::move(result->binary);
     const bool isMicroDosApp = (ide.mode == IDEMode::MicroDOS);
     ide.outputLog += isMicroDosApp
                          ? "\nCompilation successful. Choose where to save the .app file."
                          : "\nCompilation successful. Choose where to save the .bin file.";
     return ExportCompileResult{
         .isMicroDosApp = isMicroDosApp,
-        .diagnostics = std::move(result.diagnostics),
+        .diagnostics = std::move(result->diagnostics),
     };
 }
 

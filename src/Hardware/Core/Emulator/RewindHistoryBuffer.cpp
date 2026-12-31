@@ -162,7 +162,8 @@ void RewindHistoryBuffer::PushDeltaLocked(SnapshotDelta&& delta, std::string& cu
     lastCapturedInstructions = currentInstructions;
 }
 
-void RewindHistoryBuffer::PushState(std::string& currentStateStr, uint64_t currentCycles, uint64_t currentInstructions) {
+void RewindHistoryBuffer::PushStateImpl(std::string& currentStateStr, uint64_t currentCycles,
+                                        uint64_t currentInstructions, bool skipIfUnchanged) {
     std::string prevState;
     uint64_t prevCycles = 0;
     uint64_t prevInstructions = 0;
@@ -200,53 +201,22 @@ void RewindHistoryBuffer::PushState(std::string& currentStateStr, uint64_t curre
         scratchDelta = std::move(delta);
         return;
     }
-    PushDeltaLocked(std::move(delta), currentStateStr, prevState, currentCycles, currentInstructions);
-}
 
-void RewindHistoryBuffer::PushPreStepState(std::string& currentStateStr, uint64_t currentCycles,
-                                           uint64_t currentInstructions) {
-    std::string prevState;
-    uint64_t prevCycles = 0;
-    uint64_t prevInstructions = 0;
-    uint64_t epoch = 0;
-    SnapshotDelta delta;
-
-    {
-        std::scoped_lock lock(rewindMutex);
-        if (rewindBuffer.empty()) {
-            rewindBuffer.resize(MAX_REWIND_STATES);
-        }
-        if (lastCapturedState.empty()) {
-            std::swap(lastCapturedState, currentStateStr);
-            lastCapturedCycles = currentCycles;
-            lastCapturedInstructions = currentInstructions;
-            return;
-        }
-        epoch = stateEpoch;
-        prevState = std::move(lastCapturedState);
-        prevCycles = lastCapturedCycles;
-        prevInstructions = lastCapturedInstructions;
-        if (count < MAX_REWIND_STATES) {
-            delta = std::move(rewindBuffer[(head + count) % MAX_REWIND_STATES]);
-        } else {
-            delta = std::move(scratchDelta);
-        }
-    }
-
-    CreateXORDiff(delta, prevState, currentStateStr, prevCycles, prevInstructions);
-
-    std::scoped_lock lock(rewindMutex);
-    if (stateEpoch != epoch) {
-        scratchDelta = std::move(delta);
-        return;
-    }
-
-    if (delta.runs.empty() && !delta.isFullState && !delta.hasSizeChange) {
+    if (skipIfUnchanged && delta.runs.empty() && !delta.isFullState && !delta.hasSizeChange) {
         lastCapturedState = std::move(prevState);
         scratchDelta = std::move(delta);
         return;
     }
     PushDeltaLocked(std::move(delta), currentStateStr, prevState, currentCycles, currentInstructions);
+}
+
+void RewindHistoryBuffer::PushState(std::string& currentStateStr, uint64_t currentCycles, uint64_t currentInstructions) {
+    PushStateImpl(currentStateStr, currentCycles, currentInstructions, false);
+}
+
+void RewindHistoryBuffer::PushPreStepState(std::string& currentStateStr, uint64_t currentCycles,
+                                           uint64_t currentInstructions) {
+    PushStateImpl(currentStateStr, currentCycles, currentInstructions, true);
 }
 
 bool RewindHistoryBuffer::PopRewind(std::string& outState, uint64_t& outCycles, uint64_t& outInstructions) {
@@ -278,46 +248,40 @@ bool RewindHistoryBuffer::CanRewind() const noexcept {
     return canRewind.load(std::memory_order_acquire);
 }
 
-void RewindHistoryBuffer::Clear() {
-    std::scoped_lock lock(rewindMutex);
+void RewindHistoryBuffer::ClearLocked(bool releaseCapacity) {
     ++stateEpoch;
-    if (!rewindBuffer.empty()) {
-        for (size_t i = 0; i < count; ++i) {
-            const size_t idx = (head + i) % MAX_REWIND_STATES;
-            rewindBuffer[idx] = SnapshotDelta{};
+    if (releaseCapacity) {
+        rewindBuffer.clear();
+        rewindBuffer.shrink_to_fit();
+        std::string().swap(lastCapturedState);
+    } else {
+        if (!rewindBuffer.empty()) {
+            for (size_t i = 0; i < count; ++i) {
+                const size_t idx = (head + i) % MAX_REWIND_STATES;
+                rewindBuffer[idx] = SnapshotDelta{};
+            }
         }
+        lastCapturedState.clear();
     }
     scratchDelta = SnapshotDelta{};
     head = 0;
     count = 0;
     canRewind.store(false, std::memory_order_release);
-    lastCapturedState.clear();
     lastCapturedCycles = 0;
     lastCapturedInstructions = 0;
     rewindSliceCounter = 0;
+}
+
+void RewindHistoryBuffer::Clear() {
+    std::scoped_lock lock(rewindMutex);
+    ClearLocked(false);
 }
 
 void RewindHistoryBuffer::SetEnabled(bool enabled) {
     rewindSnapshotsEnabled.store(enabled, std::memory_order_relaxed);
     if (!enabled) {
         std::scoped_lock lock(rewindMutex);
-        ++stateEpoch;
-        rewindBuffer.clear();
-        rewindBuffer.shrink_to_fit();
-        scratchDelta = SnapshotDelta{};
-        head = 0;
-        count = 0;
-        canRewind.store(false, std::memory_order_release);
-        std::string().swap(lastCapturedState);
-        lastCapturedCycles = 0;
-        lastCapturedInstructions = 0;
-        rewindSliceCounter = 0;
-    }
-}
-
-void RewindHistoryBuffer::SetInterval(int n) noexcept {
-    if (n > 0) {
-        rewindInterval.store(n, std::memory_order_relaxed);
+        ClearLocked(true);
     }
 }
 

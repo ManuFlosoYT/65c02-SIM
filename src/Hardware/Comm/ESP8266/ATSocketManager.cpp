@@ -43,6 +43,46 @@ void ATSocketManager::CancelAndCloseConnection(ATConnection& conn) {
     (void)ec;
 }
 
+void ATSocketManager::StopAndCloseConnection(ATConnection& conn) {
+    CancelAndCloseConnection(conn);
+    conn.StopRxThread();
+}
+
+void ATSocketManager::SendConnectResponse(int linkId) {
+    if (esp.IsMuxEnabled()) {
+        esp.EnqueueResponse(std::to_string(linkId) + ",CONNECT\r\n\r\nOK\r\n");
+    } else {
+        esp.EnqueueResponse("CONNECT\r\n\r\nOK\r\n");
+    }
+}
+
+void ATSocketManager::WaitForRxBuffer(const ATConnection& conn) const {
+    while (conn.active.load(std::memory_order_acquire)) {
+        if (esp.IsRxBufferFull()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } else {
+            break;
+        }
+    }
+}
+
+template <typename SocketT>
+bool ATSocketManager::HandleRxError(int linkId, ATConnection& conn, SocketT* waitSocket) {
+    if (waitSocket != nullptr) {
+        asio::error_code waitErrCode;
+        waitSocket->wait(asio::socket_base::wait_read, waitErrCode);
+        if (!conn.active.load(std::memory_order_acquire)) {
+            return false;
+        }
+        if (!waitErrCode || waitErrCode == asio::error::interrupted) {
+            return true;
+        }
+    }
+    conn.active.store(false, std::memory_order_release);
+    esp.EnqueueLinkClosedResponse(linkId);
+    return false;
+}
+
 void ATSocketManager::ConnectTCP(int linkId, std::string_view host, int port) {
     if (linkId < 0 || linkId >= kMaxConnections) {
         esp.EnqueueResponse("\r\nID ERROR\r\nERROR\r\n");
@@ -53,8 +93,7 @@ void ATSocketManager::ConnectTCP(int linkId, std::string_view host, int port) {
 
     {
         std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-        CancelAndCloseConnection(conn);
-        conn.StopRxThread();
+        StopAndCloseConnection(conn);
         conn.tcpSocket = std::make_unique<asio::ip::tcp::socket>(ctx);
 
         asio::ip::tcp::resolver resolver(ctx);
@@ -86,11 +125,7 @@ void ATSocketManager::ConnectTCP(int linkId, std::string_view host, int port) {
         conn.rxThread = std::thread(&ATSocketManager::RxLoopTCP, this, linkId);
     }
 
-    if (esp.IsMuxEnabled()) {
-        esp.EnqueueResponse(std::to_string(linkId) + ",CONNECT\r\n\r\nOK\r\n");
-    } else {
-        esp.EnqueueResponse("CONNECT\r\n\r\nOK\r\n");
-    }
+    SendConnectResponse(linkId);
 }
 
 void ATSocketManager::ConnectUDP(int linkId, std::string_view host, int port, int localPort, int mode) {
@@ -103,8 +138,7 @@ void ATSocketManager::ConnectUDP(int linkId, std::string_view host, int port, in
 
     {
         std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-        CancelAndCloseConnection(conn);
-        conn.StopRxThread();
+        StopAndCloseConnection(conn);
         conn.udpSocket = std::make_unique<asio::ip::udp::socket>(ctx);
 
         asio::error_code openErrCode;
@@ -156,11 +190,7 @@ void ATSocketManager::ConnectUDP(int linkId, std::string_view host, int port, in
         conn.rxThread = std::thread(&ATSocketManager::RxLoopUDP, this, linkId);
     }
 
-    if (esp.IsMuxEnabled()) {
-        esp.EnqueueResponse(std::to_string(linkId) + ",CONNECT\r\n\r\nOK\r\n");
-    } else {
-        esp.EnqueueResponse("CONNECT\r\n\r\nOK\r\n");
-    }
+    SendConnectResponse(linkId);
 }
 
 void ATSocketManager::ConnectSSL(int linkId, std::string_view host, int port) {
@@ -176,8 +206,7 @@ void ATSocketManager::ConnectSSL(int linkId, std::string_view host, int port) {
 
     {
         std::lock_guard<std::recursive_mutex> lock(conn.rxThreadMutex);
-        CancelAndCloseConnection(conn);
-        conn.StopRxThread();
+        StopAndCloseConnection(conn);
 
         if (host.empty() || port <= 0) {
             esp.EnqueueResponse("\r\nERROR\r\n");
@@ -191,26 +220,18 @@ void ATSocketManager::ConnectSSL(int linkId, std::string_view host, int port) {
         conn.active.store(true, std::memory_order_release);
     }
 
-    if (esp.IsMuxEnabled()) {
-        esp.EnqueueResponse(std::to_string(linkId) + ",CONNECT\r\n\r\nOK\r\n");
-    } else {
-        esp.EnqueueResponse("CONNECT\r\n\r\nOK\r\n");
-    }
+    SendConnectResponse(linkId);
 }
 
 void ATSocketManager::DisconnectLink(int linkId) {
     if (linkId >= 0 && linkId < kMaxConnections) {
-        auto& conn = connections.at(linkId);
-        CancelAndCloseConnection(conn);
-        conn.StopRxThread();
+        StopAndCloseConnection(connections.at(linkId));
     }
 }
 
 void ATSocketManager::DisconnectAll() {
     for (int i = 0; i < kMaxConnections; ++i) {
-        auto& conn = connections.at(i);
-        CancelAndCloseConnection(conn);
-        conn.StopRxThread();
+        DisconnectLink(i);
     }
 }
 
@@ -306,13 +327,7 @@ void ATSocketManager::RxLoopTCP(int linkId) {
     std::array<char, 1024> buffer{};
 
     while (conn.active.load(std::memory_order_acquire)) {
-        while (conn.active.load(std::memory_order_acquire)) {
-            if (esp.IsRxBufferFull()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            } else {
-                break;
-            }
-        }
+        WaitForRxBuffer(conn);
         if (!conn.active.load(std::memory_order_acquire)) break;
 
         asio::error_code rxErrCode;
@@ -334,18 +349,9 @@ void ATSocketManager::RxLoopTCP(int linkId) {
         }
 
         if (rxErrCode) {
-            if (waitSocket != nullptr) {
-                asio::error_code waitErrCode;
-                waitSocket->wait(asio::socket_base::wait_read, waitErrCode);
-                if (!conn.active.load(std::memory_order_acquire)) {
-                    break;
-                }
-                if (!waitErrCode || waitErrCode == asio::error::interrupted) {
-                    continue;
-                }
+            if (HandleRxError(linkId, conn, waitSocket)) {
+                continue;
             }
-            conn.active.store(false, std::memory_order_release);
-            esp.EnqueueLinkClosedResponse(linkId);
             break;
         }
     }
@@ -356,13 +362,7 @@ void ATSocketManager::RxLoopUDP(int linkId) {
     std::array<char, 1024> buffer{};
 
     while (conn.active.load(std::memory_order_acquire)) {
-        while (conn.active.load(std::memory_order_acquire)) {
-            if (esp.IsRxBufferFull()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            } else {
-                break;
-            }
-        }
+        WaitForRxBuffer(conn);
         if (!conn.active.load(std::memory_order_acquire)) break;
 
         asio::error_code rxErrCode;
@@ -383,18 +383,9 @@ void ATSocketManager::RxLoopUDP(int linkId) {
         }
 
         if (rxErrCode) {
-            if (waitSocket != nullptr) {
-                asio::error_code waitErrCode;
-                waitSocket->wait(asio::socket_base::wait_read, waitErrCode);
-                if (!conn.active.load(std::memory_order_acquire)) {
-                    break;
-                }
-                if (!waitErrCode || waitErrCode == asio::error::interrupted) {
-                    continue;
-                }
+            if (HandleRxError(linkId, conn, waitSocket)) {
+                continue;
             }
-            conn.active.store(false, std::memory_order_release);
-            esp.EnqueueLinkClosedResponse(linkId);
             break;
         }
 
@@ -489,8 +480,7 @@ void ATSocketManager::AcceptLoop() {
             if (!lock.owns_lock() || conn.active.load(std::memory_order_acquire)) {
                 continue;
             }
-            CancelAndCloseConnection(conn);
-            conn.StopRxThread();
+            StopAndCloseConnection(conn);
             asio::error_code nbErrCode;
             socket->non_blocking(true, nbErrCode);
             conn.tcpSocket = std::move(socket);
@@ -517,15 +507,6 @@ void ATSocketManager::AcceptLoop() {
     }
 }
 
-int ATSocketManager::FindFreeLinkId() const {
-    for (int i = 0; i < kMaxConnections; ++i) {
-        if (!connections.at(i).active) {
-            return i;
-        }
-    }
-    return -1;
-}
-
 bool ATSocketManager::IsAnyConnectionActive() const {
     for (int i = 0; i < kMaxConnections; ++i) {
         if (connections.at(i).active) {
@@ -540,10 +521,6 @@ bool ATSocketManager::IsConnectionActive(int linkId) const {
         return false;
     }
     return connections.at(linkId).active;
-}
-
-const ATConnection& ATSocketManager::GetConnection(int linkId) const {
-    return connections.at(linkId);
 }
 
 bool ATSocketManager::GetConnectionStatus(int linkId, std::string& outProtocol, std::string& outHost,

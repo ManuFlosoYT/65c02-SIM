@@ -6,17 +6,14 @@
 #include "Hardware/Audio/NSF/NSFTraceWriter.h"
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/Core/Bus.h"
+#include "Hardware/Core/FileUtils.h"
 #include "Hardware/Core/IBusDevice.h"
-#include "Hardware/Core/Logger.h"
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <ios>
 #include <istream>
 #include <memory>
 #include <ostream>
@@ -74,21 +71,12 @@ void CallSubroutine(CPU& cpu, Bus& bus, uint16_t targetAddr, uint32_t maxCycles)
 }  // namespace
 
 NSFRunResult NSFRunner::RunFile(const std::string& nsfPath, const NSFRunConfig& config) {
-    std::ifstream in(nsfPath, std::ios::binary | std::ios::ate);
-    if (!in.is_open()) {
+    std::vector<uint8_t> buffer;
+    if (!FileUtils::ReadBinaryFile(nsfPath, buffer, false)) {
         NSFRunResult res;
-        res.errorMessage = "Failed to open NSF file: " + nsfPath;
+        res.errorMessage = "Failed to read NSF file: " + nsfPath;
         return res;
     }
-    const auto fileSize = in.tellg();
-    if (fileSize <= 0) {
-        NSFRunResult res;
-        res.errorMessage = "NSF file is empty: " + nsfPath;
-        return res;
-    }
-    std::vector<uint8_t> buffer(static_cast<size_t>(fileSize));
-    in.seekg(0, std::ios::beg);
-    in.read(std::bit_cast<char*>(buffer.data()), fileSize);
     return RunFromMemory(buffer, config);
 }
 
@@ -101,8 +89,8 @@ NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NS
     }
 
     const bool isPal = (parsed.palNtscBits & 0x03U) == 0x01U;
-    const uint16_t speedUs = isPal ? ((parsed.playSpeedPal > 0U) ? parsed.playSpeedPal : 19997U)
-                                   : ((parsed.playSpeedNtsc > 0U) ? parsed.playSpeedNtsc : 16639U);
+    const uint16_t speedUs = isPal ? ((parsed.playSpeedPal > 0U) ? parsed.playSpeedPal : NSF::kDefaultPlaySpeedPalUs)
+                                   : ((parsed.playSpeedNtsc > 0U) ? parsed.playSpeedNtsc : NSF::kDefaultPlaySpeedNtscUs);
     result.fps = 1000000.0 / static_cast<double>(speedUs);
     result.songName = std::move(parsed.songName);
     result.artist = std::move(parsed.artist);
@@ -188,20 +176,6 @@ NSFRunResult NSFRunner::RunFromMemory(std::span<const uint8_t> nsfData, const NS
 
 bool NSFRunner::WriteTraceJson(const NSFRunResult& result, const std::string& outputPath) {
     return NSF::NSFTraceWriter::WriteJson(result, outputPath);
-}
-
-bool NSFRunner::RunAndWriteTrace(const std::string& nsfPath, const std::string& outputPath,
-                                 const NSFRunConfig& config) {
-    const NSFRunResult res = RunFile(nsfPath, config);
-    if (!res.success) {
-        Core::Logger::Error("[NSFRunner] Error: {}", res.errorMessage);
-        return false;
-    }
-    if (!WriteTraceJson(res, outputPath)) {
-        Core::Logger::Error("[NSFRunner] Failed to write trace JSON to: {}", outputPath);
-        return false;
-    }
-    return true;
 }
 
 }  // namespace Hardware

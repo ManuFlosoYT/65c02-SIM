@@ -1,5 +1,5 @@
 #include "Lexer.h"
-#include <charconv>
+#include "Hardware/Core/ByteUtils.h"
 
 namespace System::Hardware::Scripting::Lang {
 
@@ -191,7 +191,7 @@ void Lexer::numberToken() {
     if (source[start] == '0' && (peek() == 'x' || peek() == 'X')) {
         advance();
         base = 16;
-        while (isDigit(peek()) || (peek() >= 'a' && peek() <= 'f') || (peek() >= 'A' && peek() <= 'F')) {
+        while (::Hardware::ByteUtils::IsHexDigit(peek())) {
             advance();
         }
     } else {
@@ -213,7 +213,7 @@ void Lexer::numberToken() {
 }
 
 void Lexer::hexDollarToken() {
-    while (isDigit(peek()) || (peek() >= 'a' && peek() <= 'f') || (peek() >= 'A' && peek() <= 'F')) {
+    while (::Hardware::ByteUtils::IsHexDigit(peek())) {
         advance();
     }
     std::string_view numView = source.substr(start, current - start);

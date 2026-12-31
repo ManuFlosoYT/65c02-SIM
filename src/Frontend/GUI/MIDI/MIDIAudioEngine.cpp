@@ -5,6 +5,7 @@
 #include <cstdint>
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI::MIDI {
 
@@ -24,12 +25,11 @@ void MIDIAudioEngine::EnsureSIDReady(Backend::IEmulatorBackend* backend) {
         sid.EnableSound(true);
     }
     sid.SetEmulationPaused(false);
-    constexpr double CLOCK_NTSC_HZ = 1000000.0;
-    constexpr double CLOCK_PAL_HZ = 985248.0;
-    const double sidClock = synth_.IsNTSC() ? CLOCK_NTSC_HZ : CLOCK_PAL_HZ;
+    const double sidClock = synth_.IsNTSC() ? Hardware::SidConstants::kNativeClockNtscHz
+                                            : Hardware::SidConstants::kNativeClockPalHz;
     sid.SetCpuClockRate(sidClock);
-    if (synth_.GetRegCache(0x18) == -1) {
-        synth_.WriteReg(sid, 0x18, 0x0F, true);
+    if (synth_.GetRegCache(Hardware::SidConstants::kRegFilterModeVol) == -1) {
+        synth_.WriteReg(sid, Hardware::SidConstants::kRegFilterModeVol, 0x0F, true);
     }
     lastSidBackend_ = backend;
     lastSidNtsc_ = synth_.IsNTSC();
@@ -50,7 +50,8 @@ void MIDIAudioEngine::TriggerAuditionNote(Backend::IEmulatorBackend* backend, in
         MIDISoundBank::GetInstrumentParams(program, channel, note, velocity, sid.GetModel(), customWaveOverride);
 
     int voiceIdx = 0;
-    if (auditionActive_ && auditionVoiceIndex_ >= 0 && auditionVoiceIndex_ < 3) {
+    if (auditionActive_ && auditionVoiceIndex_ >= 0 &&
+        auditionVoiceIndex_ < static_cast<int>(Hardware::SidConstants::kMaxVoices)) {
         voiceIdx = auditionVoiceIndex_;
     } else if (synth_.AnyVoiceActive()) {
         voiceIdx = synth_.AllocateVoice(note, channel, transport_.GetPlayheadSeconds(), params.features, role, channel, -1);
@@ -64,7 +65,6 @@ void MIDIAudioEngine::TriggerAuditionNote(Backend::IEmulatorBackend* backend, in
 
     auditionActive_ = true;
     auditionVoiceIndex_ = voiceIdx;
-    auditionNote_ = note;
     auditionChannel_ = channel;
     auditionElapsedSec_ = 0.0;
     auditionReleased_ = false;
@@ -122,22 +122,6 @@ void MIDIAudioEngine::Stop(Backend::IEmulatorBackend* backend) {
     sid.SetCpuClockRate(static_cast<double>(backend->GetTargetIPS()));
 }
 
-void MIDIAudioEngine::Reset(Backend::IEmulatorBackend* backend) {
-    synth_.ResetRegCache();
-    lastSidReady_ = false;
-    lastSidBackend_ = nullptr;
-    Stop(backend);
-}
-
-void MIDIAudioEngine::Reset() {
-    synth_.Reset();
-    transport_.Reset();
-    lastSidReady_ = false;
-    lastSidBackend_ = nullptr;
-    lastChannelRevision_ = std::numeric_limits<std::uint64_t>::max();
-    lastChannelProject_ = nullptr;
-}
-
 void MIDIAudioEngine::AllNotesOff(Hardware::SID& sid) {
     synth_.AllNotesOff(sid);
     transport_.ClearSequenceNotes();
@@ -153,7 +137,7 @@ void MIDIAudioEngine::Update(Backend::IEmulatorBackend* backend, const MIDIProje
     }
 
     if (!lastSidReady_ || lastSidBackend_ != backend || lastSidNtsc_ != synth_.IsNTSC() ||
-        synth_.GetRegCache(0x18) == -1) {
+        synth_.GetRegCache(Hardware::SidConstants::kRegFilterModeVol) == -1) {
         EnsureSIDReady(backend);
     }
     Hardware::SID& sid = backend->GetSID();
@@ -186,7 +170,7 @@ void MIDIAudioEngine::Update(Backend::IEmulatorBackend* backend, const MIDIProje
 
         if (auditionActive_) {
             auditionElapsedSec_ += stepSec;
-            const bool isDrum = (auditionChannel_ == 9);
+            const bool isDrum = (auditionChannel_ == Constants::kPercussionChannel);
             if ((isDrum && auditionElapsedSec_ >= 0.15) || (auditionReleased_ && auditionElapsedSec_ >= 0.12)) {
                 synth_.TriggerVoiceNoteOff(sid, auditionVoiceIndex_);
                 auditionActive_ = false;

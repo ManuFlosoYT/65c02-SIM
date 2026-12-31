@@ -70,72 +70,51 @@ public:
 namespace Hardware::Instructions {
 
 template <bool Debug>
-inline void TakeBranch(CPU& cpu, Bus& bus, int8_t dir) {
-    Addressing::BranchRelative<Debug>(cpu, bus, dir);
+[[gnu::always_inline]] inline void ExecuteConditionalBranch(CPU& cpu, Bus& bus, bool condition) {
+    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
+    if (condition) {
+        Addressing::BranchRelative<Debug>(cpu, bus, dir);
+    }
 }
 
 template <bool Debug>
 inline void BCC::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.C == 0) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.C == 0);
 }
 
 template <bool Debug>
 inline void BCS::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.C == 1) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.C == 1);
 }
 
 template <bool Debug>
 inline void BEQ::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.Z == 1) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.Z == 1);
 }
 
 template <bool Debug>
 inline void BNE::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.Z == 0) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.Z == 0);
 }
 
 template <bool Debug>
 inline void BMI::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.N == 1) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.N == 1);
 }
 
 template <bool Debug>
 inline void BPL::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.N == 0) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.N == 0);
 }
 
 template <bool Debug>
 inline void BVC::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.V == 0) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.V == 0);
 }
 
 template <bool Debug>
 inline void BVS::Execute(CPU& cpu, Bus& bus) {
-    const auto dir = static_cast<int8_t>(cpu.FetchByte<Debug>(bus));
-    if (cpu.V == 1) {
-        TakeBranch<Debug>(cpu, bus, dir);
-    }
+    ExecuteConditionalBranch<Debug>(cpu, bus, cpu.V == 1);
 }
 
 template <bool Debug>

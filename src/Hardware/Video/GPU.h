@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Core/TripleBuffer.h"
 #include "Hardware/Video/RasterTimingGenerator.h"
@@ -15,14 +16,14 @@ namespace Hardware {
 
 class GPU : public IBusDevice {
    public:
-    static constexpr Byte VRAM_WIDTH = 100;
-    static constexpr Byte VRAM_HEIGHT = 75;
+    static constexpr Byte VRAM_WIDTH = VideoConstants::kVramWidth;
+    static constexpr Byte VRAM_HEIGHT = VideoConstants::kVramHeight;
 
-    static constexpr Byte DISPLAY_WIDTH = 132;
-    static constexpr Byte DISPLAY_HEIGHT = 78;
+    static constexpr Byte DISPLAY_WIDTH = VideoConstants::kDisplayWidth;
+    static constexpr Byte DISPLAY_HEIGHT = VideoConstants::kDisplayHeight;
 
     // Scanline threshold for GPU blanking interval
-    static constexpr Byte VRAM_HEIGHT_DRAWABLE_BY_CPU = 64;
+    static constexpr Byte VRAM_HEIGHT_DRAWABLE_BY_CPU = VideoConstants::kVramHeightDrawableByCpu;
 
     using VRAMBuffer = std::array<std::array<Byte, VRAM_WIDTH>, VRAM_HEIGHT>;
 
@@ -89,30 +90,31 @@ class GPU : public IBusDevice {
 
 namespace Hardware {
 
+[[gnu::always_inline]] [[nodiscard]] inline constexpr bool DecodeVramCoords(Word addr, Byte& x, Byte& y) noexcept {
+    x = static_cast<Byte>(addr & VideoConstants::kVramCoordMask);
+    y = static_cast<Byte>((addr >> VideoConstants::kVramRowShift) & VideoConstants::kVramCoordMask);
+    return x < VideoConstants::kVramWidth && y < VideoConstants::kVramHeight;
+}
+
 inline GPU::GPU() { Reset(); }
 
 inline void GPU::Write(Word addr, Byte val) {
-    Byte pixelXAddr = addr & 0x7F;
-    Byte pixelYAddr = (addr >> 7) & 0x7F;
-    if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) [[likely]] {
+    Byte pixelXAddr = 0;
+    Byte pixelYAddr = 0;
+    if (DecodeVramCoords(addr, pixelXAddr, pixelYAddr)) [[likely]] {
         vram[pixelYAddr][pixelXAddr] = val;
         vramDirtyLocal = true;
     }
 }
 
 inline void GPU::WriteDirect(Word addr, Byte val) {
-    Byte pixelXAddr = addr & 0x7F;
-    Byte pixelYAddr = (addr >> 7) & 0x7F;
-    if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) [[likely]] {
-        vram[pixelYAddr][pixelXAddr] = val;
-        vramDirtyLocal = true;
-    }
+    Write(addr, val);
 }
 
 inline Hardware::Byte GPU::Read(Word addr) {
-    Byte pixelXAddr = addr & 0x7F;
-    Byte pixelYAddr = (addr >> 7) & 0x7F;
-    if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) [[likely]] {
+    Byte pixelXAddr = 0;
+    Byte pixelYAddr = 0;
+    if (DecodeVramCoords(addr, pixelXAddr, pixelYAddr)) [[likely]] {
         return vram[pixelYAddr][pixelXAddr];
     }
     return 0;

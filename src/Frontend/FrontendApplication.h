@@ -23,7 +23,6 @@ class DebuggerHost;
 class IDEPanel;
 class LCDPanel;
 class MIDIWorkspacePanel;
-class RegistersPanel;
 class ScriptConsolePanel;
 class SIDViewerPanel;
 class VideoRenderSurface;
@@ -72,7 +71,6 @@ private:
     std::unique_ptr<GUI::VideoRenderSurface> videoSurface_;
     std::unique_ptr<GUI::DebuggerHost> debuggerHost_;
     std::unique_ptr<GUI::ControlPanel> controlPanel_;
-    std::unique_ptr<GUI::RegistersPanel> registersPanel_;
     std::unique_ptr<GUI::LCDPanel> lcdPanel_;
     std::unique_ptr<GUI::ConsolePanel> consolePanel_;
     std::unique_ptr<GUI::ScriptConsolePanel> scriptConsolePanel_;

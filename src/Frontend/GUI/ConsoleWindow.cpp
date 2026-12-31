@@ -13,6 +13,7 @@
 #include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SDKManager.h"
 #include "Frontend/Control/UIModalState.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Frontend/Platform/PlatformInput.h"
@@ -45,17 +46,9 @@ void DrawLoadFileButton(const ROMState& rom, RomCartridgeController& romCartridg
             });
         }
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        if (cartLoaded) {
-            ImGui::TextUnformatted("Eject currently loaded cartridge");
-        } else if (rom.loaded) {
-            ImGui::TextUnformatted("Eject currently loaded ROM");
-        } else {
-            ImGui::TextUnformatted("Open file dialog to load a 65C02 binary ROM (.bin) or Cartridge (.65c)");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(cartLoaded ? "Eject currently loaded cartridge"
+                                  : (rom.loaded ? "Eject currently loaded ROM"
+                                                : "Open file dialog to load a 65C02 binary ROM (.bin) or Cartridge (.65c)"));
 }
 
 void DrawSDKButton(SDKState& sdk) {
@@ -77,11 +70,7 @@ void DrawSDKButton(SDKState& sdk) {
             sdk.showPopup = true;
         }
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Browse pre-compiled SDK sample ROMs and demos");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Browse pre-compiled SDK sample ROMs and demos");
 }
 
 void DrawIDEButton(const ROMState& rom, bool cartLoaded, const std::function<void()>& onOpenIDE) {
@@ -92,19 +81,13 @@ void DrawIDEButton(const ROMState& rom, bool cartLoaded, const std::function<voi
         }
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (cartLoaded || rom.loaded) {
-            ImGui::TextUnformatted("Eject cartridge/ROM first to use the IDE");
-        } else {
-            ImGui::TextUnformatted("Open integrated C/Assembly code editor and compiler");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip((cartLoaded || rom.loaded) ? "Eject cartridge/ROM first to use the IDE"
+                                                  : "Open integrated C/Assembly code editor and compiler",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 }
 
 float EstimateButtonWidth(const char* label) {
-    return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0F;
+    return CalcButtonWidth(label);
 }
 
 struct WrappingRow {
@@ -145,21 +128,13 @@ void ConsolePanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
     if (ImGui::Button("Copy Output")) {
         ImGui::OpenPopup("CopyConsoleOutput");
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Copy console terminal text to clipboard");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Copy console terminal text to clipboard");
 
     row.PlaceNext(EstimateButtonWidth("Paste"));
     if (ImGui::Button("Paste")) {
         PasteClipboardToBackend(backend);
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Paste text from clipboard (Ctrl+V)");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Paste text from clipboard (Ctrl+V)");
 
     if (Frontend::Platform::SupportsIDE()) {
         row.PlaceNext(EstimateButtonWidth("Open IDE"));

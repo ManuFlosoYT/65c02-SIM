@@ -15,6 +15,8 @@
 #include <string>
 #include <system_error>
 
+#include "Frontend/FrontendConstants.h"
+
 namespace Frontend::Platform {
 
 bool OpenURL(std::string_view url) {
@@ -26,15 +28,37 @@ bool OpenURL(std::string_view url) {
 }
 
 std::filesystem::path GetExecutableDirectory() {
-    static const std::filesystem::path cached = []() {
-        std::error_code ec;
-        auto exePath = std::filesystem::read_symlink("/proc/self/exe", ec);
-        if (!ec && !exePath.empty()) {
-            return exePath.parent_path();
+    const auto exePath = GetExecutablePath();
+    return exePath.empty() ? std::filesystem::current_path() : exePath.parent_path();
+}
+
+std::filesystem::path FindExecutableInPath(std::string_view name) {
+    if (name.empty()) {
+        return {};
+    }
+    const char* pathEnv = std::getenv("PATH");
+    if (pathEnv == nullptr || pathEnv[0] == '\0') {
+        return {};
+    }
+    const std::string_view pathView(pathEnv);
+    std::error_code ec;
+    size_t start = 0;
+    while (start <= pathView.size()) {
+        const size_t sep = pathView.find(':', start);
+        const std::string_view dir = (sep == std::string_view::npos)
+                                         ? pathView.substr(start)
+                                         : pathView.substr(start, sep - start);
+        const std::filesystem::path candidate =
+            dir.empty() ? std::filesystem::path(name) : std::filesystem::path(dir) / name;
+        if (access(candidate.c_str(), X_OK) == 0 && !std::filesystem::is_directory(candidate, ec)) {
+            return candidate;
         }
-        return std::filesystem::current_path();
-    }();
-    return cached;
+        if (sep == std::string_view::npos) {
+            break;
+        }
+        start = sep + 1;
+    }
+    return {};
 }
 
 static bool IsDirectoryWritable(const std::filesystem::path& dir) {
@@ -150,7 +174,7 @@ static std::filesystem::path ResolveXdgAppDirectory(const char* xdgEnvVar, const
         base = std::filesystem::temp_directory_path(ec);
     }
 
-    auto dir = base / "65c02-SIM";
+    auto dir = base / Frontend::kAppDirName;
     std::filesystem::create_directories(dir, ec);
     return dir;
 }
@@ -308,7 +332,6 @@ void EnsurePlatformDependencies() {
 void EnsureVideoEncoderDependencies() {}
 
 void ShowSoftKeyboard() {}
-void HideSoftKeyboard() {}
 bool IsTouchDevice() { return false; }
 
 }  // namespace Frontend::Platform

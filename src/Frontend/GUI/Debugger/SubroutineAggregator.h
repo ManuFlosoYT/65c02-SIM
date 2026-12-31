@@ -21,6 +21,7 @@ struct SubroutineMetric {
 };
 
 [[nodiscard]] std::string FormatHex16(uint16_t addr);
+[[nodiscard]] bool MatchesLoweredFilter(std::string_view name, uint16_t addr, std::string_view loweredFilter) noexcept;
 [[nodiscard]] bool MatchesSubroutineFilter(std::string_view name, uint16_t addr, std::string_view filter);
 
 class SubroutineAggregator {

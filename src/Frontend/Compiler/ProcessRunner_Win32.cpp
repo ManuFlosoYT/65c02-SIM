@@ -1,15 +1,8 @@
 #include "ProcessRunner.h"
-#include <fstream>
+#include "Hardware/Core/FileUtils.h"
 #include <string>
 #include <string_view>
 #include <windows.h>
-
-static void WriteTextFile(const std::string& path, const std::string& txt) {
-    std::ofstream out(path, std::ios::binary);
-    if (out) {
-        out << txt;
-    }
-}
 
 static std::wstring ToWide(std::string_view utf8) {
     if (utf8.empty()) {
@@ -53,7 +46,8 @@ int ProcessRunner::PlatformRunCommand(const std::string& cmd,
     const wchar_t* lpCurrentDir = workingDir.empty() ? nullptr : workingDirW.c_str();
     if (!CreateProcessW(nullptr, mutableCmdW.data(), nullptr, nullptr, TRUE, 0, nullptr, lpCurrentDir, &si, &pi)) {
         CloseHandle(hLog);
-        WriteTextFile(logFile, "Error: Failed to execute process: error code " + std::to_string(GetLastError()) + "\n");
+        (void)Hardware::FileUtils::WriteTextFile(
+            logFile, "Error: Failed to execute process: error code " + std::to_string(GetLastError()) + "\n");
         return -1;
     }
 

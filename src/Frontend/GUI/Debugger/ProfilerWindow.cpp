@@ -15,6 +15,7 @@
 #include "Frontend/GUI/Debugger/MemoryHeatmapExporter.h"
 #include "Frontend/GUI/Debugger/MemoryHeatmapRasterizer.h"
 #include "Frontend/GUI/Debugger/SymbolPickerWidget.h"
+#include "Frontend/GUI/Style/Style.h"
 
 namespace GUI {
 
@@ -37,8 +38,8 @@ void DrawProfilerTooltip(std::span<const uint32_t> counts,
 
         ImGui::TextUnformatted(std::format("Address:  0x{:04X}", addr).c_str());
         ImGui::TextUnformatted(std::format("Accesses: {}", counts[addr]).c_str());
-        ImGui::TextColored(ImVec4(0.3F, 0.6F, 1.0F, 1.0F), "%s", std::format("Reads:    {}", readCounts[addr]).c_str());
-        ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "%s", std::format("Writes:   {}", writeCounts[addr]).c_str());
+        ImGui::TextColored(Theme::HeatmapRead, "%s", std::format("Reads:    {}", readCounts[addr]).c_str());
+        ImGui::TextColored(Theme::Error, "%s", std::format("Writes:   {}", writeCounts[addr]).c_str());
 
         ImGui::EndTooltip();
     }
@@ -89,28 +90,21 @@ void ProfilerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
     cachedAlerts_.clear();
 }
 
-void ProfilerPanel::Reset() {
-    OnBackendChanged(nullptr);
-    flameGraph_.ClearFilter();
-    lastSyncedSymbolCount_ = 0;
-    cachedSubFilter_.clear();
-}
-
 void ProfilerPanel::DrawSymbolLoader(DebuggerContext& ctx) {
     SymbolPickerWidget::DrawLoadButton("ProfilerLoadDbgKey", ctx.rom, ctx.backend);
     ImGui::SameLine();
     if (ctx.rom.symbols.IsLoaded()) {
         const std::string loadedText = std::format("Symbols: {} loaded", ctx.rom.symbols.GetSymbolCount());
-        ImGui::TextColored(ImVec4(0.4F, 0.85F, 0.4F, 1.0F), "%s", loadedText.c_str());
+        ImGui::TextColored(Theme::Success, "%s", loadedText.c_str());
     } else {
-        ImGui::TextColored(ImVec4(0.7F, 0.7F, 0.7F, 1.0F), "No symbols loaded");
+        ImGui::TextColored(Theme::TextMuted, "No symbols loaded");
     }
 }
 
 void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snapshot& snapshot, float uiScale) {
     if (!snapshot.root || snapshot.root->children.empty()) {
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.7F, 0.7F, 0.7F, 1.0F), "No subroutine profiling data recorded yet.");
+        ImGui::TextColored(Theme::TextMuted, "No subroutine profiling data recorded yet.");
         return;
     }
 
@@ -177,7 +171,7 @@ void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snaps
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 if (row.isInterrupt) {
-                    ImGui::TextColored(ImVec4(1.0F, 0.4F, 0.4F, 1.0F), "[INT] %s", row.name.c_str());
+                    ImGui::TextColored(Theme::ErrorSoft, "[INT] %s", row.name.c_str());
                 } else {
                     ImGui::TextUnformatted(row.name.c_str());
                 }
@@ -200,7 +194,7 @@ void ProfilerPanel::DrawSubroutinesTab(const Hardware::SubroutineProfiler::Snaps
 
                 ImGui::TableSetColumnIndex(5);
                 if (row.pageCrossPenalties > 0) {
-                    ImGui::TextColored(ImVec4(1.0F, 0.85F, 0.2F, 1.0F), "⚠️ %u (+%u)", row.pageCrossPenalties,
+                    ImGui::TextColored(Theme::WarningSoft, "⚠️ %u (+%u)", row.pageCrossPenalties,
                                        row.pageCrossPenalties);
                 } else {
                     ImGui::TextDisabled("-");
@@ -216,7 +210,7 @@ void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
                                            const Hardware::SubroutineProfiler::Snapshot& snapshot) {
     if (snapshot.pageCrossAlerts.empty()) {
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.4F, 0.8F, 0.4F, 1.0F), "✓ No page boundary crossings detected.");
+        ImGui::TextColored(Theme::Success, "✓ No page boundary crossings detected.");
         ImGui::Spacing();
         ImGui::TextWrapped(
             "Indexed addressing modes (e.g. LDA $10FF,X or LDA ($80),Y) take 1 extra CPU cycle whenever an indexed "
@@ -305,7 +299,7 @@ void ProfilerPanel::DrawPageCrossAlertsTab(Backend::IEmulatorBackend& backend,
                 ImGui::TextUnformatted(addrRange.c_str());
 
                 ImGui::TableSetColumnIndex(3);
-                ImGui::TextColored(ImVec4(1.0F, 0.85F, 0.2F, 1.0F), "%u (+%u cyc)", alert.count, alert.count);
+                ImGui::TextColored(Theme::WarningSoft, "%u (+%u cyc)", alert.count, alert.count);
 
                 ImGui::TableSetColumnIndex(4);
                 const std::string advice = std::format(
@@ -362,9 +356,9 @@ void ProfilerPanel::DrawHeatmapTab(Backend::IEmulatorBackend& backend) {
                 heatmapPixels_.data(), DebugTexture2D::kPixelCount));
     }
     ImGui::SameLine();
-    ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "Write (Red)");
+    ImGui::TextColored(Theme::Error, "Write (Red)");
     ImGui::SameLine();
-    ImGui::TextColored(ImVec4(0.3F, 0.6F, 1.0F, 1.0F), "Read (Blue)");
+    ImGui::TextColored(Theme::HeatmapRead, "Read (Blue)");
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float size = std::min(avail.x, avail.y) * 0.9F;

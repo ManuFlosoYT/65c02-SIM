@@ -3,8 +3,6 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <iostream>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -49,22 +47,12 @@ class TerminalSession;
 [[nodiscard]] std::string GetCurrentLine();
 
 [[nodiscard]] const Cell& GetCell(int col, int row);
-[[nodiscard]] int GetCursorX();
-[[nodiscard]] int GetCursorY();
-[[nodiscard]] bool IsCursorVisible();
-[[nodiscard]] size_t GetScrollbackCount();
-[[nodiscard]] const std::string& GetScrollbackLine(size_t index);
-[[nodiscard]] bool IsAlternateScreen();
 [[nodiscard]] uint32_t GetDefaultFg();
 [[nodiscard]] uint32_t GetDefaultBg();
-[[nodiscard]] std::mutex& GetMutex();
 void CaptureRenderSnapshot(RenderSnapshot& outSnapshot);
 
 void Clear();
 void OutputCallback(char character);
 void SetInputResponseCallback(std::function<void(char)> callback);
-
-bool SaveState(std::ostream& out);
-bool LoadState(std::istream& inputStream);
 
 }  // namespace Console

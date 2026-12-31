@@ -4,8 +4,6 @@
 
 namespace Console {
 
-std::mutex& TerminalSession::GetMutex() const noexcept { return sessionMutex; }
-
 const Cell& TerminalSession::GetCell(int col, int row) const {
     static const Cell emptyCell{' ', DEFAULT_FG, DEFAULT_BG, 0};
     if (row < 0 || row >= TERMINAL_ROWS || col < 0 || col >= TERMINAL_COLS) {
@@ -16,17 +14,8 @@ const Cell& TerminalSession::GetCell(int col, int row) const {
 
 int TerminalSession::GetCursorX() const noexcept { return buffer.cursorX; }
 int TerminalSession::GetCursorY() const noexcept { return buffer.cursorY; }
-bool TerminalSession::IsCursorVisible() const noexcept { return buffer.cursorVisible; }
-size_t TerminalSession::GetScrollbackCount() const noexcept { return buffer.GetScrollbackCount(); }
-
-const std::string& TerminalSession::GetScrollbackLine(size_t index) const noexcept {
-    return buffer.GetScrollbackLine(index);
-}
-
-bool TerminalSession::IsAlternateScreen() const noexcept { return buffer.useAltScreen; }
 uint32_t TerminalSession::GetDefaultFg() const noexcept { return buffer.defaultFg; }
 uint32_t TerminalSession::GetDefaultBg() const noexcept { return buffer.defaultBg; }
-uint64_t TerminalSession::GetVersion() const noexcept { return buffer.version; }
 
 void TerminalSession::CaptureRenderSnapshot(RenderSnapshot& outSnapshot) const {
     std::lock_guard<std::mutex> lock(sessionMutex);

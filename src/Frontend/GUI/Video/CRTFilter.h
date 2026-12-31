@@ -6,9 +6,6 @@
 
 namespace GUI {
 
-using CRTMonitorType = Control::CRTMonitorType;
-using CRTParams = Control::CRTParams;
-
 class CRTFilter {
 public:
     void Init(int width, int height);

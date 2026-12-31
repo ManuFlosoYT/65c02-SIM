@@ -20,10 +20,6 @@ struct IDEState {
     std::vector<uint8_t> exportBinary;
     bool open = false;
     IDEMode mode = IDEMode::C;
-
-    [[nodiscard]] constexpr bool IsCMode() const noexcept {
-        return mode == IDEMode::C;
-    }
 };
 
 }  // namespace Control

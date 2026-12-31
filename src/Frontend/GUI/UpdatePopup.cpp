@@ -3,59 +3,19 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <array>
-#include <cstring>
 #include <filesystem>
 #include <string>
 #include <string_view>
 
 #include "Frontend/Control/AppUpdater.h"
 #include "Frontend/Control/UIModalState.h"
+#include "Frontend/FrontendConstants.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/PopupManager.h"
+#include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
 namespace GUI {
-
-namespace {
-
-float CalcButtonWidth(const char* label) {
-    return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 4.0F;
-}
-
-void DrawCopyableField(const char* label,
-                       const char* inputId,
-                       const char* copyIdSuffix,
-                       std::string_view value,
-                       float totalWidth) {
-    static std::string_view lastCopiedId;
-    static double lastCopiedTime = -10.0;
-
-    ImGui::TextUnformatted(label);
-    std::array<char, 512> buf{};
-    const size_t copyLen = std::min(value.size(), buf.size() - 1);
-    std::memcpy(buf.data(), value.data(), copyLen);
-    const float copyW = CalcButtonWidth("Copied!");
-    const float inputW = std::max(120.0F, totalWidth - copyW - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::SetNextItemWidth(inputW);
-    ImGui::InputText(inputId, buf.data(), buf.size(), ImGuiInputTextFlags_ReadOnly);
-    ImGui::SameLine();
-
-    const bool showCopied = (lastCopiedId == copyIdSuffix) && ((ImGui::GetTime() - lastCopiedTime) < 1.5);
-    const std::string buttonLabel = std::string(showCopied ? "Copied!" : "Copy") + copyIdSuffix;
-    if (showCopied) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35F, 0.95F, 0.45F, 1.0F));
-    }
-    if (ImGui::Button(buttonLabel.c_str(), ImVec2(copyW, 0))) {
-        ImGui::SetClipboardText(buf.data());
-        lastCopiedId = copyIdSuffix;
-        lastCopiedTime = ImGui::GetTime();
-    }
-    if (showCopied) {
-        ImGui::PopStyleColor();
-    }
-}
-
-}  // namespace
 
 void DrawUpdatePopup(Control::UpdateState& update, bool& requestExit) {
     constexpr const char* popupId = "Update Available";
@@ -73,12 +33,7 @@ void DrawUpdatePopup(Control::UpdateState& update, bool& requestExit) {
             Control::AppUpdater::ResetStatus();
             update.available.store(false, std::memory_order_release);
             requestExit = true;
-            if (ImGui::IsPopupOpen(popupId)) {
-                if (ImGui::BeginPopupModal(popupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-                    ImGui::CloseCurrentPopup();
-                    ImGui::EndPopup();
-                }
-            }
+            ClosePopupModalIfOpen(popupId);
             return;
         }
         std::error_code ec;
@@ -97,15 +52,17 @@ void DrawUpdatePopup(Control::UpdateState& update, bool& requestExit) {
         [&]() {
             const ImGuiStyle& style = ImGui::GetStyle();
             const float spacing = style.ItemSpacing.x;
-            const float w1 = CalcButtonWidth("Auto-Download");
-            const float w2 = CalcButtonWidth("Download Page");
-            const float w3 = CalcButtonWidth("Ignore");
+            const float w1 = CalcButtonWidth("Auto-Download", 4.0F);
+            const float w2 = CalcButtonWidth("Download Page", 4.0F);
+            const float w3 = CalcButtonWidth("Ignore", 4.0F);
             const float minBtnTotal = w1 + w2 + w3 + spacing * 2.0F;
+            const float copyW = CalcButtonWidth("Copied!", 4.0F);
             const std::size_t maxMetaChars = std::max(update.downloadUrl.size(), std::size_t{64});
             const float metaWidth = ImGui::CalcTextSize("0").x * static_cast<float>(maxMetaChars) +
-                                    style.FramePadding.x * 2.0F + CalcButtonWidth("Copied!") + spacing;
+                                    style.FramePadding.x * 2.0F + copyW + spacing;
             const float maxViewportWidth = ImGui::GetMainViewport()->WorkSize.x * 0.85F;
             const float contentWidth = std::min(maxViewportWidth, std::max(minBtnTotal, metaWidth));
+            const float fieldInputWidth = std::max(120.0F, contentWidth - copyW - spacing);
 
             ImGui::Dummy(ImVec2(contentWidth, 0.0F));
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + contentWidth);
@@ -113,25 +70,21 @@ void DrawUpdatePopup(Control::UpdateState& update, bool& requestExit) {
             ImGui::TextUnformatted(("Latest Version: " + update.latestVersionTag).c_str());
             ImGui::TextUnformatted(("Current Version: " + std::string(PROJECT_VERSION)).c_str());
             ImGui::NewLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.8F, 0.0F, 1.0F));
-            ImGui::TextUnformatted(
-                "WARNING: Please delete the SDK directory before updating to ensure a clean replacement.");
-            ImGui::PopStyleColor();
+            DrawColoredText(Theme::Warning,
+                            "WARNING: Please delete the SDK directory before updating to ensure a clean replacement.");
             ImGui::PopTextWrapPos();
 
             ImGui::NewLine();
             ImGui::Separator();
             ImGui::Spacing();
 
-            DrawCopyableField("Expected Filename:", "##AppFilename", "##AppFilenameCopy",
-                              update.expectedFilename, contentWidth);
-            DrawCopyableField("Download URL:", "##AppDownloadUrl", "##AppDownloadUrlCopy",
-                              update.downloadUrl, contentWidth);
-            std::string_view shaDisplay = update.expectedSha256;
+            DrawCopyableField("Expected Filename:", update.expectedFilename, "AppFilename", fieldInputWidth);
+            DrawCopyableField("Download URL:", update.downloadUrl, "AppDownloadUrl", fieldInputWidth);
+            std::string shaDisplay = update.expectedSha256;
             if (shaDisplay.empty()) {
                 shaDisplay = Control::AppUpdater::IsSha256FetchFinished() ? "Unavailable" : "Fetching...";
             }
-            DrawCopyableField("SHA-256:", "##AppSha256", "##AppSha256Copy", shaDisplay, contentWidth);
+            DrawCopyableField("SHA-256:", shaDisplay, "AppSha256", fieldInputWidth);
 
             const bool canSelfUpdate = Frontend::Platform::CanSelfUpdate();
             if (!canSelfUpdate) {
@@ -156,11 +109,9 @@ void DrawUpdatePopup(Control::UpdateState& update, bool& requestExit) {
                                                               : std::string_view{});
             if (!errorMsg.empty()) {
                 ImGui::Spacing();
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.3F, 0.3F, 1.0F));
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + contentWidth);
-                ImGui::TextUnformatted(errorMsg.data(), errorMsg.data() + errorMsg.size());
+                DrawColoredText(Theme::Error, errorMsg);
                 ImGui::PopTextWrapPos();
-                ImGui::PopStyleColor();
             }
 
             ImGui::Spacing();
@@ -183,7 +134,7 @@ void DrawUpdatePopup(Control::UpdateState& update, bool& requestExit) {
             if (ImGui::Button("Download Page", ImVec2(w2 + extra, 0))) {
                 Frontend::Platform::OpenURL(
                     update.releasePageUrl.empty()
-                        ? "https://github.com/ManuFlosoYT/65c02-SIM/releases/latest"
+                        ? (std::string(Frontend::kRepoBaseUrl) + "/releases/latest")
                         : update.releasePageUrl);
             }
             ImGui::SameLine();

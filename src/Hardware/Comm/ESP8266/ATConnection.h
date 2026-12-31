@@ -31,7 +31,6 @@ struct alignas(64) ATConnection {
     ~ATConnection();
 
     void StopRxThread();
-    void Reset();
 };
 
 }  // namespace Hardware

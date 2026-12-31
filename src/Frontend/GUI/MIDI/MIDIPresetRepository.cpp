@@ -3,8 +3,9 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <utility>
+
+#include "Hardware/Core/FileUtils.h"
 
 namespace GUI::MIDI {
 
@@ -92,14 +93,8 @@ void MIDIPresetRepository::RequestExportCompiledPath(Frontend::Platform::SavePat
 
 bool MIDIPresetRepository::WriteBinaryFile(const std::string& path, std::span<const std::uint8_t> bytes,
                                            std::string& outError) const {
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
+    if (!Hardware::FileUtils::WriteBinaryFile(path, bytes)) {
         outError = "Failed to write export file: " + path;
-        return false;
-    }
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!out) {
-        outError = "Failed while writing export file: " + path;
         return false;
     }
     return true;

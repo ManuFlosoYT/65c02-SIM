@@ -1,12 +1,12 @@
 #pragma once
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 
 #include "Frontend/Control/EmulationState.h"
+#include "Frontend/Control/RecordingClock.h"
 
 class MediaExporter;
 
@@ -50,17 +50,11 @@ public:
                 const std::function<void()>& captureSidWindow);
     void StopAndDetach(AppState& state);
 
-    [[nodiscard]] bool IsActive() const noexcept;
-
 private:
     bool InitializeExporter(AppState& state, const VideoFrameSource& video);
 
     std::unique_ptr<MediaExporter> exporter_;
-    std::chrono::steady_clock::time_point captureStartTime_{};
-    std::chrono::steady_clock::duration totalPausedDuration_{0};
-    std::chrono::steady_clock::time_point lastPauseStart_{};
-    bool wasPaused_ = false;
-    int64_t lastCapturePts_ = -1;
+    RecordingClock captureClock_;
 };
 
 }  // namespace Control

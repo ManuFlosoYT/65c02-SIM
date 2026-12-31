@@ -36,10 +36,6 @@ struct SIDTrackerLogger {
         enabled.store(isEnabled, std::memory_order_relaxed);
     }
 
-    [[nodiscard]] bool IsEnabled() const noexcept {
-        return enabled.load(std::memory_order_relaxed);
-    }
-
     void Reset() noexcept {
         lock.Write([this]() noexcept {
             writeHead = 0;

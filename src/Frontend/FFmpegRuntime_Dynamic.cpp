@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Frontend/FFmpegEmbeddedTypes.h"
+#include "Frontend/FrontendConstants.h"
 #include "Hardware/Core/Logger.h"
 
 namespace Frontend::FFmpegRuntime {
@@ -25,13 +26,13 @@ std::once_flag s_loadOnce;
 
 std::filesystem::path GetCacheDirectory() {
     if (const char* xdgCache = std::getenv("XDG_CACHE_HOME"); xdgCache != nullptr && *xdgCache != '\0') {
-        return std::filesystem::path(xdgCache) / "65c02-SIM" / "ffmpeg";
+        return std::filesystem::path(xdgCache) / Frontend::kAppDirName / "ffmpeg";
     }
     if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
-        return std::filesystem::path(home) / ".cache" / "65c02-SIM" / "ffmpeg";
+        return std::filesystem::path(home) / ".cache" / Frontend::kAppDirName / "ffmpeg";
     }
     std::error_code ec;
-    return std::filesystem::temp_directory_path(ec) / "65c02-SIM" / "ffmpeg";
+    return std::filesystem::temp_directory_path(ec) / Frontend::kAppDirName / "ffmpeg";
 }
 
 bool EnsureExtracted(const std::filesystem::path& destPath, const EmbeddedFFmpeg::LibEntry& entry) {
@@ -191,7 +192,6 @@ void LoadImpl() noexcept {
         ok = ResolveSymbol(handles, api.sws_freeContext, "sws_freeContext") && ok;
         ok = ResolveSymbol(handles, api.av_audio_fifo_write, "av_audio_fifo_write") && ok;
         ok = ResolveSymbol(handles, api.av_audio_fifo_size, "av_audio_fifo_size") && ok;
-        ok = ResolveSymbol(handles, api.av_frame_unref, "av_frame_unref") && ok;
         ok = ResolveSymbol(handles, api.av_audio_fifo_read, "av_audio_fifo_read") && ok;
         ok = ResolveSymbol(handles, api.avcodec_send_frame, "avcodec_send_frame") && ok;
         ok = ResolveSymbol(handles, api.avcodec_receive_packet, "avcodec_receive_packet") && ok;

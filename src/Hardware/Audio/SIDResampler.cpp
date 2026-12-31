@@ -24,7 +24,6 @@ void SIDResampler::SetRates(double inRate, double outRate) {
     inputRate = inRate / static_cast<double>(decimFactor);
     outputRate = outRate;
     ratio = inputRate / outputRate;
-    phaseScale = static_cast<double>(PHASES);
 
     const uint32_t actualTaps = std::max<uint32_t>(1U, static_cast<uint32_t>(FILTER_TAPS * ratio));
     numInputTaps = (actualTaps + 7U) & ~7U;

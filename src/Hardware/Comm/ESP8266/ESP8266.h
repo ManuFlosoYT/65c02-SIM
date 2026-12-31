@@ -56,11 +56,6 @@ public:
     [[nodiscard]] inline bool HasRxData() const noexcept { return rxRing.HasData(); }
     bool TryPopRxByte(Byte& outByte);
 
-    [[nodiscard]] ATHandler& GetATHandler() { return atHandler; }
-    [[nodiscard]] const ATHandler& GetATHandler() const { return atHandler; }
-    [[nodiscard]] NetworkLoop& GetNetworkLoop() { return networkLoop; }
-    [[nodiscard]] const NetworkLoop& GetNetworkLoop() const { return networkLoop; }
-
 private:
     ESPRxRingBuffer rxRing;
     Byte ctrlReg{0};

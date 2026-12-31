@@ -8,6 +8,14 @@
 
 namespace GUI::MIDI {
 
+namespace Constants {
+inline constexpr int kPercussionChannel = 9;
+inline constexpr double kDefaultBpm = 120.0;
+inline constexpr std::uint16_t kDefaultTpqn = 480U;
+inline constexpr int kMinPitch = 0;
+inline constexpr int kMaxPitch = 127;
+}  // namespace Constants
+
 inline constexpr const char* META_ROLE_MELODY = "65C02_ROLE:MELODY";
 inline constexpr const char* META_ROLE_BASS = "65C02_ROLE:BASS";
 inline constexpr const char* META_ROLE_HARMONY = "65C02_ROLE:HARMONY";
@@ -44,11 +52,11 @@ struct MIDITrack {
 
 struct MIDIProject {
     std::string filePath;
-    double bpm = 120.0;
+    double bpm = Constants::kDefaultBpm;
     int timeSigNumerator = 4;
     int timeSigDenominator = 4;
     std::uint32_t nextNoteId = 1;
-    std::uint16_t ticksPerQuarterNote = 480;
+    std::uint16_t ticksPerQuarterNote = Constants::kDefaultTpqn;
     std::vector<MIDITrack> tracks;
 
     void InitDefaultProject();
@@ -58,6 +66,26 @@ struct MIDIProject {
     [[nodiscard]] double SecondsToBeats(double seconds) const;
     [[nodiscard]] double GetTotalDurationBeats() const;
 };
+
+[[nodiscard]] inline bool HasAnySoloTrack(const MIDIProject& project) noexcept {
+    for (const auto& track : project.tracks) {
+        if (track.solo) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] inline bool IsTrackAudible(const MIDITrack& track, bool anySolo) noexcept {
+    return anySolo ? track.solo : !track.muted;
+}
+
+[[nodiscard]] inline bool IsTrackAudible(const MIDIProject& project, std::size_t trackIdx) noexcept {
+    if (trackIdx >= project.tracks.size()) {
+        return false;
+    }
+    return IsTrackAudible(project.tracks[trackIdx], HasAnySoloTrack(project));
+}
 
 class MIDIFile {
    public:

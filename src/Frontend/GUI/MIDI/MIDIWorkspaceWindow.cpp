@@ -16,6 +16,8 @@
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/Control/IDEState.h"
 #include "Frontend/Control/RomCartridgeController.h"
+#include "Frontend/FrontendConstants.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/MIDI/MIDICompilerPipeline.h"
 #include "Frontend/GUI/MIDI/MIDIFile.h"
 #include "Frontend/GUI/MIDI/MIDISoundBank.h"
@@ -26,20 +28,6 @@
 namespace GUI {
 
 namespace {
-
-void DrawColoredText(const ImVec4& color, std::string_view text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, color);
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-    ImGui::PopStyleColor();
-}
-
-void ShowTextTooltip(std::string_view text) {
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted(text.data(), text.data() + text.size());
-        ImGui::EndTooltip();
-    }
-}
 
 [[nodiscard]] Hardware::SIDModel GetChipModel(const Backend::IEmulatorBackend* backend) {
     return backend != nullptr ? backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
@@ -122,7 +110,7 @@ void MIDIWorkspacePanel::DrawTopRowModeAndFileBar(Backend::IEmulatorBackend* bac
         audioEngine_.Stop(backend);
         session_.InitDefaultProject(GetChipModel(backend));
     }
-    ShowTextTooltip("Create a new default 3-track SID MIDI project (Lead, Bass, Drums)");
+    ShowHoveredTooltip("Create a new default 3-track SID MIDI project (Lead, Bass, Drums)");
 
     ImGui::SameLine();
     if (ImGui::SmallButton("Open .mid")) {
@@ -215,7 +203,7 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Backend::IEmulator
         }
         ImGui::PopStyleColor();
     }
-    ShowTextTooltip("Play / Pause live SID sequencer (Shortcut: Space)");
+    ShowHoveredTooltip("Play / Pause live SID sequencer (Shortcut: Space)");
 
     ImGui::SameLine();
     if (ImGui::SmallButton("[] Stop")) {
@@ -253,23 +241,21 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Backend::IEmulator
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(74.0F * uiScale);
-    int chipIdx = (GetChipModel(backend) == Hardware::SIDModel::MOS6581) ? 0 : 1;
-    static constexpr std::array<const char*, 2> CHIP_LABELS = {"6581", "8580"};
-    if (ImGui::Combo("##ChipModel", &chipIdx, CHIP_LABELS.data(), static_cast<int>(CHIP_LABELS.size()))) {
-        const auto newModel = (chipIdx == 0) ? Hardware::SIDModel::MOS6581 : Hardware::SIDModel::MOS8580;
+    Hardware::SIDModel chipModel = GetChipModel(backend);
+    if (DrawSidModelCombo("##ChipModel", chipModel, true)) {
         if (backend != nullptr) {
-            backend->GetSID().SetModel(newModel);
+            backend->GetSID().SetModel(chipModel);
         }
-        session_.RecomputeAllocation(newModel);
+        session_.RecomputeAllocation(chipModel);
     }
-    ShowTextTooltip("Target SID Chip Model (6581 Warm Analog vs 8580 Crisp Clean Mixed Waveforms)");
+    ShowHoveredTooltip("Target SID Chip Model (6581 Warm Analog vs 8580 Crisp Clean Mixed Waveforms)");
 
     ImGui::SameLine();
     const bool isNtsc = audioEngine_.IsNTSC();
     if (ImGui::SmallButton(isNtsc ? "NTSC" : "PAL")) {
         audioEngine_.SetNTSC(!isNtsc);
     }
-    ShowTextTooltip("Toggle SID Clock Standard (NTSC 1.000 MHz / PAL 985.248 kHz)");
+    ShowHoveredTooltip("Toggle SID Clock Standard (NTSC 1.000 MHz / PAL 985.248 kHz)");
 
     if (Frontend::Platform::SupportsIDE()) {
         ImGui::SameLine();
@@ -286,7 +272,7 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Backend::IEmulator
             }
         }
         ImGui::PopStyleColor(2);
-        ShowTextTooltip("Convert MIDI via audio_to_sid.py + midi-to-bin.sh (--main-track) and run on 65C02 Simulator");
+        ShowHoveredTooltip("Convert MIDI via audio_to_sid.py + midi-to-bin.sh (--main-track) and run on 65C02 Simulator");
 
         ImGui::SameLine();
         if (ImGui::SmallButton("Export .bin/.sid")) {
@@ -306,7 +292,7 @@ void MIDIWorkspacePanel::DrawSecondRowTransportAndPipelineBar(Backend::IEmulator
                 }
             });
         }
-        ShowTextTooltip("Export standalone 65C02 ROM (.bin) or MicroDOS SDZ v2 stream (.sid)");
+        ShowHoveredTooltip("Export standalone 65C02 ROM (.bin) or MicroDOS SDZ v2 stream (.sid)");
     }
 }
 
@@ -365,35 +351,22 @@ void MIDIWorkspacePanel::DrawTrackListPanel(Backend::IEmulatorBackend* backend, 
             session_.SetMainTrack(idx, chipModel);
         }
         ImGui::PopStyleColor(3);
-        ShowTextTooltip(
+        ShowHoveredTooltip(
             "Mark as Pista Principal (Main Melody Track): Gets highest SID voice priority (+2500), Vibrato LFO, and "
             "exports with --main-track to midi-to-bin.sh");
 
         ImGui::SameLine(0.0F, 3.0F);
-        if (track.muted) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85F, 0.20F, 0.20F, 0.9F));
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-        }
-        if (ImGui::SmallButton("M")) {
+        bool muteClicked = false;
+        bool soloClicked = false;
+        DrawMuteSoloButtons("trk", track.muted, track.solo, muteClicked, soloClicked, false);
+        if (muteClicked) {
             track.muted = !track.muted;
             session_.RecomputeAllocation(chipModel);
         }
-        ImGui::PopStyleColor();
-        ShowTextTooltip("Mute Track");
-
-        ImGui::SameLine(0.0F, 2.0F);
-        if (track.solo) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.90F, 0.70F, 0.10F, 0.9F));
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Surface);
-        }
-        if (ImGui::SmallButton("S")) {
+        if (soloClicked) {
             track.solo = !track.solo;
             session_.RecomputeAllocation(chipModel);
         }
-        ImGui::PopStyleColor();
-        ShowTextTooltip("Solo Track");
 
         ImGui::SameLine(0.0F, 5.0F);
         const auto effRole = session_.GetEffectiveTrackRole(idx);
@@ -458,7 +431,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Backend::IEmulatorBackend* back
         }
         session_.RecomputeAllocation(chipModel);
     }
-    ShowTextTooltip("MIDI Channel (1..16). Channel 10 is GM Percussion / SID Drum Kit.");
+    ShowHoveredTooltip("MIDI Channel (1..16). Channel 10 is GM Percussion / SID Drum Kit.");
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(120.0F * uiScale);
@@ -528,7 +501,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Backend::IEmulatorBackend* back
             }
         }
         if (!drumKits.empty() && ImGui::IsItemHovered()) {
-            ShowTextTooltip("Click to audition SID noise/pitch-slide drum synthesis");
+            ShowHoveredTooltip("Click to audition SID noise/pitch-slide drum synthesis");
         }
     }
 
@@ -553,7 +526,7 @@ void MIDIWorkspacePanel::DrawTrackInspectorPanel(Backend::IEmulatorBackend* back
         }
         ImGui::EndCombo();
     }
-    ShowTextTooltip("Select Auto or override with single or mixed SID waveforms (e.g. SAW+PULSE, PULSE+TRI, SAW+TRI)");
+    ShowHoveredTooltip("Select Auto or override with single or mixed SID waveforms (e.g. SAW+PULSE, PULSE+TRI, SAW+TRI)");
 
     ImGui::SameLine();
     if (ImGui::SmallButton("Audition Patch")) {
@@ -735,10 +708,11 @@ void MIDIWorkspacePanel::Draw(Backend::IEmulatorBackend* backend, Control::IDESt
                               float topSectionHeight, ImGuiWindowFlags flags) {
     EnsureInitialized(backend);
 
+    audioEngine_.SetProjectRevision(session_.GetProjectRevision());
     audioEngine_.Update(backend, session_.GetProject(), ImGui::GetIO().DeltaTime);
     HandleKeyboardShortcuts(backend);
 
-    const float leftWidth = workSize.x * 0.47F;
+    const float leftWidth = workSize.x * Frontend::kLeftColumnRatio;
     ImGui::SetNextWindowPos(workPos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(leftWidth, topSectionHeight), ImGuiCond_Always);
     if (ImGui::Begin("65C02 MIDI Studio — Tracks & Instruments", nullptr, flags | ImGuiWindowFlags_NoMove)) {

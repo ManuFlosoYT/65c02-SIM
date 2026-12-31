@@ -12,6 +12,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/SourceCodeCache.h"
 
 namespace Control {
@@ -20,17 +21,6 @@ struct DbgFile {
     std::string name;
     unsigned int id = 0;
     unsigned int size = 0;
-};
-
-struct DbgMod {
-    std::string name;
-    unsigned int id = 0;
-    unsigned int fileId = 0;
-};
-
-struct DbgType {
-    unsigned int id = 0;
-    std::string val;
 };
 
 struct DbgSym {
@@ -56,14 +46,6 @@ struct DbgLine {
     unsigned int fileId = 0;
     unsigned int line = 0;
     std::vector<unsigned int> spanIds;
-};
-
-struct DbgScope {
-    unsigned int id = 0;
-    std::string name;
-    std::string type;
-    unsigned int size = 0;
-    int parentId = -1;
 };
 
 struct DbgSeg {
@@ -103,8 +85,6 @@ public:
     void RebuildIndicesFromParsed();
     void MarkLoaded(bool isLoaded);
 
-    [[nodiscard]] const DbgSeg* GetSegment(unsigned int segId) const;
-    [[nodiscard]] const DbgSpan* GetSpan(unsigned int spanId) const;
     [[nodiscard]] std::size_t GetFileCount() const { return files.size(); }
     [[nodiscard]] std::size_t GetLineCount() const { return lines.size(); }
 
@@ -148,8 +128,8 @@ private:
     mutable std::mutex cacheMutex;
     mutable std::atomic<bool> addrSymReady{false};
     mutable std::atomic<bool> addrLineReady{false};
-    mutable std::unique_ptr<std::array<uint32_t, 65536>> addrSymTable;
-    mutable std::unique_ptr<std::array<uint32_t, 65536>> addrLineTable;
+    mutable std::unique_ptr<std::array<uint32_t, Hardware::kBusSize>> addrSymTable;
+    mutable std::unique_ptr<std::array<uint32_t, Hardware::kBusSize>> addrLineTable;
 };
 
 }  // namespace Control

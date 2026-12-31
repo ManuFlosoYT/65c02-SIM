@@ -13,6 +13,7 @@
 
 #include "Hardware/Audio/AudioRecorder.h"
 #include "Hardware/Audio/SIDResampler.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/Seqlock.h"
 
 namespace Hardware {
@@ -29,7 +30,7 @@ class SIDAudioSink {
     SIDAudioSink(SIDAudioSink&&) = delete;
     SIDAudioSink& operator=(SIDAudioSink&&) = delete;
 
-    void Init(int sampleRate = 48000);
+    void Init(int sampleRate = SidConstants::kDefaultSampleRate);
     void Close();
     void Reset();
 
@@ -53,16 +54,15 @@ class SIDAudioSink {
     }
     void OnResumePlayback(bool soundEnabled);
 
-    [[nodiscard]] int GetSampleRate() const { return sampleRate; }
-
    private:
     static constexpr size_t SAMPLE_BUFFER_CAPACITY = 512;
     static constexpr size_t VISUALIZER_STAGING_CAPACITY = 64;
 
+    void ReplaceRecorder(const std::string& filename);
     void FlushVisualizerStaging() noexcept;
 
     SDL_AudioStream* audioStream = nullptr;
-    int sampleRate = 48000;
+    int sampleRate = SidConstants::kDefaultSampleRate;
 
     std::array<int16_t, SAMPLE_BUFFER_CAPACITY> sampleBuffer{};
     uint16_t sampleCount = 0;

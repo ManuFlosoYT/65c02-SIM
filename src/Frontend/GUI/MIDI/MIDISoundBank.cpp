@@ -389,56 +389,10 @@ std::string MIDISoundBank::FormatWaveformMask(std::uint8_t waveMask) {
 
 std::vector<std::string> MIDISoundBank::FormatFeatureList(std::uint32_t features) {
     std::vector<std::string> list;
-    if ((features & FlagBit(SIDFeatureFlags::PWMSweep)) != 0) {
-        list.emplace_back("pwm_sweep");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::Vibrato)) != 0) {
-        list.emplace_back("vibrato");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::BassFilter)) != 0) {
-        list.emplace_back("bass_filter");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::VelocityFilter)) != 0) {
-        list.emplace_back("velocity_filter");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::FilterHP)) != 0) {
-        list.emplace_back("filter_hp");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::FilterBP)) != 0) {
-        list.emplace_back("filter_bp");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::HardSync)) != 0) {
-        list.emplace_back("hard_sync");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::RingMod)) != 0) {
-        list.emplace_back("ring_mod");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::KickSlide)) != 0) {
-        list.emplace_back("kick_slide");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::PCMSample)) != 0) {
-        list.emplace_back("pcm_sample");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::SnareMacro)) != 0) {
-        list.emplace_back("snare_macro");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::FilterPluck)) != 0) {
-        list.emplace_back("filter_pluck");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::FilterBrass)) != 0) {
-        list.emplace_back("filter_brass");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::LeadFilter)) != 0) {
-        list.emplace_back("lead_filter");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::PadFilter)) != 0) {
-        list.emplace_back("pad_filter");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::FilterLFO)) != 0) {
-        list.emplace_back("filter_lfo");
-    }
-    if ((features & FlagBit(SIDFeatureFlags::TestReset)) != 0) {
-        list.emplace_back("test_reset");
+    for (const auto& entry : kSidFeatureEntries) {
+        if ((features & FlagBit(entry.flag)) != 0) {
+            list.emplace_back(entry.name);
+        }
     }
     return list;
 }

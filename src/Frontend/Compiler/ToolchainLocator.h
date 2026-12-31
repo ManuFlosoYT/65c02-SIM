@@ -11,6 +11,5 @@ public:
     static std::string FindDwarfdump();
     static std::string FindNm();
 
-    static std::filesystem::path GetExecutableDir();
     static std::string NormalizePath(const std::filesystem::path& p);
 };

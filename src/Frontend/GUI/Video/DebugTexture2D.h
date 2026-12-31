@@ -25,7 +25,6 @@ public:
     void Upload(std::span<const uint32_t, kPixelCount> pixels);
     void Destroy() noexcept;
 
-    [[nodiscard]] GLuint TextureId() const noexcept { return textureId_; }
     [[nodiscard]] ImTextureID ImGuiTextureId() const noexcept {
         return static_cast<ImTextureID>(textureId_);
     }

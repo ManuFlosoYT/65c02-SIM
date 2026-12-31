@@ -10,6 +10,7 @@
 #include "Frontend/Control/SharePayloadCodec.h"
 #include "Frontend/Control/StorageScriptController.h"
 #include "Frontend/web/BrowserFileBridge.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/Logger.h"
 
 namespace Frontend {
@@ -67,7 +68,8 @@ bool SharedUrlLoader::LoadPayload(const uint8_t* data, size_t size) {
         return false;
     }
 
-    if (payloadSize >= 11 && std::memcmp(payloadData, "SIM65C02SST", 11) == 0) {
+    if (payloadSize >= Hardware::kSavestateMagic.size() &&
+        std::memcmp(payloadData, Hardware::kSavestateMagic.data(), Hardware::kSavestateMagic.size()) == 0) {
         if (g_storageController->LoadSavestateFromMemory(std::span<const uint8_t>(payloadData, payloadSize))) {
             Core::Logger::Info("Loaded shared savestate.");
             BrowserFileBridge::ShowToast("Loaded state from URL!");

@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "Hardware/Comm/VIAConstants.h"
+
 namespace Hardware {
 
 using Byte = uint8_t;
@@ -31,33 +33,16 @@ struct VIATimer2 {
         t2_interrupt_armed = true;
     }
 
-    constexpr void Clock() noexcept {
-        t2c--;
-    }
-
     struct TickResult {
         bool underflow = false;
         bool interruptTriggered = false;
     };
 
     constexpr TickResult Clock(Byte acr) noexcept {
-        TickResult result;
-        if ((acr & 0x20) == 0) {
-            t2c--;
-            if (t2c == 0xFFFF) [[unlikely]] {
-                result.underflow = true;
-                if (t2_interrupt_armed) {
-                    result.interruptTriggered = true;
-                    t2_interrupt_armed = false;
-                }
-
-                Byte sr_mode = (acr >> 2) & 0x07;
-                if (((0x32U >> sr_mode) & 1U) != 0) {
-                    t2c = t2l;
-                }
-            }
+        if ((acr & VIAConstants::kAcrT2PulseCount) == 0U) {
+            return PulsePB6(acr);
         }
-        return result;
+        return {};
     }
 
     constexpr TickResult PulsePB6(Byte acr) noexcept {
@@ -70,8 +55,8 @@ struct VIATimer2 {
                 t2_interrupt_armed = false;
             }
 
-            Byte sr_mode = (acr >> 2) & 0x07;
-            if (((0x32U >> sr_mode) & 1U) != 0) {
+            const Byte sr_mode = static_cast<Byte>((acr >> VIAConstants::kAcrSrModeShift) & VIAConstants::kAcrSrModeMask);
+            if (((VIAConstants::kSrT2ReloadMask >> sr_mode) & 1U) != 0U) {
                 t2c = t2l;
             }
         }

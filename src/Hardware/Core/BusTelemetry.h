@@ -7,12 +7,13 @@
 #include <memory>
 #include <mutex>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/IBusDevice.h"
 
 namespace Hardware {
 
 constexpr Word MAX_ADDR = 0xFFFF;
-constexpr uint32_t BUS_SIZE = static_cast<uint32_t>(MAX_ADDR) + 1;
+constexpr uint32_t BUS_SIZE = static_cast<uint32_t>(kBusSize);
 
 enum CDLFlags : uint8_t {
     CDL_NONE = 0,
@@ -24,10 +25,10 @@ enum CDLFlags : uint8_t {
 
 struct BusTelemetry {
     struct ProfilerData {
-        alignas(64) std::array<uint32_t, BUS_SIZE> counts{};
-        alignas(64) std::array<uint8_t, 64> pad1{};
+        alignas(kCacheLineSize) std::array<uint32_t, BUS_SIZE> counts{};
+        alignas(kCacheLineSize) std::array<uint8_t, kCacheLineSize> pad1{};
         std::array<uint32_t, BUS_SIZE> readCounts{};
-        alignas(64) std::array<uint8_t, 64> pad2{};
+        alignas(kCacheLineSize) std::array<uint8_t, kCacheLineSize> pad2{};
         std::array<uint32_t, BUS_SIZE> writeCounts{};
     };
 
@@ -182,10 +183,10 @@ struct BusTelemetry {
     HeatmapData* EnsureHeatmapData();
     std::array<uint8_t, BUS_SIZE>* EnsureCDLMap();
 
-    alignas(64) std::atomic<bool> profilingEnabled{false};
+    alignas(kCacheLineSize) std::atomic<bool> profilingEnabled{false};
     std::atomic<bool> heatmapEnabled{false};
     std::atomic<bool> heatmapDirty{false};
-    alignas(64) std::array<std::atomic<uint64_t>, 4> dirtyHeatPages{};
+    alignas(kCacheLineSize) std::array<std::atomic<uint64_t>, 4> dirtyHeatPages{};
 
     std::unique_ptr<ProfilerData> profilerData;
     std::unique_ptr<HeatmapData> heatmapData;

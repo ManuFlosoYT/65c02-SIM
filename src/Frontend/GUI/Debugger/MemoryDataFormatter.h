@@ -2,12 +2,33 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "Hardware/Core/Bus.h"
 
 namespace GUI {
+
+template <typename Fn>
+inline void ForEachActiveBusDevice(std::span<const Hardware::DeviceRegistration> devices, Fn&& fn) {
+    for (const auto& reg : devices) {
+        if (reg.enabled && !reg.isVirtual && reg.device != nullptr) {
+            fn(reg);
+        }
+    }
+}
+
+[[nodiscard]] inline const Hardware::DeviceRegistration* FindActiveBusDeviceAt(
+    std::span<const Hardware::DeviceRegistration> devices, Hardware::Word addr) noexcept {
+    for (const auto& reg : devices) {
+        if (reg.enabled && !reg.isVirtual && reg.device != nullptr &&
+            addr >= reg.startAddress && addr <= reg.endAddress) {
+            return &reg;
+        }
+    }
+    return nullptr;
+}
 
 enum class DataWidth : std::uint8_t { Byte8, Word16 };
 

@@ -4,13 +4,6 @@
 
 namespace Core {
 
-bool BinaryFileWatcher::PollModified(std::string_view binPath, TimePoint& watchCheck) noexcept {
-    if (!autoReloadRequested.load(std::memory_order_relaxed)) {
-        return false;
-    }
-    return PollModified(binPath, watchCheck, std::chrono::high_resolution_clock::now());
-}
-
 bool BinaryFileWatcher::PollModified(std::string_view binPath, TimePoint& watchCheck, TimePoint now) noexcept {
     if (!autoReloadRequested.load(std::memory_order_relaxed)) {
         return false;

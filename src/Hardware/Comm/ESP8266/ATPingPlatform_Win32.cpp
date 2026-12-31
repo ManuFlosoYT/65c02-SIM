@@ -27,22 +27,7 @@ std::optional<std::string> ExecutePing(const std::string& host, const std::atomi
     }
     _pclose(pipe);
 
-    size_t timePos = result.find("time=");
-    if (timePos == std::string::npos) {
-        timePos = result.find("time<");
-    }
-
-    if (timePos != std::string::npos) {
-        size_t start = timePos + 5;
-        size_t end = result.find("ms", start);
-        if (end != std::string::npos) {
-            std::string timeStr = result.substr(start, end - start);
-            timeStr.erase(0, timeStr.find_first_not_of(" \t"));
-            timeStr.erase(timeStr.find_last_not_of(" \t") + 1);
-            return timeStr;
-        }
-    }
-    return std::nullopt;
+    return ParsePingOutput(result);
 }
 
 }  // namespace Hardware::Comm::Platform

@@ -6,7 +6,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -27,17 +26,6 @@ public:
     BuiltinRegistry& operator=(BuiltinRegistry&&) = delete;
 
     void define(std::string name, BuiltinFunc func);
-
-    template <typename F>
-        requires (!std::is_invocable_r_v<Value, F&, std::span<const Value>> &&
-                  std::is_invocable_r_v<Value, F&, const std::vector<Value>&>)
-    void define(std::string name, F func) {
-        define(std::move(name), BuiltinFunc(
-            [f = std::move(func)](std::span<const Value> args) -> Value {
-                std::vector<Value> vec(args.begin(), args.end());
-                return f(vec);
-            }));
-    }
 
     [[nodiscard]] bool hasNamespace(std::string_view ns) const noexcept;
     [[nodiscard]] const BuiltinFunc* findMember(std::string_view ns, std::string_view member) const noexcept;

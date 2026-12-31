@@ -114,10 +114,6 @@ public:
         return out;
     }
 
-    [[nodiscard]] inline std::vector<TrafficPacket> GetLog() const {
-        return GetTrafficLog();
-    }
-
     inline void ClearTrafficLog() {
         std::lock_guard<std::mutex> lock(trafficMutex);
         trafficLog.clear();
@@ -127,24 +123,12 @@ public:
         version.fetch_add(1, std::memory_order_release);
     }
 
-    inline void Clear() {
-        ClearTrafficLog();
-    }
-
     inline void SetSnifferPaused(bool paused) {
         snifferPaused.store(paused, std::memory_order_relaxed);
     }
 
-    inline void SetPaused(bool paused) {
-        SetSnifferPaused(paused);
-    }
-
     [[nodiscard]] inline bool IsSnifferPaused() const noexcept {
         return snifferPaused.load(std::memory_order_relaxed);
-    }
-
-    [[nodiscard]] inline bool IsPaused() const {
-        return IsSnifferPaused();
     }
 
 private:

@@ -87,20 +87,20 @@ void LCD::WriteCharToScreen(char character) {
         return;
     }
 
-    if (cursorX >= 0 && cursorX < 16 && cursorY >= 0 && cursorY < 2) {
+    if (cursorX >= 0 && cursorX < static_cast<int8_t>(kCols) && cursorY >= 0 && cursorY < static_cast<int8_t>(kRows)) {
         screen[static_cast<size_t>(cursorY)][static_cast<size_t>(cursorX)] = character;
     }
 
     if (cursor_increment) {
         cursorX++;
-        if (cursorX >= 16) {
+        if (cursorX >= static_cast<int8_t>(kCols)) {
             cursorX = 0;
             cursorY = static_cast<int8_t>(cursorY ^ 1);
         }
     } else {
         cursorX--;
         if (cursorX < 0) {
-            cursorX = 15;
+            cursorX = static_cast<int8_t>(kCols - 1U);
             cursorY = static_cast<int8_t>(cursorY ^ 1);
         }
     }
@@ -108,42 +108,42 @@ void LCD::WriteCharToScreen(char character) {
 
 void LCD::HandleCommand(Byte cmd) {
     switch (cmd) {
-        case 0x01:
+        case kCmdClearDisplay:
             for (auto& row : screen) {
                 row.fill(' ');
             }
             cursorX = 0;
             cursorY = 0;
             break;
-        case 0x02:
+        case kCmdReturnHome:
             cursorX = 0;
             cursorY = 0;
             break;
-        case 0x06:
+        case kCmdEntryModeInc:
             cursor_increment = true;
             break;
-        case 0x0C:
+        case kCmdDisplayOnCursorOff:
             display_on = true;
             cursor_on = false;
             break;
-        case 0x0E:
+        case kCmdDisplayOnCursorOn:
             display_on = true;
             cursor_on = true;
             break;
-        case 0x28:
+        case kCmdFunctionSet4Bit:
             busLatch.four_bit_mode = true;
             break;
         default:
-            if ((cmd & 0x80) == 0x80) {
-                Byte addr = cmd & 0x7F;
-                if (addr >= 0x40) {
+            if ((cmd & kCmdSetDdramAddr) == kCmdSetDdramAddr) {
+                Byte addr = cmd & kDdramAddrMask;
+                if (addr >= kDdramRow1Base) {
                     cursorY = 1;
-                    cursorX = static_cast<int8_t>(addr - 0x40);
+                    cursorX = static_cast<int8_t>(addr - kDdramRow1Base);
                 } else {
                     cursorY = 0;
                     cursorX = static_cast<int8_t>(addr);
                 }
-                cursorX = std::min<int8_t>(cursorX, 15);
+                cursorX = std::min<int8_t>(cursorX, static_cast<int8_t>(kCols - 1U));
             }
             break;
     }

@@ -31,7 +31,6 @@ void PlatformBootstrap::ConfigureGuiServices(Control::AppState& state,
                 state.update.expectedFilename = meta.filename;
                 state.update.releasePageUrl = meta.releasePageUrl;
                 state.update.downloadUrl = meta.downloadUrl;
-                state.update.sha256Url = meta.sha256Url;
                 state.update.expectedSha256 = meta.expectedSha256;
                 state.update.replaceError.clear();
                 if (meta.expectedSha256.empty()) {

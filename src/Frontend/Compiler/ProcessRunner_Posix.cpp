@@ -1,20 +1,13 @@
 #include "ProcessRunner.h"
+#include "Hardware/Core/FileUtils.h"
 #include <cctype>
 #include <cstring>
 #include <fcntl.h>
-#include <fstream>
 #include <spawn.h>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
-
-static void WriteTextFile(const std::string& path, const std::string& txt) {
-    std::ofstream out(path, std::ios::binary);
-    if (out) {
-        out << txt;
-    }
-}
 
 int ProcessRunner::PlatformRunCommand(const std::string& cmd,
                                       const std::string& logFile,
@@ -71,7 +64,8 @@ int ProcessRunner::PlatformRunCommand(const std::string& cmd,
     int spawnResult = posix_spawnp(&pid, argv.at(0), &actions, nullptr, argv.data(), environ);
     if (spawnResult != 0) {
         posix_spawn_file_actions_destroy(&actions);
-        WriteTextFile(logFile, "Error: Failed to execute compiler '" + args.at(0) + "': " + std::strerror(spawnResult) + "\n");
+        (void)Hardware::FileUtils::WriteTextFile(
+            logFile, "Error: Failed to execute compiler '" + args.at(0) + "': " + std::strerror(spawnResult) + "\n");
         return -1;
     }
 

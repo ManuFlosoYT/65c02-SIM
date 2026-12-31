@@ -36,8 +36,6 @@ class PageCrossTracker {
     [[nodiscard]] const std::vector<PageCrossAlert>& GetAlerts() const { return alerts; }
     [[nodiscard]] std::vector<PageCrossAlert>& GetAlerts() { return alerts; }
 
-    [[nodiscard]] uint32_t GetTotalPenalties() const;
-
    private:
     std::vector<PageCrossAlert> alerts;
     std::unordered_map<uint64_t, size_t> alertIndexByKey;

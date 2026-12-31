@@ -5,10 +5,8 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <utility>
 #include <vector>
 
@@ -16,12 +14,15 @@
 #include "Frontend/Control/CRTParams.h"
 #include "Frontend/Control/EmulationState.h"
 #include "Frontend/Control/GLRenderTargets.h"
+#include "Frontend/FrontendConstants.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/Video/VideoReadback.h"
 #include "Frontend/GUI/Video/VideoRenderSurface.h"
 #include "Frontend/GUI/Video/VRAMBitmapCodec.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Hardware/Core/Bus.h"
+#include "Hardware/Core/FileUtils.h"
 #include "Hardware/Video/GPU.h"
 #include "Hardware/Video/MicroDosGPU.h"
 
@@ -72,17 +73,8 @@ void LoadVRAMFromFile(const std::string& imgPath, Backend::IEmulatorBackend* bac
     if (backend == nullptr) {
         return;
     }
-    std::ifstream file(imgPath, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return;
-    }
-    const std::streamsize fileSize = file.tellg();
-    if (fileSize <= 0) {
-        return;
-    }
-    file.seekg(0, std::ios::beg);
-    std::vector<uint8_t> buf(static_cast<size_t>(fileSize));
-    if (file.read(std::bit_cast<char*>(buf.data()), fileSize)) {
+    std::vector<uint8_t> buf;
+    if (Hardware::FileUtils::ReadBinaryFile(imgPath, buf, false)) {
         backend->GetGPU().LoadVRAM(buf);
         render.vramNeedsRefresh = true;
     }
@@ -192,9 +184,8 @@ void VRAMViewerPanel::ExportVRAMBMP(const VideoRenderSurface& surface) {
 
     Frontend::Platform::SaveFile(req, [captureBmp](const std::string& imgPath) {
         const std::vector<uint8_t> bmp = captureBmp();
-        std::ofstream ofs(imgPath, std::ios::binary | std::ios::trunc);
-        if (ofs.is_open() && !bmp.empty()) {
-            ofs.write(std::bit_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+        if (!bmp.empty()) {
+            (void)Hardware::FileUtils::WriteBinaryFile(imgPath, bmp);
         }
     });
 }
@@ -229,25 +220,15 @@ void VRAMViewerPanel::DrawControls(Backend::IEmulatorBackend* backend,
         });
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (cartLoaded || rom.loaded) {
-            ImGui::TextUnformatted("Eject cartridge/ROM first to load images to VRAM");
-        } else {
-            ImGui::TextUnformatted("Load a binary image file directly into VRAM");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip((cartLoaded || rom.loaded) ? "Eject cartridge/ROM first to load images to VRAM"
+                                                  : "Load a binary image file directly into VRAM",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     ImGui::SameLine();
     if (ImGui::Button("Export VRAM")) {
         ExportVRAMBMP(surface);
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Export current VRAM framebuffer to a BMP image file");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Export current VRAM framebuffer to a BMP image file");
 
     if (emulation.vramPixelInspector && hasPixelSelection_ && selectedPixelX_ >= 0 &&
         selectedPixelX_ < GPU::VRAM_WIDTH && selectedPixelY_ >= 0 && selectedPixelY_ < GPU::VRAM_HEIGHT) {
@@ -255,11 +236,7 @@ void VRAMViewerPanel::DrawControls(Backend::IEmulatorBackend* backend,
         if (ImGui::Button("Clear")) {
             hasPixelSelection_ = false;
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted("Clear selected pixel inspection");
-            ImGui::EndTooltip();
-        }
+        ShowHoveredTooltip("Clear selected pixel inspection");
 
         ImGui::SameLine();
         ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
@@ -343,8 +320,12 @@ void VRAMViewerPanel::UpdateVideoFrame(Backend::IEmulatorBackend* backend,
         const bool recordingProcessed = emulation.isRecordingVideo &&
                                         emulation.recordingSettings.type == RecordingType::Video &&
                                         emulation.recordingSettings.recordProcessed;
-        const int internalW = recordingProcessed ? 1440 : std::clamp(targetCrtW_, static_cast<int>(GPU::VRAM_WIDTH), 1440);
-        const int internalH = recordingProcessed ? 1080 : std::clamp(targetCrtH_, static_cast<int>(GPU::VRAM_HEIGHT), 1080);
+        const int internalW = recordingProcessed
+                                  ? Frontend::kMaxRecordingWidth
+                                  : std::clamp(targetCrtW_, static_cast<int>(GPU::VRAM_WIDTH), Frontend::kMaxRecordingWidth);
+        const int internalH = recordingProcessed
+                                  ? Frontend::kMaxRecordingHeight
+                                  : std::clamp(targetCrtH_, static_cast<int>(GPU::VRAM_HEIGHT), Frontend::kMaxRecordingHeight);
         const bool paramsChanged = !hasLastCrtParams_ || (crt != lastCrtParams_) ||
                                    (internalW != lastCrtW_) || (internalH != lastCrtH_);
         const bool timeDependent = crt.HasTimeDependentFilters();
@@ -395,7 +376,7 @@ void VRAMViewerPanel::Draw(Backend::IEmulatorBackend* backend,
 
     const auto imgW = static_cast<float>(GPU::VRAM_WIDTH * scale);
     const auto imgH = static_cast<float>(GPU::VRAM_HEIGHT * scale);
-    const int crtScale = std::min(scale, 14);
+    const int crtScale = std::min(scale, Frontend::kMaxCrtScale);
     targetCrtW_ = static_cast<int>(GPU::VRAM_WIDTH) * crtScale;
     targetCrtH_ = static_cast<int>(GPU::VRAM_HEIGHT) * crtScale;
     const float offsetX = std::floor((avail.x - imgW) * 0.5F);

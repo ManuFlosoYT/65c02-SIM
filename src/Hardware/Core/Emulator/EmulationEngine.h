@@ -66,19 +66,13 @@ class EmulationEngine {
     void SetLastBinModificationTime(std::filesystem::file_time_type t) { fileWatcher.SetLastBinModificationTime(t); }
 
     SliceResult EmulateSlice(int instructionsPerSlice);
-    int ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
-                     uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode);
     void HandleStop(int code);
-    void CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck);
     void CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck,
                          std::chrono::high_resolution_clock::time_point now);
 
     [[nodiscard]] std::thread::id GetThreadId() const { return emulatorThread.get_id(); }
     [[nodiscard]] bool IsActuallyPaused() const { return isActuallyPaused.load(std::memory_order_relaxed); }
-    [[nodiscard]] uint64_t GetTotalCyclesAtLastResume() const { return totalCyclesAtLastResume; }
 
-    SchedulerTelemetry& GetTelemetry() { return telemetry; }
-    const SchedulerTelemetry& GetTelemetry() const { return telemetry; }
     BinaryFileWatcher& GetFileWatcher() { return fileWatcher; }
     const BinaryFileWatcher& GetFileWatcher() const { return fileWatcher; }
 

@@ -7,6 +7,7 @@
 #include <system_error>
 #include <thread>
 
+#include "Hardware/Core/Cartridge.h"
 #include "Hardware/Core/Emulator/EmulationEngine.h"
 #include "Hardware/Core/Emulator/HardwareRig.h"
 #include "Hardware/Core/Emulator/SavestateManager.h"
@@ -69,6 +70,10 @@ constexpr std::array<DeviceDescriptor, 10> kCartridgeDevices{{
 }  // namespace
 
 void SystemConfigurator::RegisterCartridgeDevice(HardwareRig& rig, const DeviceConfig& dev, bool& sdCustomMapped) {
+    static_assert(kCartridgeDevices.size() == kSupportedCartridgeDevices.size());
+    if (FindCartridgeDeviceSpec(dev.name) == nullptr) {
+        throw std::runtime_error("Unsupported cartridge device: " + dev.name);
+    }
     for (const auto& entry : kCartridgeDevices) {
         if (entry.name == dev.name) {
             entry.registerFn(rig, dev, sdCustomMapped);

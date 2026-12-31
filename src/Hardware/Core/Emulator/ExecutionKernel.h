@@ -8,8 +8,47 @@
 
 #include "Hardware/Core/Emulator/HardwareRig.h"
 #include "Hardware/Core/Emulator/LogicAnalyzerSampler.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace Core {
+
+template <bool Debug, bool CycleAccurateMode, bool Initialized>
+[[gnu::always_inline]] inline void StepCpu(HardwareRig& rig, int& res, bool& cpuStepped) {
+    if constexpr (Initialized) {
+        if constexpr (CycleAccurateMode) {
+            res = rig.cpu.StepCycleAccurateInitialized<Debug>(rig.bus);
+        } else {
+            res = rig.cpu.StepFastInitialized<Debug>(rig.bus);
+        }
+    } else {
+        if constexpr (CycleAccurateMode) {
+            res = rig.cpu.StepCycleAccurate<Debug>(rig.bus);
+        } else {
+            res = rig.cpu.StepFast<Debug>(rig.bus);
+        }
+    }
+    cpuStepped = true;
+}
+
+[[gnu::always_inline]] inline void TickPeripherals(HardwareRig& rig, uint32_t cycles, int ips, bool sidEnabled) {
+    rig.serialBridge.DecrementBaudDelay(static_cast<int>(cycles));
+    rig.via.Clock(cycles);
+    rig.acia.Clock(cycles, ips);
+    if (sidEnabled) {
+        rig.sid.Clock(cycles);
+    }
+    rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+}
+
+[[gnu::always_inline]] inline void TickSingleCyclePeripherals(HardwareRig& rig, int ips, bool sidEnabled) {
+    rig.serialBridge.DecrementBaudDelay();
+    rig.via.Clock();
+    rig.acia.Clock(ips);
+    if (sidEnabled) {
+        rig.sid.Clock();
+    }
+    rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+}
 
 template <typename T>
 concept GpuStepPolicy = requires(HardwareRig& rig, const HardwareRig& crig, int& res, bool& cpuStepped, int count,
@@ -33,22 +72,12 @@ struct NoGpuPolicy {
 
     template <bool Debug, bool CycleAccurateMode>
     [[gnu::always_inline]] static inline void RunTick(HardwareRig& rig, int& res, bool& cpuStepped) {
-        if constexpr (CycleAccurateMode) {
-            res = rig.cpu.StepCycleAccurate<Debug>(rig.bus);
-        } else {
-            res = rig.cpu.StepFast<Debug>(rig.bus);
-        }
-        cpuStepped = true;
+        StepCpu<Debug, CycleAccurateMode, false>(rig, res, cpuStepped);
     }
 
     template <bool Debug, bool CycleAccurateMode>
     [[gnu::always_inline]] static inline void RunTickInitialized(HardwareRig& rig, int& res, bool& cpuStepped) {
-        if constexpr (CycleAccurateMode) {
-            res = rig.cpu.StepCycleAccurateInitialized<Debug>(rig.bus);
-        } else {
-            res = rig.cpu.StepFastInitialized<Debug>(rig.bus);
-        }
-        cpuStepped = true;
+        StepCpu<Debug, CycleAccurateMode, true>(rig, res, cpuStepped);
     }
 
     [[gnu::always_inline]] static inline bool TrySkipDrawing(HardwareRig&, int, int&, uint64_t&, int, bool) noexcept {
@@ -70,12 +99,7 @@ struct StandardGpuPolicy {
     [[gnu::always_inline]] static inline void RunTick(HardwareRig& rig, int& res, bool& cpuStepped) {
         rig.gpu.GPU::Clock();
         if (rig.gpu.IsInBlankingInterval()) {
-            if constexpr (CycleAccurateMode) {
-                res = rig.cpu.StepCycleAccurate<Debug>(rig.bus);
-            } else {
-                res = rig.cpu.StepFast<Debug>(rig.bus);
-            }
-            cpuStepped = true;
+            StepCpu<Debug, CycleAccurateMode, false>(rig, res, cpuStepped);
         }
     }
 
@@ -83,12 +107,7 @@ struct StandardGpuPolicy {
     [[gnu::always_inline]] static inline void RunTickInitialized(HardwareRig& rig, int& res, bool& cpuStepped) {
         rig.gpu.GPU::Clock();
         if (rig.gpu.IsInBlankingInterval()) {
-            if constexpr (CycleAccurateMode) {
-                res = rig.cpu.StepCycleAccurateInitialized<Debug>(rig.bus);
-            } else {
-                res = rig.cpu.StepFastInitialized<Debug>(rig.bus);
-            }
-            cpuStepped = true;
+            StepCpu<Debug, CycleAccurateMode, true>(rig, res, cpuStepped);
         }
     }
 
@@ -104,13 +123,7 @@ struct StandardGpuPolicy {
                 skip = std::min(skip, rig.acia.GetSafeSkipCycles());
                 if (skip > 0U) [[likely]] {
                     rig.gpu.SkipDrawingCycles(skip);
-                    rig.serialBridge.DecrementBaudDelay(static_cast<int>(skip));
-                    rig.via.Clock(skip);
-                    rig.acia.Clock(skip, ips);
-                    if (sidEnabled) {
-                        rig.sid.Clock(skip);
-                    }
-                    rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+                    TickPeripherals(rig, skip, ips, sidEnabled);
                     localGpuCycles += skip;
                     i += static_cast<int>(skip);
                     return true;
@@ -138,23 +151,13 @@ struct MicroDosGpuPolicy {
 
     template <bool Debug, bool CycleAccurateMode>
     [[gnu::always_inline]] static inline void RunTick(HardwareRig& rig, int& res, bool& cpuStepped) {
-        if constexpr (CycleAccurateMode) {
-            res = rig.cpu.StepCycleAccurate<Debug>(rig.bus);
-        } else {
-            res = rig.cpu.StepFast<Debug>(rig.bus);
-        }
-        cpuStepped = true;
+        StepCpu<Debug, CycleAccurateMode, false>(rig, res, cpuStepped);
         rig.microDosGpu.Clock();
     }
 
     template <bool Debug, bool CycleAccurateMode>
     [[gnu::always_inline]] static inline void RunTickInitialized(HardwareRig& rig, int& res, bool& cpuStepped) {
-        if constexpr (CycleAccurateMode) {
-            res = rig.cpu.StepCycleAccurateInitialized<Debug>(rig.bus);
-        } else {
-            res = rig.cpu.StepFastInitialized<Debug>(rig.bus);
-        }
-        cpuStepped = true;
+        StepCpu<Debug, CycleAccurateMode, true>(rig, res, cpuStepped);
         rig.microDosGpu.Clock();
     }
 
@@ -201,16 +204,6 @@ template <typename Fn>
     std::unreachable();
 }
 
-[[gnu::always_inline]] inline void TickSingleCyclePeripherals(HardwareRig& rig, int ips, bool sidEnabled) {
-    rig.serialBridge.DecrementBaudDelay();
-    rig.via.Clock();
-    rig.acia.Clock(ips);
-    if (sidEnabled) {
-        rig.sid.Clock();
-    }
-    rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
-}
-
 class ExecutionKernel {
    public:
     template <bool CycleAccurateMode, GpuStepPolicy Policy>
@@ -229,13 +222,7 @@ class ExecutionKernel {
             rig.cpu.remainingCycles = 0;
             rig.lastStepCpuCycles = stepCycles;
             rig.lastStepGpuCycles = 0;
-            rig.serialBridge.DecrementBaudDelay(static_cast<int>(stepCycles));
-            rig.via.Clock(stepCycles);
-            rig.acia.Clock(stepCycles, ips);
-            if (sidEnabled) {
-                rig.sid.Clock(stepCycles);
-            }
-            rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+            TickPeripherals(rig, stepCycles, ips, sidEnabled);
         } else {
             rig.lastStepCpuCycles = 0;
             if constexpr (Policy::kTracksGpuCycles) {
@@ -292,8 +279,42 @@ class ExecutionKernel {
     static int StepInteractive(HardwareRig& rig, int targetIps, bool hooks);
 
     static int ProcessBatch(HardwareRig& rig, int count, int targetIps, bool hooks, bool hasBreakpoints,
-                            bool hasComplex, int& batchInstructions, uint64_t& batchCpuCycles,
-                            uint64_t& batchGpuCycles, int& stopCode);
+                            int& batchInstructions, uint64_t& batchCpuCycles, uint64_t& batchGpuCycles,
+                            int& stopCode);
+
+    template <typename ContinueFn, typename OnChunkFn, typename OnStopFn>
+    [[gnu::always_inline]] static inline int RunBatchChunks(HardwareRig& rig, int count, int targetIps,
+                                                            ContinueFn&& shouldContinue, OnChunkFn&& onChunk,
+                                                            OnStopFn&& onStop) {
+        if (count <= 0) {
+            return 0;
+        }
+        rig.EnsureWatchpointWriteHook();
+        const bool hasBreakpoints = rig.breakpointManager.HasAnyBreakpointsFast();
+        const bool hooks = rig.bus.HasActiveHooks() ||
+                           rig.logicAnalyzerEnabled.load(std::memory_order_relaxed);
+        int remaining = count;
+        int totalSteps = 0;
+        while (remaining > 0 && shouldContinue()) {
+            const int chunk = std::min(remaining, Hardware::kMaxExecutionBatchSize);
+            int batchInstructions = 0;
+            uint64_t batchCpuCycles = 0;
+            uint64_t batchGpuCycles = 0;
+            int stopCode = Hardware::kNoStopCode;
+            const int steps = onChunk(rig, chunk, targetIps, hooks, hasBreakpoints, batchInstructions,
+                                      batchCpuCycles, batchGpuCycles, stopCode);
+            totalSteps += steps;
+            remaining -= steps;
+            if (stopCode != Hardware::kNoStopCode) {
+                onStop(stopCode);
+                break;
+            }
+            if (steps < chunk) {
+                break;
+            }
+        }
+        return totalSteps;
+    }
 };
 
 }  // namespace Core

@@ -28,7 +28,6 @@ const Api kDirectApi{
     .sws_freeContext = &::sws_freeContext,
     .av_audio_fifo_write = &::av_audio_fifo_write,
     .av_audio_fifo_size = &::av_audio_fifo_size,
-    .av_frame_unref = &::av_frame_unref,
     .av_audio_fifo_read = &::av_audio_fifo_read,
     .avcodec_send_frame = &::avcodec_send_frame,
     .avcodec_receive_packet = &::avcodec_receive_packet,

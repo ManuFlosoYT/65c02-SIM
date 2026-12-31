@@ -5,6 +5,6 @@
 
 namespace Frontend::GL {
 
-[[nodiscard]] std::string AdaptShaderSource(std::string_view source, bool isFragment);
+[[nodiscard]] std::string AdaptShaderSource(std::string_view source);
 
 }  // namespace Frontend::GL

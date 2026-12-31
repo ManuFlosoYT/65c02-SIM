@@ -7,6 +7,9 @@
 
 namespace Hardware::NSF {
 
+inline constexpr uint16_t kDefaultPlaySpeedNtscUs = 16639U;
+inline constexpr uint16_t kDefaultPlaySpeedPalUs = 19997U;
+
 struct ParsedNSFImage {
     double metaDurationSec = 0.0;
     std::span<const uint8_t> payload;
@@ -18,8 +21,8 @@ struct ParsedNSFImage {
     uint16_t loadAddr = 0x8000;
     uint16_t initAddr = 0x8000;
     uint16_t playAddr = 0x8003;
-    uint16_t playSpeedNtsc = 16639;
-    uint16_t playSpeedPal = 19997;
+    uint16_t playSpeedNtsc = kDefaultPlaySpeedNtscUs;
+    uint16_t playSpeedPal = kDefaultPlaySpeedPalUs;
     uint8_t version = 1;
     uint8_t totalSongs = 1;
     uint8_t startingSong = 1;

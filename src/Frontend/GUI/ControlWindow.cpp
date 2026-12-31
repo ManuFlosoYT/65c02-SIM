@@ -4,6 +4,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <string>
@@ -16,10 +17,12 @@
 #include "Frontend/Control/GLRenderTargets.h"
 #include "Frontend/Control/RecordingController.h"
 #include "Frontend/Control/RomCartridgeController.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/RegistersWindow.h"
 #include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 using namespace Control;
 using namespace Core;
@@ -102,15 +105,9 @@ void DrawAudioVideoControls(Backend::IEmulatorBackend* backend, EmulationState& 
         }
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (gpuOverridden) {
-            ImGui::TextUnformatted("Managed by Cartridge");
-        } else {
-            ImGui::TextUnformatted("Enable/Disable Graphics Processing Unit (GPU)");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(gpuOverridden ? "Managed by Cartridge"
+                                     : "Enable/Disable Graphics Processing Unit (GPU)",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     ImGui::SameLine();
     bool soundEnabled = backend != nullptr ? backend->GetSID().IsSoundEnabled() : true;
@@ -122,37 +119,24 @@ void DrawAudioVideoControls(Backend::IEmulatorBackend* backend, EmulationState& 
         }
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (sidOverridden) {
-            ImGui::TextUnformatted("Managed by Cartridge");
-        } else {
-            ImGui::TextUnformatted("Enable/Disable Sound Interface Device (SID)");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(sidOverridden ? "Managed by Cartridge"
+                                     : "Enable/Disable Sound Interface Device (SID)",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     if (soundEnabled) {
         ImGui::SameLine();
         const bool sidModelOverridden = cart != nullptr && cart->config.sidModel.has_value();
         ImGui::BeginDisabled(sidModelOverridden || backend == nullptr);
         ImGui::PushItemWidth(150.0F * uiScale);
-        const char* sidModels[] = {"MOS 6581", "MOS 8580"};
-        int currentSIDModel =
-            (backend != nullptr && backend->GetSID().GetModel() == Hardware::SIDModel::MOS6581) ? 0 : 1;
-        if (ImGui::Combo("##SIDModel", &currentSIDModel, sidModels, 2)) {
-            if (backend != nullptr) {
-                backend->GetSID().SetModel(
-                    currentSIDModel == 0 ? Hardware::SIDModel::MOS6581 : Hardware::SIDModel::MOS8580);
-            }
+        Hardware::SIDModel sidModel =
+            backend != nullptr ? backend->GetSID().GetModel() : Hardware::SIDModel::MOS8580;
+        if (DrawSidModelCombo("##SIDModel", sidModel) && backend != nullptr) {
+            backend->GetSID().SetModel(sidModel);
         }
         ImGui::PopItemWidth();
         ImGui::EndDisabled();
-        if (sidModelOverridden && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            if (ImGui::BeginItemTooltip()) {
-                ImGui::TextUnformatted("Model forced by Cartridge");
-                ImGui::EndTooltip();
-            }
+        if (sidModelOverridden) {
+            ShowHoveredTooltip("Model forced by Cartridge", ImGuiHoveredFlags_AllowWhenDisabled);
         }
     }
 }
@@ -162,19 +146,21 @@ void DrawActualIPS(const Backend::IEmulatorBackend* backend, const EmulationStat
     const uint64_t displayedRate = emulation.cycleAccurate
                                        ? stats.cyclesPerSecond
                                        : stats.instructionsPerSecond;
-    const char* unitM = emulation.cycleAccurate ? "MHz" : "MIPS";
-    const char* unitK = emulation.cycleAccurate ? "KHz" : "KIPS";
-    const char* unitH = emulation.cycleAccurate ? "Hz" : "IPS";
-    const auto targetRate = backend != nullptr ? static_cast<uint64_t>(backend->GetTargetIPS()) : 1000000ULL;
+    const auto targetRate = backend != nullptr ? static_cast<uint64_t>(backend->GetTargetIPS())
+                                               : static_cast<uint64_t>(Hardware::kDefaultCpuClockHz);
     const bool isLate = backend != nullptr && backend->IsRunning() && !backend->IsPaused() &&
                         (displayedRate < static_cast<uint64_t>(static_cast<double>(targetRate) * 0.95));
     ImGui::PushStyleColor(ImGuiCol_Text, isLate ? Theme::RecActive : Theme::AccentPrimary);
-    if (displayedRate >= 1000000) {
-        ImGui::Text("Sim: %.2f %s", static_cast<double>(displayedRate) / 1000000.0, unitM);
+    if (emulation.cycleAccurate) {
+        std::array<char, 32> freqBuf{};
+        const std::string_view freqStr = FormatFrequencyHz(static_cast<double>(displayedRate), freqBuf);
+        ImGui::Text("Sim: %.*s", static_cast<int>(freqStr.size()), freqStr.data());
+    } else if (displayedRate >= 1000000) {
+        ImGui::Text("Sim: %.2f MIPS", static_cast<double>(displayedRate) / 1000000.0);
     } else if (displayedRate >= 1000) {
-        ImGui::Text("Sim: %.2f %s", static_cast<double>(displayedRate) / 1000.0, unitK);
+        ImGui::Text("Sim: %.2f KIPS", static_cast<double>(displayedRate) / 1000.0);
     } else {
-        ImGui::Text("Sim: %llu %s", static_cast<unsigned long long>(displayedRate), unitH);
+        ImGui::Text("Sim: %llu IPS", static_cast<unsigned long long>(displayedRate));
     }
     ImGui::PopStyleColor();
 
@@ -212,11 +198,7 @@ void DrawVideoOptions(EmulationState& emulation) {
 
     if (forcedMKV) {
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted("Dual track recording requires MKV format.");
-            ImGui::EndTooltip();
-        }
+        ShowHoveredTooltip("Dual track recording requires MKV format.", ImGuiHoveredFlags_AllowWhenDisabled);
     }
 }
 
@@ -348,15 +330,9 @@ void ControlPanel::DrawRecordingConfigPopup(EmulationState& emulation, Recording
     if (!canStart) {
         ImGui::EndDisabled();
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!canStart) {
-            ImGui::TextUnformatted("Select at least one video track to record.");
-        } else {
-            ImGui::TextUnformatted("Start recording to file with current settings.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(canStart ? "Start recording to file with current settings."
+                                : "Select at least one video track to record.",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     ImGui::EndPopup();
 }
@@ -398,19 +374,11 @@ void ControlPanel::DrawRecordingControls(Backend::IEmulatorBackend* backend,
         ImGui::PopStyleColor(2);
     }
 
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!supportsRecording) {
-            ImGui::TextUnformatted("Recording is only supported in local builds.");
-        } else if (!rom.loaded) {
-            ImGui::TextUnformatted("Load a ROM to enable recording.");
-        } else if (isRecording) {
-            ImGui::TextUnformatted("Stop active recording.");
-        } else {
-            ImGui::TextUnformatted("Configure and start audio/video recording.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(!supportsRecording ? "Recording is only supported in local builds."
+                       : (!rom.loaded     ? "Load a ROM to enable recording."
+                       : (isRecording     ? "Stop active recording."
+                                          : "Configure and start audio/video recording.")),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     DrawRecordingConfigPopup(emulation, recording);
 
@@ -443,19 +411,10 @@ void ControlPanel::DrawPlaybackControls(Backend::IEmulatorBackend* backend,
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(2);
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (isHalted) {
-            ImGui::TextUnformatted("CPU is halted. Reset system to run.");
-        } else if (!rom.loaded && !script.loaded) {
-            ImGui::TextUnformatted("Load a ROM or script to start execution.");
-        } else if (isPaused) {
-            ImGui::TextUnformatted("Resume CPU execution.");
-        } else {
-            ImGui::TextUnformatted("Pause CPU execution.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(isHalted ? "CPU is halted. Reset system to run."
+                       : ((!rom.loaded && !script.loaded) ? "Load a ROM or script to start execution."
+                       : (isPaused ? "Resume CPU execution." : "Pause CPU execution.")),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::SameLine();
     const bool stepDisabled = backend == nullptr || !backend->IsPaused() || isHalted;
     ImGui::BeginDisabled(stepDisabled);
@@ -469,19 +428,11 @@ void ControlPanel::DrawPlaybackControls(Backend::IEmulatorBackend* backend,
     }
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (isHalted) {
-            ImGui::TextUnformatted("CPU is halted. Reset system to step.");
-        } else if (!rom.loaded && !script.loaded) {
-            ImGui::TextUnformatted("Load a ROM or script to step.");
-        } else if (backend != nullptr && !backend->IsPaused()) {
-            ImGui::TextUnformatted("Emulator must be paused to use Step.");
-        } else {
-            ImGui::TextUnformatted("Execute a single CPU instruction.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(isHalted ? "CPU is halted. Reset system to step."
+                       : ((!rom.loaded && !script.loaded) ? "Load a ROM or script to step."
+                       : ((backend != nullptr && !backend->IsPaused()) ? "Emulator must be paused to use Step."
+                                                                       : "Execute a single CPU instruction.")),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -498,19 +449,11 @@ void ControlPanel::DrawPlaybackControls(Backend::IEmulatorBackend* backend,
     }
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (backend == nullptr || !backend->IsRunning()) {
-            ImGui::TextUnformatted("Rewind unavailable: Emulation has not started.");
-        } else if (!backend->IsPaused()) {
-            ImGui::TextUnformatted("Rewind unavailable: Emulator must be paused.");
-        } else if (!backend->CanRewind()) {
-            ImGui::TextUnformatted("Rewind unavailable: No execution history available.");
-        } else {
-            ImGui::TextUnformatted("Rewind emulation to previous instruction / frame state.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip((backend == nullptr || !backend->IsRunning()) ? "Rewind unavailable: Emulation has not started."
+                       : (!backend->IsPaused() ? "Rewind unavailable: Emulator must be paused."
+                       : (!backend->CanRewind() ? "Rewind unavailable: No execution history available."
+                                                : "Rewind emulation to previous instruction / frame state.")),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::EndDisabled();
 
     ImGui::SameLine();
@@ -530,20 +473,12 @@ void ControlPanel::DrawButtonBar(Backend::IEmulatorBackend* backend,
     if (ImGui::Button("Settings")) {
         openSettingsRequested_ = true;
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Open settings and debug menu.");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Open settings and debug menu.", ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::SameLine();
     if (ImGui::Button("Reset")) {
         romCartridge.PromptOrExecuteCartridgeAction(Control::PendingCartridgeAction::Reset);
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Reset CPU, memory, and emulation state.");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Reset CPU, memory, and emulation state.", ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
@@ -607,11 +542,8 @@ void ControlPanel::DrawTargetIPS(Backend::IEmulatorBackend* backend, EmulationSt
     }
 
     ImGui::EndDisabled();
-    if (ipsOverridden && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (ImGui::BeginItemTooltip()) {
-            ImGui::TextUnformatted("Managed by Cartridge");
-            ImGui::EndTooltip();
-        }
+    if (ipsOverridden) {
+        ShowHoveredTooltip("Managed by Cartridge", ImGuiHoveredFlags_AllowWhenDisabled);
     }
 }
 

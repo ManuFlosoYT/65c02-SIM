@@ -1,9 +1,9 @@
 #include "Frontend/Control/RecordingController.h"
 
-#include <cmath>
 #include <span>
 
 #include "Frontend/Control/AppState.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/MediaExporter.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
@@ -28,10 +28,6 @@ void RecordingController::NormalizeSettings(RecordingSettings& settings, bool ff
     } else if (settings.type == RecordingType::Video && settings.recordRaw && settings.recordProcessed) {
         settings.format = VideoFormat::MKV;
     }
-}
-
-bool RecordingController::IsActive() const noexcept {
-    return exporter_ != nullptr;
 }
 
 bool RecordingController::StartAudioRecording(Backend::IEmulatorBackend* backend, const std::string& path) {
@@ -65,8 +61,8 @@ bool RecordingController::InitializeExporter(AppState& state, const VideoFrameSo
     if (state.emulation.recordingSettings.type != RecordingType::SIDWindow) {
         videoW = Hardware::GPU::VRAM_WIDTH;
         videoH = Hardware::GPU::VRAM_HEIGHT;
-        procW = video.processedWidth > 0 ? video.processedWidth : 600;
-        procH = video.processedHeight > 0 ? video.processedHeight : 450;
+        procW = video.processedWidth > 0 ? video.processedWidth : Frontend::kDefaultProcessedWidth;
+        procH = video.processedHeight > 0 ? video.processedHeight : Frontend::kDefaultProcessedHeight;
     }
 
     const MediaExportConfig config{
@@ -91,10 +87,7 @@ bool RecordingController::InitializeExporter(AppState& state, const VideoFrameSo
         return false;
     }
 
-    captureStartTime_ = std::chrono::steady_clock::now();
-    totalPausedDuration_ = std::chrono::steady_clock::duration::zero();
-    wasPaused_ = false;
-    lastCapturePts_ = -1;
+    captureClock_.Reset();
 
     sid.SetAudioCallback([mPtr = exporter_.get()](const int16_t* samples, int count) {
         if (count > 0) {
@@ -147,28 +140,14 @@ void RecordingController::Update(AppState& state,
         uint32_t rawTex = video.rawTextureId;
 
         if (state.emulation.recordingSettings.type == RecordingType::SIDWindow) {
-            const auto now = std::chrono::steady_clock::now();
-            if (paused) {
-                if (!wasPaused_) {
-                    lastPauseStart_ = now;
-                    wasPaused_ = true;
-                }
-                return;
-            }
-            if (wasPaused_) {
-                totalPausedDuration_ += (now - lastPauseStart_);
-                wasPaused_ = false;
-            }
-            const auto elapsed = now - captureStartTime_ - totalPausedDuration_;
-            const int64_t targetPts = static_cast<int64_t>(
-                std::round(std::chrono::duration<double>(elapsed).count() * 60.0));
-            if (targetPts <= lastCapturePts_) {
+            int64_t targetPts = 0;
+            if (!captureClock_.TryNextPts(paused, targetPts)) {
                 return;
             }
             if (captureSidWindow) {
                 captureSidWindow();
             }
-            lastCapturePts_ = targetPts;
+            captureClock_.CommitPts(targetPts);
             rawTex = video.sidTextureId;
             processedTex = video.sidTextureId;
         }

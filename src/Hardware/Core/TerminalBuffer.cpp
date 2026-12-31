@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/Core/ISerializable.h"
 
 namespace Console {
@@ -13,23 +14,9 @@ constexpr size_t kSerializedRowBytes = static_cast<size_t>(TERMINAL_COLS) * kSer
 }  // namespace
 
 void AppendUtf8(std::string& out, uint32_t cp) {
-    if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7FF) {
-        out.push_back(static_cast<char>(0xC0 | ((cp >> 6) & 0x1F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp <= 0xFFFF) {
-        out.push_back(static_cast<char>(0xE0 | ((cp >> 12) & 0x0F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp <= 0x10FFFF) {
-        out.push_back(static_cast<char>(0xF0 | ((cp >> 18) & 0x07)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else {
-        out.push_back('?');
-    }
+    std::array<char, 5> buf{};
+    const size_t len = Hardware::ByteUtils::EncodeUtf8(cp, buf, true);
+    out.append(buf.data(), len);
 }
 
 TerminalBuffer::TerminalBuffer() {
@@ -139,10 +126,7 @@ void TerminalBuffer::ClearDisplay(int mode) {
     if (mode == 2 || mode == 3) {
         grid.fill(blank);
     } else if (mode == 0) {
-        const size_t curRowOff = PhysicalRow(cursorY, top) * TERMINAL_COLS;
-        for (int col = cursorX; col < TERMINAL_COLS; ++col) {
-            grid[curRowOff + static_cast<size_t>(col)] = blank;
-        }
+        ClearLine(0);
         for (int row = cursorY + 1; row < TERMINAL_ROWS; ++row) {
             std::fill_n(grid.data() + PhysicalRow(row, top) * TERMINAL_COLS, TERMINAL_COLS, blank);
         }
@@ -150,10 +134,7 @@ void TerminalBuffer::ClearDisplay(int mode) {
         for (int row = 0; row < cursorY; ++row) {
             std::fill_n(grid.data() + PhysicalRow(row, top) * TERMINAL_COLS, TERMINAL_COLS, blank);
         }
-        const size_t curRowOff = PhysicalRow(cursorY, top) * TERMINAL_COLS;
-        for (int col = 0; col <= cursorX && col < TERMINAL_COLS; ++col) {
-            grid[curRowOff + static_cast<size_t>(col)] = blank;
-        }
+        ClearLine(1);
     }
 }
 

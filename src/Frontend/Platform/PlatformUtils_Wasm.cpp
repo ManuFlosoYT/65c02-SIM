@@ -29,6 +29,10 @@ std::filesystem::path GetExecutablePath() {
     return {};
 }
 
+std::filesystem::path FindExecutableInPath(std::string_view /*name*/) {
+    return {};
+}
+
 bool CanSelfUpdate() noexcept {
     return false;
 }
@@ -81,10 +85,6 @@ bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage)
 
 void ShowSoftKeyboard() {
     EM_ASM({ if (window.showSoftKeyboard) window.showSoftKeyboard(); });
-}
-
-void HideSoftKeyboard() {
-    EM_ASM({ if (window.hideSoftKeyboard) window.hideSoftKeyboard(); });
 }
 
 bool IsTouchDevice() {

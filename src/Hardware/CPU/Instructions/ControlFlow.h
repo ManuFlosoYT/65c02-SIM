@@ -110,12 +110,12 @@ inline void NOP::ExecuteImmediate(CPU& cpu, Bus& bus) {
 
 template <bool Debug>
 inline void NOP::ExecuteZP(CPU& cpu, Bus& bus) {
-    cpu.FetchByte<Debug>(bus);
+    ExecuteImmediate<Debug>(cpu, bus);
 }
 
 template <bool Debug>
 inline void NOP::ExecuteZPX(CPU& cpu, Bus& bus) {
-    cpu.FetchByte<Debug>(bus);
+    ExecuteImmediate<Debug>(cpu, bus);
 }
 
 template <bool Debug>
@@ -125,7 +125,7 @@ inline void NOP::ExecuteABS(CPU& cpu, Bus& bus) {
 
 template <bool Debug>
 inline void NOP::ExecuteABSX(CPU& cpu, Bus& bus) {
-    cpu.FetchWord<Debug>(bus);
+    ExecuteABS<Debug>(cpu, bus);
 }
 
 template <bool Debug>

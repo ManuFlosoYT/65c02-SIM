@@ -10,6 +10,7 @@ namespace Frontend::Platform {
 bool OpenURL(std::string_view url);
 std::filesystem::path GetExecutableDirectory();
 [[nodiscard]] std::filesystem::path GetExecutablePath();
+[[nodiscard]] std::filesystem::path FindExecutableInPath(std::string_view name);
 [[nodiscard]] bool CanSelfUpdate() noexcept;
 [[nodiscard]] bool ReplaceExecutableAndRestart(const std::filesystem::path& downloadedBinaryPath,
                                                std::string& outError);
@@ -25,7 +26,6 @@ void EnsurePlatformDependencies();
 void EnsureVideoEncoderDependencies();
 bool RunProtected(const std::function<void()>& fn, std::string& outErrorMessage);
 void ShowSoftKeyboard();
-void HideSoftKeyboard();
 [[nodiscard]] bool IsTouchDevice();
 
 }  // namespace Frontend::Platform

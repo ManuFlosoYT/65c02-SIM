@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <memory>
@@ -69,9 +68,9 @@ inline void MicroDosGPU::Clock() noexcept {
 }
 
 inline void MicroDosGPU::Write(Word addr, Byte val) {
-    Byte pixelXAddr = addr & 0x7F;
-    Byte pixelYAddr = (addr >> 7) & 0x7F;
-    if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) [[likely]] {
+    Byte pixelXAddr = 0;
+    Byte pixelYAddr = 0;
+    if (DecodeVramCoords(addr, pixelXAddr, pixelYAddr)) [[likely]] {
         GetVRAM()[pixelYAddr][pixelXAddr] = val;
         SetVRAMDirty();
     } else if (addr < MEMORY_SIZE) {
@@ -84,9 +83,9 @@ inline void MicroDosGPU::WriteDirect(Word addr, Byte val) {
 }
 
 inline Hardware::Byte MicroDosGPU::Read(Word addr) {
-    Byte pixelXAddr = addr & 0x7F;
-    Byte pixelYAddr = (addr >> 7) & 0x7F;
-    if (pixelXAddr < VRAM_WIDTH && pixelYAddr < VRAM_HEIGHT) {
+    Byte pixelXAddr = 0;
+    Byte pixelYAddr = 0;
+    if (DecodeVramCoords(addr, pixelXAddr, pixelYAddr)) {
         return GetVRAM()[pixelYAddr][pixelXAddr];
     }
     return (addr < MEMORY_SIZE) ? (*extraRam)[addr] : 0;

@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "Hardware/Comm/VIAConstants.h"
+
 namespace Hardware {
 
 using Byte = uint8_t;
@@ -59,10 +61,6 @@ struct VIATimer1 {
         t1l = (static_cast<Word>(data) << 8) | t1l_l;
     }
 
-    constexpr void Clock() noexcept {
-        t1c--;
-    }
-
     struct TickResult {
         bool underflow = false;
         bool interruptTriggered = false;
@@ -76,14 +74,14 @@ struct VIATimer1 {
             bool irq = false;
             if (t1Active) {
                 irq = true;
-                if ((acr & 0x40) == 0) {
+                if ((acr & VIAConstants::kAcrT1Continuous) == 0U) {
                     t1Active = false;
                 }
             }
 
             bool pb7Changed = false;
-            if ((acr & 0x80) != 0) {
-                if ((acr & 0x40) == 0) {
+            if ((acr & VIAConstants::kAcrT1Pb7Out) != 0U) {
+                if ((acr & VIAConstants::kAcrT1Continuous) == 0U) {
                     t1_pb7_output = true;
                 } else {
                     t1_pb7_output = !t1_pb7_output;

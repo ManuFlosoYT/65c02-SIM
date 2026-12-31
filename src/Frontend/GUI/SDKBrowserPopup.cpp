@@ -3,12 +3,14 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SDKInstaller.h"
 #include "Frontend/Control/UIModalState.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Hardware/Core/Logger.h"
@@ -22,8 +24,9 @@ void DrawSDKColumn(Control::RomCartridgeController& romCartridge,
                    const std::string& subfolder) {
     for (const auto& file : files) {
         std::string displayName = file;
-        if (displayName.ends_with(".65c") || displayName.ends_with(".c65")) {
-            displayName.resize(displayName.size() - 4);
+        const std::filesystem::path filePath(file);
+        if (Frontend::IsCartridgeExtension(filePath.extension().string())) {
+            displayName = filePath.stem().string();
         }
         const std::string label = displayName + "##" + file;
         if (ImGui::Selectable(label.c_str())) {

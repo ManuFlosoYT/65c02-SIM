@@ -1,13 +1,15 @@
 #include "Frontend/GUI/MIDI/MIDISoundBankLoader.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+
+#include "Hardware/Core/ByteUtils.h"
 
 namespace GUI::MIDI {
 
@@ -29,83 +31,24 @@ std::uint8_t ParseWaveName(const std::string& waveName) {
     return 0;
 }
 
-std::uint32_t ParseFeatureName(const std::string& featureName) {
-    if (featureName == "pwm_sweep") {
-        return FlagBit(SIDFeatureFlags::PWMSweep);
-    }
-    if (featureName == "vibrato") {
-        return FlagBit(SIDFeatureFlags::Vibrato);
-    }
-    if (featureName == "bass_filter") {
-        return FlagBit(SIDFeatureFlags::BassFilter);
-    }
-    if (featureName == "velocity_filter") {
-        return FlagBit(SIDFeatureFlags::VelocityFilter);
-    }
-    if (featureName == "filter_hp") {
-        return FlagBit(SIDFeatureFlags::FilterHP);
-    }
-    if (featureName == "filter_bp") {
-        return FlagBit(SIDFeatureFlags::FilterBP);
-    }
-    if (featureName == "hard_sync") {
-        return FlagBit(SIDFeatureFlags::HardSync);
-    }
-    if (featureName == "ring_mod") {
-        return FlagBit(SIDFeatureFlags::RingMod);
-    }
-    if (featureName == "kick_slide") {
-        return FlagBit(SIDFeatureFlags::KickSlide);
-    }
-    if (featureName == "pcm_sample") {
-        return FlagBit(SIDFeatureFlags::PCMSample);
-    }
-    if (featureName == "snare_macro") {
-        return FlagBit(SIDFeatureFlags::SnareMacro);
-    }
-    if (featureName == "filter_pluck") {
-        return FlagBit(SIDFeatureFlags::FilterPluck);
-    }
-    if (featureName == "filter_brass") {
-        return FlagBit(SIDFeatureFlags::FilterBrass);
-    }
-    if (featureName == "lead_filter") {
-        return FlagBit(SIDFeatureFlags::LeadFilter);
-    }
-    if (featureName == "pad_filter") {
-        return FlagBit(SIDFeatureFlags::PadFilter);
-    }
-    if (featureName == "filter_lfo") {
-        return FlagBit(SIDFeatureFlags::FilterLFO);
-    }
-    if (featureName == "test_reset") {
-        return FlagBit(SIDFeatureFlags::TestReset);
+std::uint32_t ParseFeatureName(std::string_view featureName) {
+    for (const auto& entry : kSidFeatureEntries) {
+        if (featureName == entry.name) {
+            return FlagBit(entry.flag);
+        }
     }
     return 0;
 }
 
-std::uint16_t ParseHexValue(const std::string& str, std::uint16_t fallback) {
-    if (str.empty()) {
-        return fallback;
+std::uint16_t ParseHexValue(std::string_view str, std::uint16_t fallback) {
+    if (const auto val = Hardware::ByteUtils::ParseInteger<std::uint32_t>(str)) {
+        return static_cast<std::uint16_t>(*val & 0xFFFFU);
     }
-    char* endPtr = nullptr;
-    const unsigned long val = std::strtoul(str.c_str(), &endPtr, 0);
-    if (endPtr == str.c_str()) {
-        return fallback;
-    }
-    return static_cast<std::uint16_t>(val & 0xFFFFU);
+    return Hardware::ByteUtils::ParseHex<std::uint16_t>(str).value_or(fallback);
 }
 
-int ParseDecimalInt(const std::string& str, int fallback = 0) {
-    if (str.empty()) {
-        return fallback;
-    }
-    char* endPtr = nullptr;
-    const long val = std::strtol(str.c_str(), &endPtr, 10);
-    if (endPtr == str.c_str()) {
-        return fallback;
-    }
-    return static_cast<int>(val);
+int ParseDecimalInt(std::string_view str, int fallback = 0) {
+    return Hardware::ByteUtils::ParseInteger<int>(str, false).value_or(fallback);
 }
 
 }  // namespace

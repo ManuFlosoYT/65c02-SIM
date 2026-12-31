@@ -28,8 +28,6 @@ class MIDIAudioEngine {
     void Play(Backend::IEmulatorBackend* backend, const MIDIProject& project);
     void Pause(Backend::IEmulatorBackend* backend);
     void Stop(Backend::IEmulatorBackend* backend);
-    void Reset(Backend::IEmulatorBackend* backend);
-    void Reset();
     void AllNotesOff(Hardware::SID& sid);
 
     [[nodiscard]] bool IsPlaying() const { return transport_.IsPlaying(); }
@@ -41,21 +39,11 @@ class MIDIAudioEngine {
     [[nodiscard]] bool IsLoopEnabled() const { return transport_.IsLoopEnabled(); }
     void SetLoopEnabled(bool loop) { transport_.SetLoopEnabled(loop); }
 
-    [[nodiscard]] double GetLoopStartBeats() const { return transport_.GetLoopStartBeats(); }
-    [[nodiscard]] double GetLoopEndBeats() const { return transport_.GetLoopEndBeats(); }
     void SetLoopRegion(double startBeats, double endBeats) { transport_.SetLoopRegion(startBeats, endBeats); }
 
     [[nodiscard]] bool IsNTSC() const { return synth_.IsNTSC(); }
     void SetNTSC(bool ntsc) { synth_.SetNTSC(ntsc); }
     void SetProjectRevision(std::uint64_t revision) noexcept;
-
-    [[nodiscard]] const std::array<ActiveSIDVoice, 3>& GetVoices() const { return synth_.GetVoices(); }
-
-    [[nodiscard]] const MIDISequencerTransport& GetTransport() const { return transport_; }
-    [[nodiscard]] MIDISequencerTransport& GetTransport() { return transport_; }
-
-    [[nodiscard]] const SIDLiveSynthesizer& GetSynthesizer() const { return synth_; }
-    [[nodiscard]] SIDLiveSynthesizer& GetSynthesizer() { return synth_; }
 
    private:
     MIDISequencerTransport transport_;
@@ -65,7 +53,6 @@ class MIDIAudioEngine {
 
     bool auditionActive_ = false;
     int auditionVoiceIndex_ = 0;
-    int auditionNote_ = -1;
     int auditionChannel_ = 0;
     double auditionElapsedSec_ = 0.0;
     bool auditionReleased_ = false;

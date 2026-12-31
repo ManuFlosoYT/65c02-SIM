@@ -26,7 +26,6 @@ struct BuildResult {
     std::string log;
     std::vector<uint8_t> binary;
     std::string symbolFile;
-    std::string elfPath;
     Control::SymbolTable symbols;
     HardwareRequirements hardware;
     std::vector<Diagnostic> diagnostics;

@@ -1,8 +1,6 @@
 #include "Frontend/UpdateChecker.h"
 
 #include <httplib.h>
-#include <algorithm>
-#include <cctype>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -10,7 +8,10 @@
 #include <string_view>
 #include <thread>
 
+#include "Frontend/Control/ReleaseDownloader.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/Platform/PlatformUtils.h"
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/Core/Logger.h"
 
 namespace Frontend {
@@ -81,7 +82,8 @@ UpdateChecker::LatestReleaseInfo UpdateChecker::FetchLatestRelease() {
 
     const httplib::Headers headers = {{"User-Agent", "65c02-SIM-UpdateChecker"},
                                       {"Accept", "application/vnd.github.v3+json"}};
-    auto res = cli.Get("/repos/ManuFlosoYT/65c02-SIM/releases/latest", headers);
+    const std::string apiPath = "/repos/" + std::string(kRepoSlug) + "/releases/latest";
+    auto res = cli.Get(apiPath, headers);
 
     if (res && res->status == 200) {
         try {
@@ -90,7 +92,7 @@ UpdateChecker::LatestReleaseInfo UpdateChecker::FetchLatestRelease() {
                 info.tag = jsonResponse["tag_name"].get<std::string>();
             }
             if (jsonResponse.contains("assets") && jsonResponse["assets"].is_array()) {
-                const std::string expectedName = Frontend::Platform::AppendExecutableExtension("SIM_65C02");
+                const std::string expectedName = Frontend::Platform::AppendExecutableExtension(kBinaryName);
                 for (const auto& asset : jsonResponse["assets"]) {
                     if (!asset.is_object() || !asset.contains("name") || !asset["name"].is_string() ||
                         asset["name"].get<std::string>() != expectedName) {
@@ -99,16 +101,10 @@ UpdateChecker::LatestReleaseInfo UpdateChecker::FetchLatestRelease() {
                     if (asset.contains("digest") && asset["digest"].is_string()) {
                         const std::string digest = asset["digest"].get<std::string>();
                         constexpr std::string_view kPrefix = "sha256:";
-                        if (digest.size() == kPrefix.size() + 64 && digest.starts_with(kPrefix)) {
-                            std::string hex = digest.substr(kPrefix.size());
-                            const bool allHex = std::ranges::all_of(hex, [](char c) {
-                                return std::isxdigit(static_cast<unsigned char>(c)) != 0;
-                            });
-                            if (allHex) {
-                                std::ranges::transform(hex, hex.begin(), [](char c) {
-                                    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                });
-                                info.assetSha256 = std::move(hex);
+                        if (digest.starts_with(kPrefix)) {
+                            const std::string_view hexView = std::string_view(digest).substr(kPrefix.size());
+                            if (Control::IsValidSha256Hex(hexView)) {
+                                info.assetSha256 = Hardware::ByteUtils::ToLowerAscii(hexView);
                             }
                         }
                     }

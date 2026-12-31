@@ -15,6 +15,7 @@
 
 #include "Hardware/Core/Console.h"
 #include "Hardware/Core/Emulator/HardwareRig.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/ISerializable.h"
 #include "Hardware/Core/Logger.h"
 #include "Hardware/Core/SHA256.h"
@@ -24,7 +25,6 @@ namespace Core {
 
 namespace {
 
-constexpr std::string_view kMagic = "SIM65C02SST";
 constexpr size_t kHashLen = 64;
 constexpr uint32_t kMaxVersionLen = 64;
 constexpr uint32_t kMaxBinPathLen = 4096;
@@ -62,6 +62,34 @@ class SpanStreamBuf final : public std::streambuf {
 };
 #endif
 
+struct SpanInputStream {
+#if defined(__cpp_lib_spanstream) && __cpp_lib_spanstream >= 202106L
+    std::ispanstream stream;
+    explicit SpanInputStream(std::span<char> buffer) noexcept : stream(buffer) {}
+#else
+    SpanStreamBuf buf;
+    std::istream stream;
+    explicit SpanInputStream(std::span<char> buffer) noexcept : buf(buffer), stream(&buf) {}
+#endif
+};
+
+void SerializeBinPath(std::ostream& stateStream, std::string_view binPath) {
+    const auto binPathLen = static_cast<uint32_t>(binPath.length());
+    Hardware::ISerializable::Serialize(stateStream, binPathLen);
+    stateStream.write(binPath.data(), static_cast<std::streamsize>(binPathLen));
+}
+
+bool DeserializeBinPath(std::istream& stateStream, std::string& outBinPath) {
+    uint32_t binPathLen = 0;
+    Hardware::ISerializable::Deserialize(stateStream, binPathLen);
+    if (binPathLen > kMaxBinPathLen) {
+        return false;
+    }
+    outBinPath.assign(binPathLen, '\0');
+    stateStream.read(outBinPath.data(), static_cast<std::streamsize>(binPathLen));
+    return true;
+}
+
 bool SaveComponents(std::ostream& stateStream, std::span<Hardware::ISerializable* const> components) {
     for (auto* component : components) {
         if (!component->SaveState(stateStream)) {
@@ -97,9 +125,7 @@ void SavestateFormat::SaveInternalState(std::ostream& stateStream,
 
     rig.serialBridge.SerializeBuffer(stateStream);
 
-    const auto binPathLen = static_cast<uint32_t>(rig.currentBinPath.length());
-    Hardware::ISerializable::Serialize(stateStream, binPathLen);
-    stateStream.write(rig.currentBinPath.data(), static_cast<std::streamsize>(binPathLen));
+    SerializeBinPath(stateStream, rig.currentBinPath);
 
     const bool autoRel = autoReload;
     Hardware::ISerializable::Serialize(stateStream, autoRel);
@@ -136,13 +162,9 @@ bool SavestateFormat::LoadInternalState(std::istream& stateStream,
         return false;
     }
 
-    uint32_t binPathLen = 0;
-    Hardware::ISerializable::Deserialize(stateStream, binPathLen);
-    if (binPathLen > kMaxBinPathLen) {
+    if (!DeserializeBinPath(stateStream, rig.currentBinPath)) {
         return false;
     }
-    rig.currentBinPath.assign(binPathLen, '\0');
-    stateStream.read(rig.currentBinPath.data(), static_cast<std::streamsize>(binPathLen));
 
     bool autoRel = false;
     Hardware::ISerializable::Deserialize(stateStream, autoRel);
@@ -163,37 +185,6 @@ bool SavestateFormat::LoadInternalState(std::istream& stateStream,
     rig.serialBridge.SetACIAESPBridge(aciaEsp);
 
     return true;
-}
-
-bool SavestateFormat::SaveToBuffer(std::string& target,
-                                   std::span<Hardware::ISerializable* const> components,
-                                   const HardwareRig& rig,
-                                   int targetIps,
-                                   bool autoReload) {
-    StringBufferStreamBuf streamBuf(target);
-    std::ostream stateStream(&streamBuf);
-    if (!SaveComponents(stateStream, components)) {
-        return false;
-    }
-    SaveInternalState(stateStream, rig, targetIps, autoReload);
-    return true;
-}
-
-bool SavestateFormat::LoadFromBuffer(std::span<char> buffer,
-                                     std::span<Hardware::ISerializable* const> components,
-                                     HardwareRig& rig,
-                                     int& outTargetIps,
-                                     bool& outAutoReload) {
-#if defined(__cpp_lib_spanstream) && __cpp_lib_spanstream >= 202106L
-    std::ispanstream stateStream(buffer);
-#else
-    SpanStreamBuf spanBuf(buffer);
-    std::istream stateStream(&spanBuf);
-#endif
-    if (!LoadComponents(stateStream, components)) {
-        return false;
-    }
-    return LoadInternalState(stateStream, rig, outTargetIps, outAutoReload);
 }
 
 bool SavestateFormat::SaveRewindBuffer(std::string& target,
@@ -245,9 +236,7 @@ bool SavestateFormat::SaveRewindBuffer(std::string& target,
         return false;
     }
     rig.serialBridge.SerializeBuffer(stateStream);
-    const auto binPathLen = static_cast<uint32_t>(rig.currentBinPath.length());
-    Hardware::ISerializable::Serialize(stateStream, binPathLen);
-    stateStream.write(rig.currentBinPath.data(), static_cast<std::streamsize>(binPathLen));
+    SerializeBinPath(stateStream, rig.currentBinPath);
     if (!Console::DefaultSession().SaveState(stateStream)) {
         return false;
     }
@@ -259,12 +248,8 @@ bool SavestateFormat::LoadRewindBuffer(std::span<char> buffer,
                                        HardwareRig& rig,
                                        int& outTargetIps,
                                        bool& outAutoReload) {
-#if defined(__cpp_lib_spanstream) && __cpp_lib_spanstream >= 202106L
-    std::ispanstream stateStream(buffer);
-#else
-    SpanStreamBuf spanBuf(buffer);
-    std::istream stateStream(&spanBuf);
-#endif
+    SpanInputStream spanInput(buffer);
+    std::istream& stateStream = spanInput.stream;
 
     if (!rig.ram.LoadState(stateStream) ||
         !rig.cpu.LoadState(stateStream) ||
@@ -320,13 +305,9 @@ bool SavestateFormat::LoadRewindBuffer(std::span<char> buffer,
     if (!rig.serialBridge.DeserializeBuffer(stateStream)) {
         return false;
     }
-    uint32_t binPathLen = 0;
-    Hardware::ISerializable::Deserialize(stateStream, binPathLen);
-    if (binPathLen > kMaxBinPathLen) {
+    if (!DeserializeBinPath(stateStream, rig.currentBinPath)) {
         return false;
     }
-    rig.currentBinPath.assign(binPathLen, '\0');
-    stateStream.read(rig.currentBinPath.data(), static_cast<std::streamsize>(binPathLen));
     if (!Console::DefaultSession().LoadState(stateStream)) {
         return false;
     }
@@ -340,7 +321,7 @@ bool SavestateFormat::SaveFile(std::string_view filename,
                                int targetIps,
                                bool autoReload) {
     std::string payload;
-    payload.reserve(262144);
+    payload.reserve(Hardware::kInitialRewindBufferCapacity);
     StringBufferStreamBuf streamBuf(payload);
     std::ostream stateStream(&streamBuf);
     if (!SaveComponents(stateStream, components)) {
@@ -353,7 +334,7 @@ bool SavestateFormat::SaveFile(std::string_view filename,
     const std::string version = PROJECT_VERSION;
     const auto versionLen = static_cast<uint32_t>(version.length());
 
-    const std::string metadata = std::string(kMagic) + version;
+    const std::string metadata = std::string(Hardware::kSavestateMagic) + version;
     const std::string metadataHash = Hardware::SHA256::HashHex(metadata);
 
     std::ofstream out(std::filesystem::path(filename), std::ios::binary);
@@ -361,7 +342,7 @@ bool SavestateFormat::SaveFile(std::string_view filename,
         return false;
     }
 
-    out.write(kMagic.data(), static_cast<std::streamsize>(kMagic.size()));
+    out.write(Hardware::kSavestateMagic.data(), static_cast<std::streamsize>(Hardware::kSavestateMagic.size()));
     Hardware::ISerializable::Serialize(out, versionLen);
     out.write(version.c_str(), static_cast<std::streamsize>(versionLen));
     out.write(payload.c_str(), static_cast<std::streamsize>(payload.size()));
@@ -391,13 +372,13 @@ bool SavestateFormat::LoadFile(std::string_view filename,
     }
     inFile.seekg(0, std::ios::beg);
 
-    if (size < static_cast<std::streamsize>(kMagic.size() + sizeof(uint32_t) + (kHashLen * 2))) {
+    if (size < static_cast<std::streamsize>(Hardware::kSavestateMagic.size() + sizeof(uint32_t) + (kHashLen * 2))) {
         return false;
     }
 
     std::array<char, 16> fileMagic{};
-    inFile.read(fileMagic.data(), static_cast<std::streamsize>(kMagic.size()));
-    if (std::string_view(fileMagic.data(), kMagic.size()) != kMagic) {
+    inFile.read(fileMagic.data(), static_cast<std::streamsize>(Hardware::kSavestateMagic.size()));
+    if (std::string_view(fileMagic.data(), Hardware::kSavestateMagic.size()) != Hardware::kSavestateMagic) {
         return false;
     }
 
@@ -409,10 +390,10 @@ bool SavestateFormat::LoadFile(std::string_view filename,
     outLoadVersion.assign(versionLen, '\0');
     inFile.read(outLoadVersion.data(), static_cast<std::streamsize>(versionLen));
 
-    const std::string metadata = std::string(kMagic) + outLoadVersion;
+    const std::string metadata = std::string(Hardware::kSavestateMagic) + outLoadVersion;
     const std::string computedMetadataHash = Hardware::SHA256::HashHex(metadata);
 
-    const size_t headerFooterSize = kMagic.size() + sizeof(versionLen) + versionLen + (kHashLen * 2);
+    const size_t headerFooterSize = Hardware::kSavestateMagic.size() + sizeof(versionLen) + versionLen + (kHashLen * 2);
     if (static_cast<size_t>(size) < headerFooterSize) {
         return false;
     }
@@ -453,12 +434,8 @@ bool SavestateFormat::LoadFile(std::string_view filename,
         Core::Logger::Warn("Warning: Savestate version mismatch! File: {} Current: {}", outLoadVersion, PROJECT_VERSION);
     }
 
-#if defined(__cpp_lib_spanstream) && __cpp_lib_spanstream >= 202106L
-    std::ispanstream stateStream(std::span<char>(payload.data(), payload.size()));
-#else
-    SpanStreamBuf spanBuf(std::span<char>(payload.data(), payload.size()));
-    std::istream stateStream(&spanBuf);
-#endif
+    SpanInputStream spanInput(std::span<char>(payload.data(), payload.size()));
+    std::istream& stateStream = spanInput.stream;
 
     bool structuralSuccess = LoadComponents(stateStream, components);
     if (structuralSuccess) {

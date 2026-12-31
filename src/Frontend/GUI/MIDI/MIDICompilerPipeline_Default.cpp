@@ -15,31 +15,22 @@
 #include <string>
 #include <vector>
 
+#include "Hardware/Core/FileUtils.h"
+
 namespace GUI::MIDI {
 
 namespace {
 
 std::vector<std::uint8_t> ReadBinaryFileBytes(const std::string& path) {
-    std::ifstream inFile(path, std::ios::binary | std::ios::ate);
-    if (!inFile) {
-        return {};
-    }
-    const auto fileSize = inFile.tellg();
-    if (fileSize <= 0) {
-        return {};
-    }
-    inFile.seekg(0, std::ios::beg);
-    std::vector<char> buf(static_cast<std::size_t>(fileSize));
-    inFile.read(buf.data(), fileSize);
-    return {buf.begin(), buf.end()};
+    std::vector<std::uint8_t> bytes;
+    (void)Hardware::FileUtils::ReadBinaryFile(path, bytes, false);
+    return bytes;
 }
 
 std::string ReadTextFileContent(const std::string& path) {
-    std::ifstream inFile(path, std::ios::binary);
-    if (!inFile) {
-        return {};
-    }
-    return {std::istreambuf_iterator<char>(inFile), std::istreambuf_iterator<char>()};
+    std::string text;
+    (void)Hardware::FileUtils::ReadTextFile(path, text);
+    return text;
 }
 
 bool IsWritableDirectory(const std::filesystem::path& dir) {
@@ -222,12 +213,7 @@ bool CompileWithFallbackModes(MIDIProjectSession& session, const MIDIToolPaths& 
         outLog += buildRes.log;
         if (buildRes.success && !buildRes.binary.empty()) {
             outBinary = std::move(buildRes.binary);
-            std::ofstream binOut(outBinPath, std::ios::binary);
-            if (binOut) {
-                for (const auto byteVal : outBinary) {
-                    binOut.put(static_cast<char>(byteVal));
-                }
-            }
+            (void)Hardware::FileUtils::WriteBinaryFile(outBinPath, outBinary);
             outSavedPath = outBinPath.string();
             session.SetStatusLog(std::format("Compiled SID ROM [mode: {}] ({} bytes).", mode, outBinary.size()));
             return true;
@@ -237,15 +223,6 @@ bool CompileWithFallbackModes(MIDIProjectSession& session, const MIDIToolPaths& 
 }
 
 } // namespace
-
-std::string MIDICompilerPipeline::SanitizeCleanStem(const std::string& path) {
-    std::string stem = std::filesystem::path(path).stem().string();
-    std::erase(stem, ' ');
-    if (stem.empty()) {
-        stem = "ide_preview";
-    }
-    return stem;
-}
 
 bool MIDICompilerPipeline::CompileMIDIProjectToBinary(
     MIDIProjectSession& session,

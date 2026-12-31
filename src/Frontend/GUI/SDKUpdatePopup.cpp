@@ -3,10 +3,7 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <array>
-#include <cstring>
 #include <string>
-#include <string_view>
 
 #include "Frontend/Control/ConfigManager.h"
 #include "Frontend/Control/EmulationState.h"
@@ -14,51 +11,12 @@
 #include "Frontend/Control/SDKInstaller.h"
 #include "Frontend/Control/SDKManager.h"
 #include "Frontend/Control/UIModalState.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/PopupManager.h"
+#include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
 namespace GUI {
-
-namespace {
-
-float CalcButtonWidth(const char* label) {
-    return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 4.0F;
-}
-
-void DrawCopyableField(const char* label,
-                       const char* inputId,
-                       const char* copyIdSuffix,
-                       std::string_view value,
-                       float totalWidth) {
-    static std::string_view lastCopiedId;
-    static double lastCopiedTime = -10.0;
-
-    ImGui::TextUnformatted(label);
-    std::array<char, 512> buf{};
-    const size_t copyLen = std::min(value.size(), buf.size() - 1);
-    std::memcpy(buf.data(), value.data(), copyLen);
-    const float copyW = CalcButtonWidth("Copied!");
-    const float inputW = std::max(120.0F, totalWidth - copyW - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::SetNextItemWidth(inputW);
-    ImGui::InputText(inputId, buf.data(), buf.size(), ImGuiInputTextFlags_ReadOnly);
-    ImGui::SameLine();
-
-    const bool showCopied = (lastCopiedId == copyIdSuffix) && ((ImGui::GetTime() - lastCopiedTime) < 1.5);
-    const std::string buttonLabel = std::string(showCopied ? "Copied!" : "Copy") + copyIdSuffix;
-    if (showCopied) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35F, 0.95F, 0.45F, 1.0F));
-    }
-    if (ImGui::Button(buttonLabel.c_str(), ImVec2(copyW, 0))) {
-        ImGui::SetClipboardText(buf.data());
-        lastCopiedId = copyIdSuffix;
-        lastCopiedTime = ImGui::GetTime();
-    }
-    if (showCopied) {
-        ImGui::PopStyleColor();
-    }
-}
-
-}  // namespace
 
 void DrawSDKUpdatePopup(Control::SDKState& sdk,
                         Control::EmulationState& emulation,
@@ -80,12 +38,7 @@ void DrawSDKUpdatePopup(Control::SDKState& sdk,
         Control::SDKDownloader::ResetStatus();
         sdk.promptMode = Control::SDKPromptMode::None;
         sdk.showUpdatePopup = false;
-        if (ImGui::IsPopupOpen(promptTitle)) {
-            if (ImGui::BeginPopupModal(promptTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-                ImGui::CloseCurrentPopup();
-                ImGui::EndPopup();
-            }
-        }
+        ClosePopupModalIfOpen(promptTitle);
         return;
     }
 
@@ -98,15 +51,17 @@ void DrawSDKUpdatePopup(Control::SDKState& sdk,
             const float spacing = style.ItemSpacing.x;
             const bool useAutoDownload = isMissing || !Control::SDKInstaller::HasLocalSDKArchive();
             const char* primaryLabel = useAutoDownload ? "Auto-Download" : "Update SDK";
-            const float w1 = CalcButtonWidth(primaryLabel);
-            const float w2 = CalcButtonWidth("Download Page");
-            const float w3 = CalcButtonWidth("Ignore");
+            const float w1 = CalcButtonWidth(primaryLabel, 4.0F);
+            const float w2 = CalcButtonWidth("Download Page", 4.0F);
+            const float w3 = CalcButtonWidth("Ignore", 4.0F);
             const float minBtnTotal = w1 + w2 + w3 + spacing * 2.0F;
+            const float copyW = CalcButtonWidth("Copied!", 4.0F);
             const std::size_t maxMetaChars = std::max(sdk.downloadUrl.size(), std::size_t{64});
             const float metaWidth = ImGui::CalcTextSize("0").x * static_cast<float>(maxMetaChars) +
-                                    style.FramePadding.x * 2.0F + CalcButtonWidth("Copied!") + spacing;
+                                    style.FramePadding.x * 2.0F + copyW + spacing;
             const float maxViewportWidth = ImGui::GetMainViewport()->WorkSize.x * 0.85F;
             const float contentWidth = std::min(maxViewportWidth, std::max(minBtnTotal, metaWidth));
+            const float fieldInputWidth = std::max(120.0F, contentWidth - copyW - spacing);
 
             ImGui::Dummy(ImVec2(contentWidth, 0.0F));
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + contentWidth);
@@ -122,11 +77,9 @@ void DrawSDKUpdatePopup(Control::SDKState& sdk,
                 ImGui::TextUnformatted(("Current Version:   " + std::string(PROJECT_VERSION)).c_str());
                 ImGui::NewLine();
 
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.8F, 0.0F, 1.0F));
-                ImGui::TextUnformatted(
-                    "WARNING: Updating will completely DELETE the 'SDK/' directory and its contents before "
-                    "re-extracting. Any custom files stored there will be lost.");
-                ImGui::PopStyleColor();
+                DrawColoredText(Theme::Warning,
+                                "WARNING: Updating will completely DELETE the 'SDK/' directory and its contents before "
+                                "re-extracting. Any custom files stored there will be lost.");
             }
             ImGui::PopTextWrapPos();
 
@@ -134,17 +87,15 @@ void DrawSDKUpdatePopup(Control::SDKState& sdk,
             ImGui::Separator();
             ImGui::Spacing();
 
-            DrawCopyableField("Expected Filename:", "##SDKFilename", "##SDKFilenameCopy",
-                              sdk.expectedFilename, contentWidth);
+            DrawCopyableField("Expected Filename:", sdk.expectedFilename, "SDKFilename", fieldInputWidth);
             if (!sdk.downloadUrl.empty()) {
-                DrawCopyableField("Download URL:", "##SDKDownloadUrl", "##SDKDownloadUrlCopy",
-                                  sdk.downloadUrl, contentWidth);
+                DrawCopyableField("Download URL:", sdk.downloadUrl, "SDKDownloadUrl", fieldInputWidth);
             }
-            std::string_view shaDisplay = sdk.expectedSha256;
+            std::string shaDisplay = sdk.expectedSha256;
             if (shaDisplay.empty()) {
                 shaDisplay = Control::SDKDownloader::IsSha256FetchFinished() ? "Unavailable" : "Fetching...";
             }
-            DrawCopyableField("SHA-256:", "##SDKSha256", "##SDKSha256Copy", shaDisplay, contentWidth);
+            DrawCopyableField("SHA-256:", shaDisplay, "SDKSha256", fieldInputWidth);
 
             if (dlStatus.active) {
                 ImGui::Spacing();
@@ -152,11 +103,9 @@ void DrawSDKUpdatePopup(Control::SDKState& sdk,
             }
             if (dlStatus.finished && !dlStatus.success && !dlStatus.error.empty()) {
                 ImGui::Spacing();
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.3F, 0.3F, 1.0F));
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + contentWidth);
-                ImGui::TextUnformatted(dlStatus.error.c_str());
+                DrawColoredText(Theme::Error, dlStatus.error);
                 ImGui::PopTextWrapPos();
-                ImGui::PopStyleColor();
             }
 
             ImGui::Spacing();
@@ -204,9 +153,9 @@ void DrawSDKUpdatePopup(Control::SDKState& sdk,
         ignoreConfirmTitle, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize,
         [&]() {
             const float spacing = ImGui::GetStyle().ItemSpacing.x;
-            const float wOnce = CalcButtonWidth("Ignore Once");
-            const float wPerm = CalcButtonWidth("Ignore Permanently");
-            const float wBack = CalcButtonWidth("Back");
+            const float wOnce = CalcButtonWidth("Ignore Once", 4.0F);
+            const float wPerm = CalcButtonWidth("Ignore Permanently", 4.0F);
+            const float wBack = CalcButtonWidth("Back", 4.0F);
             const float totalBtnWidth = wOnce + wPerm + wBack + spacing * 2.0F;
             const char* question = isMissing
                                        ? "Are you sure you want to continue without installing the SDK?"

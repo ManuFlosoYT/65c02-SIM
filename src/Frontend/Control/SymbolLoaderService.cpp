@@ -1,10 +1,9 @@
 #include "Frontend/Control/SymbolLoaderService.h"
 
-#include <fstream>
-
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/Control/EmulationState.h"
 #include "Frontend/Platform/PlatformUtils.h"
+#include "Hardware/Core/FileUtils.h"
 
 namespace Control {
 
@@ -30,13 +29,7 @@ bool SymbolLoaderService::LoadFromMemory(ROMState& rom,
         return false;
     }
     const auto tempPath = Frontend::Platform::GetTempFilePath(filename);
-    std::ofstream ofs(tempPath, std::ios::binary | std::ios::trunc);
-    if (!ofs.is_open()) {
-        return false;
-    }
-    ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    ofs.close();
-    if (!ofs) {
+    if (!Hardware::FileUtils::WriteBinaryFile(tempPath, bytes)) {
         return false;
     }
     return LoadFromFile(rom, backend, tempPath.string());

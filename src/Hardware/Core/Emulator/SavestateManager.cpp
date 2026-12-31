@@ -8,14 +8,13 @@
 #include "Hardware/Core/Console.h"
 #include "Hardware/Core/Emulator/EmulationEngine.h"
 #include "Hardware/Core/Emulator/HardwareRig.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/ISerializable.h"
 #include "Hardware/Core/TerminalSession.h"
 
 namespace Core {
 
 namespace {
-
-constexpr size_t kInitialRewindBufferCapacity = 262144;
 
 struct CPUSerializable final : public Hardware::ISerializable {
     explicit CPUSerializable(Hardware::CPU& target) noexcept : cpu(target) {}
@@ -47,21 +46,6 @@ std::array<Hardware::ISerializable*, 13> MakeComponents(HardwareRig& rig, CPUSer
 SavestateManager::SavestateManager(HardwareRig& rig, EmulationEngine& engine,
                                    std::function<void()> onResetHardware)
     : rig(rig), engine(engine), onResetHardware(std::move(onResetHardware)) {}
-
-bool SavestateManager::SaveComponentsState(std::ostream& stateStream) {
-    CPUSerializable cpuAdapter{rig.cpu};
-    const auto components = MakeComponents(rig, cpuAdapter);
-    for (auto* component : components) {
-        if (!component->SaveState(stateStream)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-void SavestateManager::SaveInternalState(std::ostream& stateStream) {
-    SavestateFormat::SaveInternalState(stateStream, rig, engine.GetTargetIPS(), engine.IsAutoReloadEnabled());
-}
 
 bool SavestateManager::SaveState(std::string_view filename) {
     engine.WaitUntilSafeToMutate();
@@ -114,56 +98,31 @@ void SavestateManager::Rewind() {
     rig.interrupts.RefreshPendingFlag(rig.via, rig.acia);
 }
 
-bool SavestateManager::LoadComponentsState(std::istream& stateStream) {
-    CPUSerializable cpuAdapter{rig.cpu};
-    const auto components = MakeComponents(rig, cpuAdapter);
-    for (auto* component : components) {
-        if (!component->LoadState(stateStream)) {
-            return false;
-        }
+void SavestateManager::CaptureSnapshot(bool preStep) {
+    if (scratchBuffer.capacity() < Hardware::kInitialRewindBufferCapacity) {
+        scratchBuffer.reserve(Hardware::kInitialRewindBufferCapacity);
     }
-    return true;
-}
+    if (!SavestateFormat::SaveRewindBuffer(scratchBuffer, rig, engine.GetTargetIPS(),
+                                           engine.IsAutoReloadEnabled())) {
+        return;
+    }
 
-bool SavestateManager::LoadInternalState(std::istream& stateStream) {
-    int loadedTargetIps = engine.GetTargetIPS();
-    bool loadedAutoReload = engine.IsAutoReloadEnabled();
-    if (!SavestateFormat::LoadInternalState(stateStream, rig, loadedTargetIps, loadedAutoReload)) {
-        return false;
+    const uint64_t currentCycles = rig.totalCycles.load(std::memory_order_relaxed);
+    const uint64_t currentInstructions = rig.totalInstructions.load(std::memory_order_relaxed);
+
+    if (preStep) {
+        rewindHistory.PushPreStepState(scratchBuffer, currentCycles, currentInstructions);
+    } else {
+        rewindHistory.PushState(scratchBuffer, currentCycles, currentInstructions);
     }
-    engine.SetTargetIPS(loadedTargetIps);
-    engine.SetAutoReload(loadedAutoReload);
-    return true;
 }
 
 void SavestateManager::SaveStateToBuffer() {
-    if (scratchBuffer.capacity() < kInitialRewindBufferCapacity) {
-        scratchBuffer.reserve(kInitialRewindBufferCapacity);
-    }
-    if (!SavestateFormat::SaveRewindBuffer(scratchBuffer, rig, engine.GetTargetIPS(),
-                                           engine.IsAutoReloadEnabled())) {
-        return;
-    }
-
-    const uint64_t currentCycles = rig.totalCycles.load(std::memory_order_relaxed);
-    const uint64_t currentInstructions = rig.totalInstructions.load(std::memory_order_relaxed);
-
-    rewindHistory.PushState(scratchBuffer, currentCycles, currentInstructions);
+    CaptureSnapshot(false);
 }
 
 void SavestateManager::CapturePreStepSnapshot() {
-    if (scratchBuffer.capacity() < kInitialRewindBufferCapacity) {
-        scratchBuffer.reserve(kInitialRewindBufferCapacity);
-    }
-    if (!SavestateFormat::SaveRewindBuffer(scratchBuffer, rig, engine.GetTargetIPS(),
-                                           engine.IsAutoReloadEnabled())) {
-        return;
-    }
-
-    const uint64_t currentCycles = rig.totalCycles.load(std::memory_order_relaxed);
-    const uint64_t currentInstructions = rig.totalInstructions.load(std::memory_order_relaxed);
-
-    rewindHistory.PushPreStepState(scratchBuffer, currentCycles, currentInstructions);
+    CaptureSnapshot(true);
 }
 
 void SavestateManager::OnSliceStep() {

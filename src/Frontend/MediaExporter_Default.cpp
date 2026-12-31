@@ -3,11 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <chrono>
-#include <cmath>
 #include <span>
 #include <thread>
 
+#include "Frontend/Control/RecordingClock.h"
 #include "Frontend/FFmpegEncoder.h"
 #include "Frontend/GLPboFrameGrabber.h"
 #include "Hardware/Core/SPSCQueue.h"
@@ -68,11 +67,7 @@ struct MediaExporter::Impl {
     std::atomic<int> wakeUpCount{0};
     std::atomic<bool> isRunning{false};
 
-    std::chrono::steady_clock::time_point startTime{};
-    std::chrono::steady_clock::duration totalPausedDuration{0};
-    std::chrono::steady_clock::time_point lastPauseStart{};
-    bool wasPaused = false;
-    int64_t lastRecordedPts = -1;
+    Control::RecordingClock clock;
 };
 
 MediaExporter::MediaExporter() : impl_(std::make_unique<Impl>()) {}
@@ -107,10 +102,7 @@ bool MediaExporter::Initialize(const Control::MediaExportConfig& config) {
     impl_->audioQueue.clear();
     impl_->stagingVideoFrame = {};
     impl_->wakeUpCount.store(0, std::memory_order_relaxed);
-    impl_->startTime = std::chrono::steady_clock::now();
-    impl_->totalPausedDuration = std::chrono::steady_clock::duration::zero();
-    impl_->wasPaused = false;
-    impl_->lastRecordedPts = -1;
+    impl_->clock.Reset();
     impl_->isRunning = true;
     impl_->workerThread = std::thread(&Impl::WorkerLoop, impl_.get());
     return true;
@@ -121,23 +113,8 @@ void MediaExporter::PushFrames(uint32_t texRaw, uint32_t texProcessed, bool emul
         return;
     }
 
-    const auto now = std::chrono::steady_clock::now();
-    if (emulationPaused) {
-        if (!impl_->wasPaused) {
-            impl_->lastPauseStart = now;
-            impl_->wasPaused = true;
-        }
-        return;
-    }
-
-    if (impl_->wasPaused) {
-        impl_->totalPausedDuration += (now - impl_->lastPauseStart);
-        impl_->wasPaused = false;
-    }
-
-    const auto elapsed = now - impl_->startTime - impl_->totalPausedDuration;
-    const int64_t targetPts = static_cast<int64_t>(std::round(std::chrono::duration<double>(elapsed).count() * 60.0));
-    if (targetPts <= impl_->lastRecordedPts) {
+    int64_t targetPts = 0;
+    if (!impl_->clock.TryNextPts(emulationPaused, targetPts)) {
         return;
     }
 
@@ -147,7 +124,7 @@ void MediaExporter::PushFrames(uint32_t texRaw, uint32_t texProcessed, bool emul
     if (impl_->grabber.Capture(texRaw, texProcessed, impl_->processedW, impl_->processedH, impl_->stagingVideoFrame)) {
         impl_->stagingVideoFrame.pts = targetPts;
         if (impl_->videoQueue.push(std::move(impl_->stagingVideoFrame))) {
-            impl_->lastRecordedPts = targetPts;
+            impl_->clock.CommitPts(targetPts);
             impl_->wakeUpCount.fetch_add(1, std::memory_order_release);
             impl_->wakeUpCount.notify_one();
         }

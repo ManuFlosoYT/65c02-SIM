@@ -1,11 +1,31 @@
 #include "Frontend/FFmpegEncoder.h"
 #include "Frontend/FFmpegRuntime.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/Platform/PlatformUtils.h"
 #include "Hardware/Core/Logger.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <string_view>
+
+namespace {
+
+int ResolveAudioFrameSize(const AVCodecContext* codecCtx) noexcept {
+    return codecCtx->frame_size != 0 ? codecCtx->frame_size : Frontend::FFmpegPolicy::kFallbackAudioFrameSize;
+}
+
+AVFrame* AllocateVideoFrame(const Frontend::FFmpegRuntime::Api& av, AVCodecContext* codecCtx) {
+    AVFrame* frame = av.av_frame_alloc();
+    if (frame != nullptr) {
+        frame->format = codecCtx->pix_fmt;
+        frame->width = codecCtx->width;
+        frame->height = codecCtx->height;
+        av.av_frame_get_buffer(frame, 32);
+    }
+    return frame;
+}
+
+}  // namespace
 
 struct FFmpegEncoder::CliState {};
 
@@ -58,14 +78,18 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
 
     if (config.type != Control::RecordingType::Audio) {
         if (shouldRecordRaw) {
-            if (!SetupVideoStream(&videoStreamRaw, &videoCodecCtxRaw, rawWidth, rawHeight, "Raw Video", true)) {
+            if (!SetupVideoStream(&videoStreamRaw, &videoCodecCtxRaw, rawWidth, rawHeight,
+                                  std::string(Frontend::FFmpegPolicy::kTrackRawVideo), true)) {
                 return false;
             }
         }
 
         if (shouldRecordProcessed) {
-            std::string trackName = (config.type == Control::RecordingType::SIDWindow) ? "SID Viewer" : "Processed Video";
-            if (!SetupVideoStream(&videoStreamProcessed, &videoCodecCtxProcessed, processedWidth, processedHeight, trackName, !shouldRecordRaw)) {
+            const std::string_view trackName = (config.type == Control::RecordingType::SIDWindow)
+                                                   ? Frontend::FFmpegPolicy::kTrackSidViewer
+                                                   : Frontend::FFmpegPolicy::kTrackProcessedVideo;
+            if (!SetupVideoStream(&videoStreamProcessed, &videoCodecCtxProcessed, processedWidth, processedHeight,
+                                  std::string(trackName), !shouldRecordRaw)) {
                 return false;
             }
         }
@@ -90,35 +114,19 @@ bool FFmpegEncoder::Initialize(const Control::MediaExportConfig& config) {
     if (config.type != Control::RecordingType::Audio) {
         if (shouldRecordRaw) {
             SetupSwsContext(&swsCtxRaw, rawWidth, rawHeight, videoCodecCtxRaw);
-            frameRaw = av.av_frame_alloc();
-            if (frameRaw != nullptr) {
-                frameRaw->format = videoCodecCtxRaw->pix_fmt;
-                frameRaw->width = videoCodecCtxRaw->width;
-                frameRaw->height = videoCodecCtxRaw->height;
-                av.av_frame_get_buffer(frameRaw, 32);
-            }
+            frameRaw = AllocateVideoFrame(av, videoCodecCtxRaw);
         }
 
         if (shouldRecordProcessed) {
             SetupSwsContext(&swsCtxProcessed, processedWidth, processedHeight, videoCodecCtxProcessed);
-            frameProcessed = av.av_frame_alloc();
-            if (frameProcessed != nullptr) {
-                frameProcessed->format = videoCodecCtxProcessed->pix_fmt;
-                frameProcessed->width = videoCodecCtxProcessed->width;
-                frameProcessed->height = videoCodecCtxProcessed->height;
-                av.av_frame_get_buffer(frameProcessed, 32);
-            }
+            frameProcessed = AllocateVideoFrame(av, videoCodecCtxProcessed);
         }
     }
 
     if (audioCodecCtx != nullptr) {
         audioFrame = av.av_frame_alloc();
         if (audioFrame != nullptr) {
-            int frameSize = audioCodecCtx->frame_size;
-            if (frameSize == 0) {
-                frameSize = 4608;
-            }
-            audioFrame->nb_samples = frameSize;
+            audioFrame->nb_samples = ResolveAudioFrameSize(audioCodecCtx);
             audioFrame->format = audioCodecCtx->sample_fmt;
             av.av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecCtx->ch_layout);
             audioFrame->sample_rate = audioCodecCtx->sample_rate;
@@ -158,13 +166,17 @@ bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outC
         }
     };
 
-    tryByName("libx264");
-    tryByName("libopenh264");
-    tryById(AV_CODEC_ID_H264);
-    if (!isMp4) {
-        tryByName("libvpx-vp9");
-        tryByName("libvpx");
-        tryByName("libsvtav1");
+    const std::span<const std::string_view> candidates =
+        isMp4 ? std::span<const std::string_view>(Frontend::FFmpegPolicy::kMp4VideoEncoders)
+              : std::span<const std::string_view>(Frontend::FFmpegPolicy::kMkvVideoEncoders);
+    for (const std::string_view name : candidates) {
+        if (name == "mpeg4") {
+            continue;
+        }
+        tryByName(std::string(name).c_str());
+        if (name == "libopenh264") {
+            tryById(AV_CODEC_ID_H264);
+        }
     }
     tryById(AV_CODEC_ID_MPEG4);
 
@@ -190,10 +202,10 @@ bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outC
 
     (*outCodecCtx)->width = encW;
     (*outCodecCtx)->height = encH;
-    (*outCodecCtx)->time_base = {.num = 1, .den = 60};
+    (*outCodecCtx)->time_base = {.num = 1, .den = Frontend::kRecordingFps};
     (*outStream)->time_base = (*outCodecCtx)->time_base;
-    (*outCodecCtx)->framerate = {.num = 60, .den = 1};
-    (*outCodecCtx)->gop_size = 12;
+    (*outCodecCtx)->framerate = {.num = Frontend::kRecordingFps, .den = 1};
+    (*outCodecCtx)->gop_size = Frontend::FFmpegPolicy::kVideoGopSize;
     (*outCodecCtx)->max_b_frames = 0;
     (*outCodecCtx)->thread_count = 2;
     (*outCodecCtx)->pix_fmt = AV_PIX_FMT_YUV420P;
@@ -208,11 +220,11 @@ bool FFmpegEncoder::SetupVideoStream(AVStream** outStream, AVCodecContext** outC
     AVDictionary* param = nullptr;
     const bool isX264 = (codec->name != nullptr && std::string_view(codec->name) == "libx264");
     if (isX264) {
-        av.av_dict_set(&param, "crf", "23", 0);
-        av.av_dict_set(&param, "preset", "ultrafast", 0);
-        av.av_dict_set(&param, "tune", "zerolatency", 0);
+        av.av_dict_set(&param, "crf", std::string(Frontend::FFmpegPolicy::kX264Crf).c_str(), 0);
+        av.av_dict_set(&param, "preset", std::string(Frontend::FFmpegPolicy::kX264Preset).c_str(), 0);
+        av.av_dict_set(&param, "tune", std::string(Frontend::FFmpegPolicy::kX264Tune).c_str(), 0);
     } else {
-        (*outCodecCtx)->bit_rate = 4'000'000;
+        (*outCodecCtx)->bit_rate = Frontend::FFmpegPolicy::kFallbackVideoBitrate;
     }
 
     if (av.avcodec_open2(*outCodecCtx, codec, &param) < 0) {
@@ -259,9 +271,9 @@ bool FFmpegEncoder::SetupAudioStream(const AudioParams& params) {
 
     if (audioFormat == Control::AudioFormat::OPUS) {
         audioCodecCtx->sample_fmt = AV_SAMPLE_FMT_FLT;
-        audioCodecCtx->bit_rate = 320000;
+        audioCodecCtx->bit_rate = Frontend::FFmpegPolicy::kOpusBitrate;
     } else {
-        audioCodecCtx->compression_level = 5;
+        audioCodecCtx->compression_level = Frontend::FFmpegPolicy::kFlacCompressionLevel;
     }
 
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
@@ -305,9 +317,7 @@ void FFmpegEncoder::ProcessVideoFrame(const VideoFrameData& vData) {
             if (swsCtxProcessed != nullptr) {
                 av.sws_freeContext(swsCtxProcessed);
             }
-            swsCtxProcessed = av.sws_getContext(vData.processedW, vData.processedH, AV_PIX_FMT_RGBA, videoCodecCtxProcessed->width,
-                                                videoCodecCtxProcessed->height, videoCodecCtxProcessed->pix_fmt, SWS_POINT, nullptr,
-                                                nullptr, nullptr);
+            SetupSwsContext(&swsCtxProcessed, vData.processedW, vData.processedH, videoCodecCtxProcessed);
             processedWidth = vData.processedW;
             processedHeight = vData.processedH;
         }
@@ -351,10 +361,7 @@ void FFmpegEncoder::ProcessAudioData(std::span<const int16_t> aData) {
         av.av_audio_fifo_write(audioFifo, &fifoPtr, numSamplesPerChannel);
     }
 
-    int frameSize = audioCodecCtx->frame_size;
-    if (frameSize == 0) {
-        frameSize = 4608;
-    }
+    const int frameSize = ResolveAudioFrameSize(audioCodecCtx);
 
     while (av.av_audio_fifo_size(audioFifo) >= frameSize) {
         if (av.av_frame_make_writable(audioFrame) < 0) {
@@ -393,10 +400,7 @@ void FFmpegEncoder::Finalize() {
 
         if (audioCodecCtx != nullptr) {
             if (audioFifo != nullptr) {
-                int frameSize = audioCodecCtx->frame_size;
-                if (frameSize == 0) {
-                    frameSize = 4608;
-                }
+                const int frameSize = ResolveAudioFrameSize(audioCodecCtx);
                 while (av.av_audio_fifo_size(audioFifo) > 0) {
                     int remaining = av.av_audio_fifo_size(audioFifo);
                     int toRead = std::min(remaining, frameSize);

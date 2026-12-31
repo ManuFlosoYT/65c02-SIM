@@ -59,19 +59,10 @@ void FetchUrlFile(std::string_view url, std::string_view filename, OpenFileCallb
     Frontend::BrowserFileBridge::FetchFile(urlStr.c_str(), fileStr.c_str());
 }
 
-void ShowNotification(std::string_view message) {
-    std::string msg(message);
-    Frontend::BrowserFileBridge::ShowToast(msg.c_str());
-}
-
 void PollPendingDialogs() {}
 
 void ClearPendingCallbacks() {
     PendingWasmCallbacks().clear();
-}
-
-bool IsAnyDialogOpen() noexcept {
-    return false;
 }
 
 }  // namespace Frontend::Platform

@@ -1,11 +1,32 @@
 #include "Hardware/Core/Emulator/ExecutionKernel.h"
 
 #include <algorithm>
-#include <limits>
 
 namespace Core {
 
 namespace {
+
+[[gnu::always_inline]] inline int NormalizeAndSyncSidIps(HardwareRig& rig, int targetIps) {
+    int ips = targetIps;
+    if (ips <= 0) {
+        ips = Hardware::kDefaultCpuClockHz;
+    }
+    if (rig.sidEnabled && ips != rig.lastAppliedSidIps) [[unlikely]] {
+        rig.sid.SetCpuClockRate(static_cast<double>(ips));
+        rig.lastAppliedSidIps = ips;
+    }
+    return ips;
+}
+
+[[gnu::always_inline]] inline bool ShouldStopOnBreakpoint(HardwareRig& rig) {
+    rig.cpu.EnsureInit(rig.bus);
+    if (rig.breakpointManager.HasAlwaysComplexFast() ||
+        rig.breakpointManager.HasWatchpointTriggeredFast() ||
+        rig.breakpointManager.IsPCBreakpoint(rig.cpu.PC)) [[unlikely]] {
+        return rig.breakpointManager.Evaluate(rig.cpu, rig.bus) > 0;
+    }
+    return false;
+}
 
 template <bool CycleAccurateMode, GpuStepPolicy Policy>
 int ProcessBatchImpl(HardwareRig& rig, int count, bool hooks, bool hasBreakpoints,
@@ -36,13 +57,7 @@ int ProcessBatchImpl(HardwareRig& rig, int count, bool hooks, bool hasBreakpoint
                         localCpuCycles += skip;
                         i += static_cast<int>(skip);
                         Policy::AdvanceSkippedCycles(rig, skip);
-                        rig.serialBridge.DecrementBaudDelay(static_cast<int>(skip));
-                        rig.via.Clock(skip);
-                        rig.acia.Clock(skip, ips);
-                        if (sidEnabled) {
-                            rig.sid.Clock(skip);
-                        }
-                        rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+                        TickPeripherals(rig, skip, ips, sidEnabled);
                         if ((rig.cpu.remainingCycles == 0 || rig.cpu.waiting) && rig.interrupts.HasAnyPending()) [[unlikely]] {
                             rig.interrupts.ServiceIfPendingUnchecked<false>(rig.cpu, rig.bus, rig.via, rig.acia);
                         }
@@ -62,13 +77,7 @@ int ProcessBatchImpl(HardwareRig& rig, int count, bool hooks, bool hasBreakpoint
                         localInstructions += static_cast<int>(skip);
                         i += static_cast<int>(skip);
                         Policy::AdvanceSkippedCycles(rig, skip);
-                        rig.serialBridge.DecrementBaudDelay(static_cast<int>(skip));
-                        rig.via.Clock(skip);
-                        rig.acia.Clock(skip, ips);
-                        if (sidEnabled) {
-                            rig.sid.Clock(skip);
-                        }
-                        rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+                        TickPeripherals(rig, skip, ips, sidEnabled);
                         continue;
                     }
                 }
@@ -117,16 +126,9 @@ int ProcessBatchImpl(HardwareRig& rig, int count, bool hooks, bool hasBreakpoint
         }
         for (int i = 0; i < count; ++i) {
             const bool isNew = (rig.cpu.remainingCycles == 0);
-            if (hasBreakpoints && isNew) {
-                rig.cpu.EnsureInit(rig.bus);
-                if (rig.breakpointManager.HasAlwaysComplexFast() ||
-                    rig.breakpointManager.HasWatchpointTriggeredFast() ||
-                    rig.breakpointManager.IsPCBreakpoint(rig.cpu.PC)) [[unlikely]] {
-                    if (rig.breakpointManager.Evaluate(rig.cpu, rig.bus) > 0) {
-                        stopCode = 0;
-                        return i;
-                    }
-                }
+            if (hasBreakpoints && isNew && ShouldStopOnBreakpoint(rig)) {
+                stopCode = 0;
+                return i;
             }
             const int res = hooks ? ExecutionKernel::StepInternal<true, true, Policy>(rig, ips)
                                   : ExecutionKernel::StepInternal<false, true, Policy>(rig, ips);
@@ -162,13 +164,7 @@ int ProcessBatchImpl(HardwareRig& rig, int count, bool hooks, bool hasBreakpoint
                 lastCpu = stepCycles;
                 localCpuCycles += stepCycles;
                 localInstructions++;
-                rig.serialBridge.DecrementBaudDelay(static_cast<int>(stepCycles));
-                rig.via.Clock(stepCycles);
-                rig.acia.Clock(stepCycles, ips);
-                if (sidEnabled) {
-                    rig.sid.Clock(stepCycles);
-                }
-                rig.interrupts.NotePeripheralIRQ(rig.via.isIRQAsserted() || rig.acia.HasIRQ());
+                TickPeripherals(rig, stepCycles, ips, sidEnabled);
             } else {
                 localGpuCycles++;
                 TickSingleCyclePeripherals(rig, ips, sidEnabled);
@@ -199,16 +195,9 @@ int ProcessBatchImpl(HardwareRig& rig, int count, bool hooks, bool hasBreakpoint
         return count;
     }
     for (int i = 0; i < count; ++i) {
-        if (hasBreakpoints) {
-            rig.cpu.EnsureInit(rig.bus);
-            if (rig.breakpointManager.HasAlwaysComplexFast() ||
-                rig.breakpointManager.HasWatchpointTriggeredFast() ||
-                rig.breakpointManager.IsPCBreakpoint(rig.cpu.PC)) [[unlikely]] {
-                if (rig.breakpointManager.Evaluate(rig.cpu, rig.bus) > 0) {
-                    stopCode = 0;
-                    return i;
-                }
-            }
+        if (hasBreakpoints && ShouldStopOnBreakpoint(rig)) {
+            stopCode = 0;
+            return i;
         }
         const int res = hooks ? ExecutionKernel::StepInternal<true, false, Policy>(rig, ips)
                               : ExecutionKernel::StepInternal<false, false, Policy>(rig, ips);
@@ -231,14 +220,7 @@ int ProcessBatchImpl(HardwareRig& rig, int count, bool hooks, bool hasBreakpoint
 
 template <bool Debug>
 int ExecutionKernel::StepOnce(HardwareRig& rig, int targetIps) {
-    int ips = targetIps;
-    if (ips <= 0) {
-        ips = 1000000;
-    }
-    if (rig.sidEnabled && ips != rig.lastAppliedSidIps) [[unlikely]] {
-        rig.sid.SetCpuClockRate(static_cast<double>(ips));
-        rig.lastAppliedSidIps = ips;
-    }
+    const int ips = NormalizeAndSyncSidIps(rig, targetIps);
     const bool isNewInstruction = !rig.cpu.cycleAccurate || (rig.cpu.remainingCycles == 0);
     const GpuMode mode = rig.GetActiveGpuMode();
     const int res = DispatchExecutionMode(rig.cpu.cycleAccurate, mode, [&]<bool CycleAccurateMode, GpuStepPolicy Policy>() {
@@ -255,14 +237,7 @@ template int ExecutionKernel::StepOnce<true>(HardwareRig& rig, int targetIps);
 template int ExecutionKernel::StepOnce<false>(HardwareRig& rig, int targetIps);
 
 int ExecutionKernel::StepInteractive(HardwareRig& rig, int targetIps, bool hooks) {
-    int ips = targetIps;
-    if (ips <= 0) {
-        ips = 1000000;
-    }
-    if (rig.sidEnabled && ips != rig.lastAppliedSidIps) [[unlikely]] {
-        rig.sid.SetCpuClockRate(static_cast<double>(ips));
-        rig.lastAppliedSidIps = ips;
-    }
+    const int ips = NormalizeAndSyncSidIps(rig, targetIps);
 
     Hardware::GPU* const curGpu = rig.activeGpu.load(std::memory_order_relaxed);
     const bool fastForward =
@@ -311,17 +286,10 @@ int ExecutionKernel::StepInteractive(HardwareRig& rig, int targetIps, bool hooks
 }
 
 int ExecutionKernel::ProcessBatch(HardwareRig& rig, int count, int targetIps, bool hooks, bool hasBreakpoints,
-                                  bool /*hasComplex*/, int& batchInstructions, uint64_t& batchCpuCycles,
-                                  uint64_t& batchGpuCycles, int& stopCode) {
-    stopCode = std::numeric_limits<int>::min();
-    int ips = targetIps;
-    if (ips <= 0) {
-        ips = 1000000;
-    }
-    if (rig.sidEnabled && ips != rig.lastAppliedSidIps) [[unlikely]] {
-        rig.sid.SetCpuClockRate(static_cast<double>(ips));
-        rig.lastAppliedSidIps = ips;
-    }
+                                  int& batchInstructions, uint64_t& batchCpuCycles, uint64_t& batchGpuCycles,
+                                  int& stopCode) {
+    stopCode = Hardware::kNoStopCode;
+    const int ips = NormalizeAndSyncSidIps(rig, targetIps);
 
     const GpuMode mode = rig.GetActiveGpuMode();
     return DispatchExecutionMode(rig.cpu.cycleAccurate, mode, [&]<bool CycleAccurateMode, GpuStepPolicy Policy>() {

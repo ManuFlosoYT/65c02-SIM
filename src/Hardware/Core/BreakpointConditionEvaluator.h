@@ -84,8 +84,6 @@ struct BreakCondition {
     std::string expression;
     std::shared_ptr<System::Hardware::Scripting::Lang::Expr> ast;
     std::optional<CompiledExpr> compiledExpr;
-
-    [[nodiscard]] std::string ToString() const;
 };
 
 struct Breakpoint {
@@ -96,8 +94,6 @@ struct Breakpoint {
     bool enabled = true;
     bool hitOnce = false;
     LogicOp compoundOp = LogicOp::And;
-
-    [[nodiscard]] std::string Summary() const;
 };
 
 class BreakpointConditionEvaluator {

@@ -262,16 +262,6 @@ void MIDIProjectSession::EnsureChannelRolesCached() const {
     cachedChannelRoles_.revision = projectRevision_;
 }
 
-int MIDIProjectSession::GetMainChannel() const {
-    EnsureChannelRolesCached();
-    return cachedChannelRoles_.mainChannel;
-}
-
-int MIDIProjectSession::GetBassChannel() const {
-    EnsureChannelRolesCached();
-    return cachedChannelRoles_.bassChannel;
-}
-
 MIDITrackRole MIDIProjectSession::GetEffectiveTrackRole(std::size_t trackIdx) const {
     if (trackIdx >= project_.tracks.size()) {
         return MIDITrackRole::Harmony;

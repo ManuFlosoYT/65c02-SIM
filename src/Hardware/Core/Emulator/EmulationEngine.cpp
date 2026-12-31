@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
-#include <limits>
 #include <thread>
 #include <utility>
 
@@ -199,9 +198,6 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
         return {};
     }
 
-    static constexpr int MAX_BATCH_SIZE = 500000;
-    static constexpr int NO_STOP = std::numeric_limits<int>::min();
-    int remaining = instructionsPerSlice;
     uint64_t localCpuCycleDelta = 0;
     uint64_t localGpuCycleDelta = 0;
     uint64_t localInstructionDelta = 0;
@@ -211,45 +207,28 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
         onSliceStep();
     }
 
-    rig.EnsureWatchpointWriteHook();
-    const bool hasBreakpoints = rig.breakpointManager.HasAnyBreakpointsFast();
-    const bool hasComplex = rig.breakpointManager.HasComplexBreakpoints();
-    const bool hooks = rig.bus.HasActiveHooks() ||
-                       rig.logicAnalyzerEnabled.load(std::memory_order_relaxed);
-
-    while (remaining > 0) {
-        const int currentBatchSize = std::min(remaining, MAX_BATCH_SIZE);
-        int batchInstructions = 0;
-        uint64_t batchCpuCycles = 0;
-        uint64_t batchGpuCycles = 0;
-        int stopCode = NO_STOP;
-
-        const auto batchStart = high_resolution_clock::now();
-        const int stepsInBatch = ExecutionKernel::ProcessBatch(
-            rig, currentBatchSize, GetTargetIPS(), hooks, hasBreakpoints, hasComplex,
-            batchInstructions, batchCpuCycles, batchGpuCycles, stopCode);
-        const auto batchEnd = high_resolution_clock::now();
-        const auto batchNs = static_cast<uint64_t>(duration_cast<nanoseconds>(batchEnd - batchStart).count());
-        const uint64_t batchCycles = batchCpuCycles + batchGpuCycles;
-        telemetry.RecordBatch(batchNs, batchCycles);
-        localCpuCycleDelta += batchCpuCycles;
-        localGpuCycleDelta += batchGpuCycles;
-        localInstructionDelta += static_cast<uint64_t>(batchInstructions);
-
-        remaining -= stepsInBatch;
-
-        if (stopCode != NO_STOP) {
+    ExecutionKernel::RunBatchChunks(
+        rig, instructionsPerSlice, GetTargetIPS(), []() noexcept { return true; },
+        [&](HardwareRig& r, int chunk, int targetIps, bool hooks, bool hasBreakpoints, int& batchInstructions,
+            uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode) {
+            const auto batchStart = high_resolution_clock::now();
+            const int stepsInBatch = ExecutionKernel::ProcessBatch(
+                r, chunk, targetIps, hooks, hasBreakpoints,
+                batchInstructions, batchCpuCycles, batchGpuCycles, stopCode);
+            const auto batchEnd = high_resolution_clock::now();
+            const auto batchNs = static_cast<uint64_t>(duration_cast<nanoseconds>(batchEnd - batchStart).count());
+            telemetry.RecordBatch(batchNs, batchCpuCycles + batchGpuCycles);
+            localCpuCycleDelta += batchCpuCycles;
+            localGpuCycleDelta += batchGpuCycles;
+            localInstructionDelta += static_cast<uint64_t>(batchInstructions);
+            return stepsInBatch;
+        },
+        [&](int stopCode) {
             rig.totalCycles.fetch_add(localCpuCycleDelta + localGpuCycleDelta, std::memory_order_relaxed);
             rig.totalInstructions.fetch_add(localInstructionDelta, std::memory_order_relaxed);
             totalsCommitted = true;
             HandleStop(stopCode);
-            break;
-        }
-
-        if (stepsInBatch < currentBatchSize) {
-            break;
-        }
-    }
+        });
 
     if (!totalsCommitted && (localCpuCycleDelta + localGpuCycleDelta) > 0) {
         rig.totalCycles.fetch_add(localCpuCycleDelta + localGpuCycleDelta, std::memory_order_relaxed);
@@ -268,12 +247,6 @@ EmulationEngine::SliceResult EmulationEngine::EmulateSlice(int instructionsPerSl
     };
 }
 
-int EmulationEngine::ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
-                                  uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode) {
-    return ExecutionKernel::ProcessBatch(rig, count, GetTargetIPS(), hooks, hasBreakpoints, hasComplex,
-                                         batchInstructions, batchCpuCycles, batchGpuCycles, stopCode);
-}
-
 void EmulationEngine::HandleStop(int code) {
     Pause();
     if (rig.totalCycles > totalCyclesAtLastResume) {
@@ -285,14 +258,6 @@ void EmulationEngine::HandleStop(int code) {
     }
     rig.sid.SetEmulationPaused(true);
     rig.PublishActiveGpuFrame();
-}
-
-void EmulationEngine::CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck) {
-    if (fileWatcher.PollModified(rig.currentBinPath, lastWatchCheck)) {
-        if (onAutoReload) {
-            onAutoReload(rig.currentBinPath);
-        }
-    }
 }
 
 void EmulationEngine::CheckAutoReload(std::chrono::high_resolution_clock::time_point& lastWatchCheck,

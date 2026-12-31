@@ -8,6 +8,8 @@
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/Debugger/DebugExecutionController.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
+#include "Frontend/GUI/Style/Style.h"
 
 namespace GUI {
 
@@ -81,9 +83,7 @@ void DrawMemoryRow(Backend::IEmulatorBackend& backend,
 void DebuggerPanel::DrawCPURegisters(DebuggerContext& ctx) {
     Backend::IEmulatorBackend& backend = *ctx.backend;
     const Hardware::CPU& cpu = backend.GetCPU();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
-    ImGui::TextUnformatted("CPU Registers");
-    ImGui::PopStyleColor();
+    DrawColoredText(Theme::SectionHeader, "CPU Registers");
 
     ImGui::PushItemWidth(100.0F * ctx.uiScale);
 
@@ -126,9 +126,7 @@ void DebuggerPanel::DrawMemoryEditor(DebuggerContext& ctx) {
         DebugExecutionController::DecayHeatmap(*ctx.backend, ImGui::GetIO().DeltaTime);
     }
 
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
-    ImGui::TextUnformatted("Memory Editor (0x0000-0xFFFF)");
-    ImGui::PopStyleColor();
+    DrawColoredText(Theme::SectionHeader, "Memory Editor (0x0000-0xFFFF)");
     ImGui::SameLine();
     ImGui::Checkbox("Heatmap", &heatmapEnabled_);
     if (heatmapEnabled_) {
@@ -139,7 +137,7 @@ void DebuggerPanel::DrawMemoryEditor(DebuggerContext& ctx) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.9F, 0.3F, 0.3F, 1.0F), "Write");
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.3F, 0.6F, 1.0F, 1.0F), "Read");
+        ImGui::TextColored(Theme::HeatmapRead, "Read");
     }
 
     if (ImGui::BeginChild("MemEditScroll", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 4.0F),
@@ -172,9 +170,7 @@ void DebuggerPanel::DrawMemoryEditor(DebuggerContext& ctx) {
 
 void DebuggerPanel::DrawTools(DebuggerContext& ctx) {
     Backend::IEmulatorBackend& backend = *ctx.backend;
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
-    ImGui::TextUnformatted("Tools");
-    ImGui::PopStyleColor();
+    DrawColoredText(Theme::SectionHeader, "Tools");
 
     ImGui::PushItemWidth(100.0F * ctx.uiScale);
     ImGui::InputScalar("Start", ImGuiDataType_U16, &startAddr_, nullptr, nullptr, "%04X",

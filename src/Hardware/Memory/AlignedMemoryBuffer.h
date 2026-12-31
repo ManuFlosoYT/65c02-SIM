@@ -10,6 +10,7 @@
 #include <span>
 #include <utility>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/ISerializable.h"
 
 namespace Hardware {
@@ -68,7 +69,7 @@ class AlignedMemoryBuffer {
     [[nodiscard]] bool LoadState(std::istream& inStream) {
         uint32_t sz = 0;
         ISerializable::Deserialize(inStream, sz);
-        if (sz <= 0x10000U && sz > 0 && sz != dataSize) {
+        if (sz <= kBusSize && sz > 0 && sz != dataSize) {
             data = AllocateAligned(sz);
             dataSize = sz;
         }
@@ -81,7 +82,7 @@ class AlignedMemoryBuffer {
    private:
     struct AlignedDeleter {
         void operator()(Byte* ptr) const noexcept {
-            ::operator delete(ptr, std::align_val_t{64});
+            ::operator delete(ptr, std::align_val_t{kCacheLineSize});
         }
     };
 
@@ -89,7 +90,7 @@ class AlignedMemoryBuffer {
         if (size == 0) {
             return nullptr;
         }
-        void* raw = ::operator new(size, std::align_val_t{64});
+        void* raw = ::operator new(size, std::align_val_t{kCacheLineSize});
         std::memset(raw, 0, size);
         return std::unique_ptr<Byte[], AlignedDeleter>(static_cast<Byte*>(raw));
     }

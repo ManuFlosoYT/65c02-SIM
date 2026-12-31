@@ -21,7 +21,6 @@ public:
     [[nodiscard]] Control::DebuggerMode Mode() const noexcept override { return Control::DebuggerMode::DataInspector; }
     [[nodiscard]] const char* Title() const noexcept override { return "Data Inspector"; }
     void OnBackendChanged(Backend::IEmulatorBackend* backend) override;
-    void Reset() override;
     void Draw(DebuggerContext& ctx) override;
 
 private:

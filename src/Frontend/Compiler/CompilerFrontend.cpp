@@ -5,31 +5,12 @@
 #include "LinkerScriptGenerator.h"
 #include "CompilerDiagnosticParser.h"
 #include "ElfSymbolExtractor.h"
+#include "Hardware/Core/FileUtils.h"
 #include <array>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 
 namespace fs = std::filesystem;
-
-static std::vector<uint8_t> ReadBinaryFile(const std::string& path) {
-    std::ifstream fileIn(path, std::ios::binary | std::ios::ate);
-    if (!fileIn) {
-        return {};
-    }
-    const auto fileSize = fileIn.tellg();
-    fileIn.seekg(0, std::ios::beg);
-    std::vector<char> buffer(static_cast<size_t>(fileSize));
-    fileIn.read(buffer.data(), fileSize);
-    return {buffer.begin(), buffer.end()};
-}
-
-static void WriteTextFile(const std::string& path, const std::string& txt) {
-    std::ofstream out(path, std::ios::binary);
-    if (out) {
-        out << txt;
-    }
-}
 
 int CompilerFrontend::RunCommand(const std::string& cmd,
                                  std::string& output,
@@ -77,14 +58,14 @@ CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const st
     }
 
     std::string srcFile = tempDir + "/" + baseName + (type == BuildType::Assembly ? ".s" : ".c");
-    WriteTextFile(srcFile, code);
+    (void)Hardware::FileUtils::WriteTextFile(srcFile, code);
 
     std::string linkScript = tempDir + "/link.ld";
     if (type == BuildType::MicroDOS) {
         size_t numOverlays = LinkerScriptGenerator::DetectOverlayCount(code);
-        WriteTextFile(linkScript, LinkerScriptGenerator::GenerateAppLinkerScript(res.hardware.gpu, numOverlays));
+        (void)Hardware::FileUtils::WriteTextFile(linkScript, LinkerScriptGenerator::GenerateAppLinkerScript(res.hardware.gpu, numOverlays));
     } else {
-        WriteTextFile(linkScript, LinkerScriptGenerator::GenerateLinkerScript(code));
+        (void)Hardware::FileUtils::WriteTextFile(linkScript, LinkerScriptGenerator::GenerateLinkerScript(code));
     }
 
     std::string binFile = tempDir + "/out.bin";
@@ -159,14 +140,13 @@ CompilerFrontend::BuildResult CompilerFrontend::Compile(BuildType type, const st
         return res;
     }
 
-    res.binary = ReadBinaryFile(binFile);
+    (void)Hardware::FileUtils::ReadBinaryFile(binFile, res.binary, false);
     if (res.binary.empty()) {
         res.log += "Error: Output binary is empty.\n";
         res.diagnostics = ParseDiagnostics(res.log);
         return res;
     }
 
-    res.elfPath = elfFile;
     LoadELF(res.symbols, elfFile);
     if (ElfSymbolExtractor::GenerateDbgFromMap(mapFile, dbgFile)) {
         res.symbolFile = dbgFile;

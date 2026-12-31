@@ -2,36 +2,27 @@
 #include <cmath>
 #include <cstdint>
 
+#include "Hardware/Core/ByteUtils.h"
+
 void SetupImGuiStyle() {
     // Moonlight theme (github.com/Madam-Herta/Moonlight)
     ImGuiStyle& style = ImGui::GetStyle();
 
     style.Alpha = 1.0F;
     style.DisabledAlpha = 0.5F;
-    style.WindowPadding = ImVec2(12.0F, 12.0F);
-    style.WindowRounding = 11.5F;
-    style.WindowBorderSize = 1.0F;
     style.WindowMinSize = ImVec2(20.0F, 20.0F);
     style.WindowTitleAlign = ImVec2(0.5F, 0.5F);
     style.WindowMenuButtonPosition = ImGuiDir_Right;
     style.ChildRounding = 0.0F;
     style.ChildBorderSize = 1.0F;
-    style.PopupRounding = 0.0F;
     style.PopupBorderSize = 1.0F;
     style.FramePadding = ImVec2(20.0F, 3.400000095367432F);
-    style.FrameRounding = 11.89999961853027F;
-    style.FrameBorderSize = 1.0F;
-    style.ItemSpacing = ImVec2(4.300000190734863F, 5.5F);
     style.ItemInnerSpacing = ImVec2(7.099999904632568F, 1.799999952316284F);
     style.CellPadding = ImVec2(12.10000038146973F, 9.199999809265137F);
     style.IndentSpacing = 0.0F;
     style.ColumnsMinSpacing = 4.900000095367432F;
     style.ScrollbarSize = 11.60000038146973F;
-    style.ScrollbarRounding = 15.89999961853027F;
     style.GrabMinSize = 3.700000047683716F;
-    style.GrabRounding = 20.0F;
-    style.TabRounding = 0.0F;
-    style.TabBorderSize = 0.0F;
     style.ColorButtonPosition = ImGuiDir_Right;
     style.ButtonTextAlign = ImVec2(0.5F, 0.5F);
 
@@ -127,11 +118,7 @@ void SetupModernStyle() {
 namespace Theme {
 
 ImVec4 GetDeviceColor(std::string_view name) {
-    uint32_t hash = 0x811c9dc5;
-    for (char character : name) {
-        hash ^= static_cast<uint8_t>(character);
-        hash *= 0x01000193;
-    }
+    const uint32_t hash = Hardware::ByteUtils::Fnv1a32(name);
 
     double hue = std::fmod(static_cast<double>(hash) * 0.618033988749895, 1.0);
     double sat = 0.6 + std::fmod(static_cast<double>(hash) * 0.1, 0.3);

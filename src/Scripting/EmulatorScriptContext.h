@@ -20,9 +20,6 @@ public:
         m_bus = bus;
     }
 
-    [[nodiscard]] const CPU* GetCPU() const noexcept { return m_cpu; }
-    [[nodiscard]] const Bus* GetBus() const noexcept { return m_bus; }
-
     [[nodiscard]] std::optional<int64_t> resolveVariable(std::string_view name) const noexcept;
     [[nodiscard]] static constexpr bool isIndexedSource(std::string_view name) noexcept {
         return name == "MEM" || name == "mem";

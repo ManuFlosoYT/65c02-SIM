@@ -3,10 +3,9 @@
 #include <array>
 #include <cstdint>
 
-namespace Hardware {
+#include "Hardware/Core/MemoryMap.h"
 
-using Byte = uint8_t;
-using Word = uint16_t;
+namespace Hardware {
 
 inline constexpr Byte INS_WAI = 0xCB;
 inline constexpr Byte INS_STP = 0xDB;
@@ -480,40 +479,12 @@ inline constexpr Byte CYC_INS_STZ_ABSX = 5;
 inline constexpr Byte CYC_INS_BRA = 3;
 
 inline constexpr Byte CYC_INS_RMB0 = 5;
-inline constexpr Byte CYC_INS_RMB1 = 5;
-inline constexpr Byte CYC_INS_RMB2 = 5;
-inline constexpr Byte CYC_INS_RMB3 = 5;
-inline constexpr Byte CYC_INS_RMB4 = 5;
-inline constexpr Byte CYC_INS_RMB5 = 5;
-inline constexpr Byte CYC_INS_RMB6 = 5;
-inline constexpr Byte CYC_INS_RMB7 = 5;
 
 inline constexpr Byte CYC_INS_SMB0 = 5;
-inline constexpr Byte CYC_INS_SMB1 = 5;
-inline constexpr Byte CYC_INS_SMB2 = 5;
-inline constexpr Byte CYC_INS_SMB3 = 5;
-inline constexpr Byte CYC_INS_SMB4 = 5;
-inline constexpr Byte CYC_INS_SMB5 = 5;
-inline constexpr Byte CYC_INS_SMB6 = 5;
-inline constexpr Byte CYC_INS_SMB7 = 5;
 
 inline constexpr Byte CYC_INS_BBR0 = 5;
-inline constexpr Byte CYC_INS_BBR1 = 5;
-inline constexpr Byte CYC_INS_BBR2 = 5;
-inline constexpr Byte CYC_INS_BBR3 = 5;
-inline constexpr Byte CYC_INS_BBR4 = 5;
-inline constexpr Byte CYC_INS_BBR5 = 5;
-inline constexpr Byte CYC_INS_BBR6 = 5;
-inline constexpr Byte CYC_INS_BBR7 = 5;
 
 inline constexpr Byte CYC_INS_BBS0 = 5;
-inline constexpr Byte CYC_INS_BBS1 = 5;
-inline constexpr Byte CYC_INS_BBS2 = 5;
-inline constexpr Byte CYC_INS_BBS3 = 5;
-inline constexpr Byte CYC_INS_BBS4 = 5;
-inline constexpr Byte CYC_INS_BBS5 = 5;
-inline constexpr Byte CYC_INS_BBS6 = 5;
-inline constexpr Byte CYC_INS_BBS7 = 5;
 
 inline constexpr Byte CYC_INS_TRB_ABS = 6;
 inline constexpr Byte CYC_INS_TRB_ZP = 5;

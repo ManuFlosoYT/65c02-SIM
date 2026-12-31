@@ -85,10 +85,8 @@ public:
     virtual void SetGPUEnabled(bool enabled) = 0;
     [[nodiscard]] virtual bool IsGPUEnabled() const = 0;
     virtual void SetRasterBeamSlowMotion(bool enabled) = 0;
-    [[nodiscard]] virtual bool IsRasterBeamSlowMotion() const = 0;
 
     virtual void SetSIDEnabled(bool enabled) = 0;
-    [[nodiscard]] virtual bool IsSIDEnabled() const = 0;
 
     virtual void SetESPEnabled(bool enabled) = 0;
     [[nodiscard]] virtual bool IsESPEnabled() const = 0;
@@ -149,7 +147,6 @@ public:
 
     [[nodiscard]] virtual bool HasError() const noexcept = 0;
     [[nodiscard]] virtual const std::string& GetLastError() const noexcept = 0;
-    virtual void SetError(std::string_view msg) = 0;
     virtual void ClearError() noexcept = 0;
 };
 

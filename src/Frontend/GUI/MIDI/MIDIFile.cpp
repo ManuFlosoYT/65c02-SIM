@@ -5,13 +5,14 @@
 #include <bit>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 #include "Frontend/GUI/MIDI/MIDIVoiceAllocator.h"
+#include "Hardware/Core/ByteUtils.h"
+#include "Hardware/Core/FileUtils.h"
 
 namespace GUI::MIDI {
 
@@ -19,29 +20,10 @@ namespace {
 
 constexpr const char* META_WAVE_PREFIX = "65C02_WAVE:";
 
-std::uint16_t ReadBE16(const std::vector<std::uint8_t>& buf, std::size_t offset) {
-    return static_cast<std::uint16_t>((static_cast<unsigned int>(buf[offset]) << 8U) |
-                                      static_cast<unsigned int>(buf[offset + 1]));
-}
-
-std::uint32_t ReadBE32(const std::vector<std::uint8_t>& buf, std::size_t offset) {
-    return (static_cast<std::uint32_t>(buf[offset]) << 24U) |
-           (static_cast<std::uint32_t>(buf[offset + 1]) << 16U) |
-           (static_cast<std::uint32_t>(buf[offset + 2]) << 8U) |
-           static_cast<std::uint32_t>(buf[offset + 3]);
-}
-
-void WriteBE16(std::vector<std::uint8_t>& buf, std::uint16_t val) {
-    buf.push_back(static_cast<std::uint8_t>((val >> 8U) & 0xFFU));
-    buf.push_back(static_cast<std::uint8_t>(val & 0xFFU));
-}
-
-void WriteBE32(std::vector<std::uint8_t>& buf, std::uint32_t val) {
-    buf.push_back(static_cast<std::uint8_t>((val >> 24U) & 0xFFU));
-    buf.push_back(static_cast<std::uint8_t>((val >> 16U) & 0xFFU));
-    buf.push_back(static_cast<std::uint8_t>((val >> 8U) & 0xFFU));
-    buf.push_back(static_cast<std::uint8_t>(val & 0xFFU));
-}
+using Hardware::ByteUtils::AppendBE16;
+using Hardware::ByteUtils::AppendBE32;
+using Hardware::ByteUtils::ReadBE16;
+using Hardware::ByteUtils::ReadBE32;
 
 bool ReadVLQ(const std::vector<std::uint8_t>& data, std::size_t& pos, std::size_t endPos,
              std::uint32_t& outVal) {
@@ -274,12 +256,12 @@ void FinalizeMTrkTracks(MTrkParseState& state, std::uint16_t mtrkIndex,
         track.channel = ch;
         track.program = state.channelProgram.at(static_cast<std::size_t>(ch));
         track.name = state.trackName.empty()
-                         ? ((ch == 9)
+                         ? ((ch == Constants::kPercussionChannel)
                                 ? "Drums (Ch 10)"
                                 : ("Track " + std::to_string(outProject.tracks.size() + 1)))
                          : state.trackName;
-        track.role = (ch == 9) ? MIDITrackRole::Percussion : state.explicitRole;
-        track.isMainTrack = state.explicitMain && (ch != 9);
+        track.role = (ch == Constants::kPercussionChannel) ? MIDITrackRole::Percussion : state.explicitRole;
+        track.isMainTrack = state.explicitMain && (ch != Constants::kPercussionChannel);
         track.customWaveOverride = state.customWave;
         track.notes = std::move(state.channelNotes.at(static_cast<std::size_t>(ch)));
         SortNotesByBeatAndPitch(track.notes);
@@ -289,14 +271,14 @@ void FinalizeMTrkTracks(MTrkParseState& state, std::uint16_t mtrkIndex,
             MIDITrack track;
             track.channel = ch;
             track.program = state.channelProgram.at(static_cast<std::size_t>(ch));
-            if (ch == 9) {
+            if (ch == Constants::kPercussionChannel) {
                 track.name = "Drums (Ch 10)";
             } else if (!state.trackName.empty()) {
                 track.name = state.trackName + " (Ch " + std::to_string(ch + 1) + ")";
             } else {
                 track.name = "Channel " + std::to_string(ch + 1);
             }
-            track.role = (ch == 9) ? MIDITrackRole::Percussion : state.explicitRole;
+            track.role = (ch == Constants::kPercussionChannel) ? MIDITrackRole::Percussion : state.explicitRole;
             track.isMainTrack = false;
             track.customWaveOverride = state.customWave;
             track.notes = std::move(state.channelNotes.at(static_cast<std::size_t>(ch)));
@@ -317,8 +299,8 @@ void FinalizeMTrkTracks(MTrkParseState& state, std::uint16_t mtrkIndex,
             track.name = state.trackName.empty()
                              ? ("Track " + std::to_string(outProject.tracks.size() + 1))
                              : state.trackName;
-            track.role = (ch == 9) ? MIDITrackRole::Percussion : state.explicitRole;
-            track.isMainTrack = state.explicitMain && (ch != 9);
+            track.role = (ch == Constants::kPercussionChannel) ? MIDITrackRole::Percussion : state.explicitRole;
+            track.isMainTrack = state.explicitMain && (ch != Constants::kPercussionChannel);
             track.customWaveOverride = state.customWave;
             outProject.tracks.push_back(std::move(track));
         }
@@ -423,10 +405,10 @@ void NormalizeProjectStartBeats(MIDIProject& outProject) {
 
 void MIDIProject::InitDefaultProject() {
     filePath.clear();
-    bpm = 120.0;
+    bpm = Constants::kDefaultBpm;
     timeSigNumerator = 4;
     timeSigDenominator = 4;
-    ticksPerQuarterNote = 480;
+    ticksPerQuarterNote = Constants::kDefaultTpqn;
     nextNoteId = 1;
     tracks.clear();
 
@@ -456,7 +438,7 @@ void MIDIProject::InitDefaultProject() {
 
     MIDITrack drums;
     drums.name = "Drums (Ch 10)";
-    drums.channel = 9;
+    drums.channel = Constants::kPercussionChannel;
     drums.program = 0;
     drums.role = MIDITrackRole::Percussion;
     drums.isMainTrack = false;
@@ -495,12 +477,12 @@ int MIDIProject::GetMainTrackIndex() const {
 }
 
 double MIDIProject::BeatsToSeconds(double beats) const {
-    const double safeBpm = (bpm > 1.0) ? bpm : 120.0;
+    const double safeBpm = (bpm > 1.0) ? bpm : Constants::kDefaultBpm;
     return beats * (60.0 / safeBpm);
 }
 
 double MIDIProject::SecondsToBeats(double seconds) const {
-    const double safeBpm = (bpm > 1.0) ? bpm : 120.0;
+    const double safeBpm = (bpm > 1.0) ? bpm : Constants::kDefaultBpm;
     return seconds * (safeBpm / 60.0);
 }
 
@@ -516,22 +498,9 @@ double MIDIProject::GetTotalDurationBeats() const {
 
 bool MIDIFile::LoadFromFile(const std::string& path, MIDIProject& outProject,
                             std::string& outError) {
-    std::ifstream inFile(path, std::ios::binary | std::ios::ate);
-    if (!inFile.is_open()) {
-        outError = "Failed to open MIDI file: " + path;
-        return false;
-    }
-
-    const std::streamsize fileSize = inFile.tellg();
-    if (fileSize <= 0) {
-        outError = "MIDI file is empty: " + path;
-        return false;
-    }
-
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(fileSize));
-    inFile.seekg(0, std::ios::beg);
-    if (!inFile.read(std::bit_cast<char*>(bytes.data()), fileSize)) {
-        outError = "Failed to read MIDI file contents: " + path;
+    std::vector<std::uint8_t> bytes;
+    if (!Hardware::FileUtils::ReadBinaryFile(path, bytes, false)) {
+        outError = "Failed to read MIDI file (missing or empty): " + path;
         return false;
     }
 
@@ -545,16 +514,8 @@ bool MIDIFile::LoadFromFile(const std::string& path, MIDIProject& outProject,
 
 bool MIDIFile::SaveToFile(const std::string& path, const MIDIProject& project,
                           std::string& outError) {
-    std::ofstream outFile(path, std::ios::binary | std::ios::trunc);
-    if (!outFile.is_open()) {
-        outError = "Failed to open file for writing: " + path;
-        return false;
-    }
-
     const std::vector<std::uint8_t> bytes = SerializeToBytes(project);
-    outFile.write(std::bit_cast<const char*>(bytes.data()),
-                  static_cast<std::streamsize>(bytes.size()));
-    if (!outFile.good()) {
+    if (!Hardware::FileUtils::WriteBinaryFile(path, bytes)) {
         outError = "Failed to write MIDI bytes to: " + path;
         return false;
     }
@@ -588,13 +549,13 @@ bool MIDIFile::ParseFromBytes(const std::vector<std::uint8_t>& data, MIDIProject
         return false;
     }
 
-    std::uint16_t tpqn = 480;
+    std::uint16_t tpqn = Constants::kDefaultTpqn;
     if ((divisionRaw & 0x8000U) == 0 && divisionRaw > 0) {
         tpqn = divisionRaw;
     }
 
     outProject.filePath.clear();
-    outProject.bpm = 120.0;
+    outProject.bpm = Constants::kDefaultBpm;
     outProject.timeSigNumerator = 4;
     outProject.timeSigDenominator = 4;
     outProject.ticksPerQuarterNote = tpqn;
@@ -641,17 +602,17 @@ bool MIDIFile::ParseFromBytes(const std::vector<std::uint8_t>& data, MIDIProject
 
 std::vector<std::uint8_t> MIDIFile::SerializeToBytes(const MIDIProject& project) {
     const std::uint16_t tpqn =
-        (project.ticksPerQuarterNote > 0) ? project.ticksPerQuarterNote : 480;
+        (project.ticksPerQuarterNote > 0) ? project.ticksPerQuarterNote : Constants::kDefaultTpqn;
     const auto numTracks = static_cast<std::uint16_t>(project.tracks.size() + 1);
 
     std::vector<std::uint8_t> out;
     out.reserve(1024);
 
     out.insert(out.end(), {'M', 'T', 'h', 'd'});
-    WriteBE32(out, 6);
-    WriteBE16(out, 1);
-    WriteBE16(out, numTracks);
-    WriteBE16(out, tpqn);
+    AppendBE32(out, 6);
+    AppendBE16(out, 1);
+    AppendBE16(out, numTracks);
+    AppendBE16(out, tpqn);
 
     {
         std::vector<std::uint8_t> trackBuf;
@@ -670,7 +631,7 @@ std::vector<std::uint8_t> MIDIFile::SerializeToBytes(const MIDIProject& project)
             {0xFFU, 0x58U, 0x04U, static_cast<std::uint8_t>(std::clamp(project.timeSigNumerator, 1, 32)),
              denPow, 0x18U, 0x08U});
 
-        const double safeBpm = (project.bpm > 1.0) ? project.bpm : 120.0;
+        const double safeBpm = (project.bpm > 1.0) ? project.bpm : Constants::kDefaultBpm;
         const auto tempoUs =
             static_cast<std::uint32_t>(std::llround(60000000.0 / safeBpm));
         WriteVLQ(trackBuf, 0);
@@ -683,7 +644,7 @@ std::vector<std::uint8_t> MIDIFile::SerializeToBytes(const MIDIProject& project)
         trackBuf.insert(trackBuf.end(), {0xFFU, 0x2FU, 0x00U});
 
         out.insert(out.end(), {'M', 'T', 'r', 'k'});
-        WriteBE32(out, static_cast<std::uint32_t>(trackBuf.size()));
+        AppendBE32(out, static_cast<std::uint32_t>(trackBuf.size()));
         out.insert(out.end(), trackBuf.begin(), trackBuf.end());
     }
 
@@ -718,7 +679,7 @@ std::vector<std::uint8_t> MIDIFile::SerializeToBytes(const MIDIProject& project)
 
         WriteVLQ(trackBuf, 0);
         trackBuf.push_back(static_cast<std::uint8_t>(0xC0U | ch));
-        trackBuf.push_back(static_cast<std::uint8_t>(std::clamp(track.program, 0, 127)));
+        trackBuf.push_back(static_cast<std::uint8_t>(std::clamp(track.program, Constants::kMinPitch, Constants::kMaxPitch)));
 
         std::vector<RawMidiEvent> events;
         events.reserve(track.notes.size() * 2);
@@ -730,8 +691,8 @@ std::vector<std::uint8_t> MIDIFile::SerializeToBytes(const MIDIProject& project)
                 1, std::llround(note.durationBeats * static_cast<double>(tpqn))));
             const std::uint64_t endTick = startTick + durTicks;
 
-            const auto pitchByte = static_cast<std::uint8_t>(std::clamp(note.pitch, 0, 127));
-            const auto velByte = static_cast<std::uint8_t>(std::clamp(note.velocity, 1, 127));
+            const auto pitchByte = static_cast<std::uint8_t>(std::clamp(note.pitch, Constants::kMinPitch, Constants::kMaxPitch));
+            const auto velByte = static_cast<std::uint8_t>(std::clamp(note.velocity, 1, Constants::kMaxPitch));
 
             events.push_back(RawMidiEvent{startTick, true, static_cast<std::uint8_t>(0x90U | ch),
                                           pitchByte, velByte});
@@ -763,7 +724,7 @@ std::vector<std::uint8_t> MIDIFile::SerializeToBytes(const MIDIProject& project)
         trackBuf.insert(trackBuf.end(), {0xFFU, 0x2FU, 0x00U});
 
         out.insert(out.end(), {'M', 'T', 'r', 'k'});
-        WriteBE32(out, static_cast<std::uint32_t>(trackBuf.size()));
+        AppendBE32(out, static_cast<std::uint32_t>(trackBuf.size()));
         out.insert(out.end(), trackBuf.begin(), trackBuf.end());
     }
 

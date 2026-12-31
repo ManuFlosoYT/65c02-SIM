@@ -18,6 +18,8 @@
 #include "Frontend/Control/StorageScriptController.h"
 #include "Frontend/Control/UIModalState.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
+#include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
 #include "Frontend/Platform/PlatformInput.h"
@@ -44,11 +46,8 @@ void SettingsPanel::DrawEmulationSettings(DebuggerContext& ctx) {
         ctx.settings.SetCycleAccurate(ctx.emulation.cycleAccurate);
     }
     ImGui::EndDisabled();
-    if (cycleOverridden && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (ImGui::BeginItemTooltip()) {
-            ImGui::TextUnformatted("Managed by Cartridge");
-            ImGui::EndTooltip();
-        }
+    if (cycleOverridden) {
+        ShowHoveredTooltip("Managed by Cartridge", ImGuiHoveredFlags_AllowWhenDisabled);
     }
 
     ImGui::Checkbox("Force load savestate", &ctx.emulation.forceLoadSaveState);
@@ -57,12 +56,7 @@ void SettingsPanel::DrawEmulationSettings(DebuggerContext& ctx) {
         ImGui::BeginDisabled(true);
         ImGui::Checkbox("Auto-Reload Bin", &dummyAutoReload);
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            if (ImGui::BeginItemTooltip()) {
-                ImGui::TextUnformatted("Auto-reload is not supported in the web build.");
-                ImGui::EndTooltip();
-            }
-        }
+        ShowHoveredTooltip("Auto-reload is not supported in the web build.", ImGuiHoveredFlags_AllowWhenDisabled);
     } else if (ImGui::Checkbox("Auto-Reload Bin", &ctx.emulation.autoReload)) {
         ctx.settings.SetAutoReload(ctx.emulation.autoReload);
     }
@@ -86,16 +80,12 @@ void SettingsPanel::DrawScriptingSettings(DebuggerContext& ctx) {
     ImGui::SeparatorText("Scripting");
 
     if (ctx.script.loaded) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0F, 1.0F, 0.0F, 1.0F));
-        ImGui::TextUnformatted("Script Loaded & Running");
-        ImGui::PopStyleColor();
+        DrawColoredText(Theme::Success, "Script Loaded & Running");
         if (ImGui::Button("Stop Script", ImVec2(-FLT_MIN, 0))) {
             ctx.storage.StopScript();
         }
     } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.0F, 0.0F, 1.0F));
-        ImGui::TextUnformatted("No Script Loaded");
-        ImGui::PopStyleColor();
+        DrawColoredText(Theme::Error, "No Script Loaded");
 
         const bool supported = Frontend::Platform::SupportsScripts();
         ImGui::BeginDisabled(!supported);
@@ -116,11 +106,8 @@ void SettingsPanel::DrawScriptingSettings(DebuggerContext& ctx) {
                 });
         }
         ImGui::EndDisabled();
-        if (!supported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            if (ImGui::BeginItemTooltip()) {
-                ImGui::TextUnformatted("S65 scripting is not supported in the web build yet.");
-                ImGui::EndTooltip();
-            }
+        if (!supported) {
+            ShowHoveredTooltip("S65 scripting is not supported in the web build yet.", ImGuiHoveredFlags_AllowWhenDisabled);
         }
     }
 }
@@ -132,9 +119,7 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
     const auto& sdCard = ctx.backend->GetSDCard();
     if (sdCard.IsMounted()) {
         if (sdCard.IsFolderMount()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0F, 1.0F, 0.0F, 1.0F));
-            ImGui::TextUnformatted("SD Host Folder Mounted");
-            ImGui::PopStyleColor();
+            DrawColoredText(Theme::Success, "SD Host Folder Mounted");
             ImGui::Text("Path: %s", sdCard.GetMountedPath().c_str());
             if (sdCard.IsDeletionAllowed()) {
                 ImGui::TextUnformatted("Host Deletions: Allowed");
@@ -149,9 +134,7 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
                 ctx.storage.MutateSDCardSafely([](Hardware::SDCard& sd) { sd.Unmount(); });
             }
         } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0F, 1.0F, 0.0F, 1.0F));
-            ImGui::TextUnformatted("SD Card Mounted");
-            ImGui::PopStyleColor();
+            DrawColoredText(Theme::Success, "SD Card Mounted");
             if (!Frontend::Platform::SupportsLocalFilesystem()) {
                 if (ImGui::Button("Save Changes", ImVec2(ImGui::GetContentRegionAvail().x * 0.5F, 0))) {
                     std::string filename;
@@ -170,9 +153,7 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
             }
         }
     } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.0F, 0.0F, 1.0F));
-        ImGui::TextUnformatted("SD Card Not Mounted");
-        ImGui::PopStyleColor();
+        DrawColoredText(Theme::Error, "SD Card Not Mounted");
         ImGui::BeginDisabled(cartridgeHasSD);
         if (ImGui::Button("Create New", ImVec2(ImGui::GetContentRegionAvail().x * 0.5F, 0))) {
             if (Frontend::Platform::SupportsLocalFilesystem()) {
@@ -223,11 +204,8 @@ void SettingsPanel::DrawSDCardSettings(DebuggerContext& ctx) {
             }
         }
         ImGui::EndDisabled();
-        if (cartridgeHasSD && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            if (ImGui::BeginItemTooltip()) {
-                ImGui::TextUnformatted("SD Card is managed by the active cartridge.");
-                ImGui::EndTooltip();
-            }
+        if (cartridgeHasSD) {
+            ShowHoveredTooltip("SD Card is managed by the active cartridge.", ImGuiHoveredFlags_AllowWhenDisabled);
         }
     }
 }
@@ -349,11 +327,7 @@ void SettingsPanel::DrawExportCartridgePopup(DebuggerContext& ctx) {
         ImGui::TextUnformatted("SID Model:");
         ImGui::SameLine();
         ImGui::PushItemWidth(100.0F * ctx.uiScale);
-        static constexpr std::array<const char*, 2> sidModels = {"MOS 6581", "MOS 8580"};
-        int sidModelIdx = (exportSidModel_ == Hardware::SIDModel::MOS6581) ? 0 : 1;
-        if (ImGui::Combo("##ExportSIDModel", &sidModelIdx, sidModels.data(), static_cast<int>(sidModels.size()))) {
-            exportSidModel_ = (sidModelIdx == 0) ? Hardware::SIDModel::MOS6581 : Hardware::SIDModel::MOS8580;
-        }
+        (void)DrawSidModelCombo("##ExportSIDModel", exportSidModel_);
         ImGui::PopItemWidth();
 
         ImGui::Text("ESP: %s", ctx.emulation.espEnabled ? "Enabled" : "Disabled");
@@ -433,11 +407,8 @@ void SettingsPanel::Draw(DebuggerContext& ctx) {
                 openExportCartridgePopup = true;
             }
             ImGui::EndDisabled();
-            if (!exportSupported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                if (ImGui::BeginItemTooltip()) {
-                    ImGui::TextUnformatted("Export to cartridge is not supported in the web version");
-                    ImGui::EndTooltip();
-                }
+            if (!exportSupported) {
+                ShowHoveredTooltip("Export to cartridge is not supported in the web version", ImGuiHoveredFlags_AllowWhenDisabled);
             }
             if (ImGui::Button("Export to URL")) {
                 const std::filesystem::path binPath(ctx.rom.bin);

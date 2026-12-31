@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "Backend/IEmulatorBackend.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Storage/FAT16Utils.h"
 
 namespace Control {
@@ -23,14 +24,10 @@ bool MountFolder(Backend::IEmulatorBackend* backend, const std::string& folderPa
     return backend->GetSDCard().MountFolder(folderPath, allowDeletion);
 }
 
-bool CreateFAT16FromFolder(const std::string& folderPath, const std::string& outputPath) {
-    return Hardware::Storage::CreateFAT16FromFolder(folderPath, outputPath);
-}
-
 bool CreateMountSentinel(const std::string& folderPath) {
     try {
         std::filesystem::path sentinelPath =
-            std::filesystem::path(std::u8string(folderPath.begin(), folderPath.end())) / ".65C02_SIM_mount";
+            std::filesystem::path(std::u8string(folderPath.begin(), folderPath.end())) / Hardware::kSdMountSentinel;
         std::ofstream sentinel(sentinelPath);
         return sentinel.good();
     } catch (...) {

@@ -149,76 +149,43 @@ std::unique_ptr<Expr> Parser::assignment() {
     return expr;
 }
 
-std::unique_ptr<Expr> Parser::logicalOr() {
-    std::unique_ptr<Expr> expr = logicalAnd();
+template <typename NextFn>
+std::unique_ptr<Expr> Parser::parseLeftAssociativeBinary(std::initializer_list<TokenType> types, NextFn next) {
+    std::unique_ptr<Expr> expr = next();
 
-    while (match({TokenType::OrOr})) {
+    while (match(types)) {
         const Token& op = previous();
-        std::unique_ptr<Expr> right = logicalAnd();
+        std::unique_ptr<Expr> right = next();
         expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
     }
 
     return expr;
+}
+
+std::unique_ptr<Expr> Parser::logicalOr() {
+    return parseLeftAssociativeBinary({TokenType::OrOr}, [this]() { return logicalAnd(); });
 }
 
 std::unique_ptr<Expr> Parser::logicalAnd() {
-    std::unique_ptr<Expr> expr = equality();
-
-    while (match({TokenType::AndAnd})) {
-        const Token& op = previous();
-        std::unique_ptr<Expr> right = equality();
-        expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
-    }
-
-    return expr;
+    return parseLeftAssociativeBinary({TokenType::AndAnd}, [this]() { return equality(); });
 }
 
 std::unique_ptr<Expr> Parser::equality() {
-    std::unique_ptr<Expr> expr = comparison();
-
-    while (match({TokenType::BangEqual, TokenType::EqualEqual})) {
-        const Token& op = previous();
-        std::unique_ptr<Expr> right = comparison();
-        expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
-    }
-
-    return expr;
+    return parseLeftAssociativeBinary({TokenType::BangEqual, TokenType::EqualEqual}, [this]() { return comparison(); });
 }
 
 std::unique_ptr<Expr> Parser::comparison() {
-    std::unique_ptr<Expr> expr = term();
-
-    while (match({TokenType::Greater, TokenType::GreaterEqual, TokenType::Less, TokenType::LessEqual})) {
-        const Token& op = previous();
-        std::unique_ptr<Expr> right = term();
-        expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
-    }
-
-    return expr;
+    return parseLeftAssociativeBinary(
+        {TokenType::Greater, TokenType::GreaterEqual, TokenType::Less, TokenType::LessEqual},
+        [this]() { return term(); });
 }
 
 std::unique_ptr<Expr> Parser::term() {
-    std::unique_ptr<Expr> expr = factor();
-
-    while (match({TokenType::Minus, TokenType::Plus})) {
-        const Token& op = previous();
-        std::unique_ptr<Expr> right = factor();
-        expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
-    }
-
-    return expr;
+    return parseLeftAssociativeBinary({TokenType::Minus, TokenType::Plus}, [this]() { return factor(); });
 }
 
 std::unique_ptr<Expr> Parser::factor() {
-    std::unique_ptr<Expr> expr = unary();
-
-    while (match({TokenType::Slash, TokenType::Star})) {
-        const Token& op = previous();
-        std::unique_ptr<Expr> right = unary();
-        expr = std::make_unique<BinaryExpr>(std::move(expr), op, std::move(right));
-    }
-
-    return expr;
+    return parseLeftAssociativeBinary({TokenType::Slash, TokenType::Star}, [this]() { return unary(); });
 }
 
 std::unique_ptr<Expr> Parser::unary() {

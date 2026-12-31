@@ -374,10 +374,14 @@ inline void SBC::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
     DoSBC(cpu, dato);
 }
 
-inline void CMP::SetFlags(CPU& cpu, Byte dato) {
-    const unsigned diff = static_cast<unsigned>(cpu.A) - dato;
+[[gnu::always_inline]] inline void CompareRegister(CPU& cpu, Byte reg, Byte dato) noexcept {
+    const unsigned diff = static_cast<unsigned>(reg) - dato;
     cpu.C = (diff < 0x100U);
     cpu.UpdateZN(static_cast<Byte>(diff));
+}
+
+inline void CMP::SetFlags(CPU& cpu, Byte dato) {
+    CompareRegister(cpu, cpu.A, dato);
 }
 
 template <bool Debug>
@@ -452,9 +456,7 @@ inline void CMP::ExecuteIND_ZP(CPU& cpu, Bus& bus) {
 }
 
 inline void CPX::SetFlags(CPU& cpu, Byte dato) {
-    const unsigned diff = static_cast<unsigned>(cpu.X) - dato;
-    cpu.C = (diff < 0x100U);
-    cpu.UpdateZN(static_cast<Byte>(diff));
+    CompareRegister(cpu, cpu.X, dato);
 }
 
 template <bool Debug>
@@ -481,9 +483,7 @@ inline void CPX::ExecuteABS(CPU& cpu, Bus& bus) {
 }
 
 inline void CPY::SetFlags(CPU& cpu, Byte dato) {
-    const unsigned diff = static_cast<unsigned>(cpu.Y) - dato;
-    cpu.C = (diff < 0x100U);
-    cpu.UpdateZN(static_cast<Byte>(diff));
+    CompareRegister(cpu, cpu.Y, dato);
 }
 
 template <bool Debug>

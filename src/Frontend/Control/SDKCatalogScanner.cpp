@@ -7,6 +7,7 @@
 
 #include "Frontend/Control/SDKInstaller.h"
 #include "Frontend/Control/UIModalState.h"
+#include "Frontend/FrontendConstants.h"
 #include "Hardware/Core/Logger.h"
 
 namespace fs = std::filesystem;
@@ -18,22 +19,22 @@ void SDKCatalogScanner::ScanExtractedSDK(SDKState& sdk, const fs::path& sdkDir) 
     sdk.midis.clear();
     sdk.vrams.clear();
 
-    auto scanDir = [](const fs::path& dir, std::vector<std::string>& list, const std::string& ext) {
+    auto scanDir = [](const fs::path& dir, std::vector<std::string>& list) {
         std::error_code ec;
         if (!fs::exists(dir, ec)) {
             return;
         }
         for (const auto& entry : fs::directory_iterator(dir, ec)) {
-            if (entry.is_regular_file(ec) && entry.path().extension() == ext) {
+            if (entry.is_regular_file(ec) && Frontend::IsCartridgeExtension(entry.path().extension().string())) {
                 list.push_back(entry.path().filename().string());
             }
         }
         std::ranges::sort(list);
     };
 
-    scanDir(sdkDir / "cartridge", sdk.roms, ".65c");
-    scanDir(sdkDir / "midi", sdk.midis, ".65c");
-    scanDir(sdkDir / "vram", sdk.vrams, ".65c");
+    scanDir(sdkDir / "cartridge", sdk.roms);
+    scanDir(sdkDir / "midi", sdk.midis);
+    scanDir(sdkDir / "vram", sdk.vrams);
 
     if (sdk.roms.empty() && sdk.midis.empty() && sdk.vrams.empty()) {
         Core::Logger::Warn("SDKManager: No SDK resources found in SDK/ subfolders");

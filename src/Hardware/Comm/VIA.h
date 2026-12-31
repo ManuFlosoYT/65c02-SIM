@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "Hardware/Core/IBusDevice.h"
+#include "Hardware/Comm/VIAConstants.h"
 #include "Hardware/Comm/VIAControlLines.h"
 #include "Hardware/Comm/VIATimer1.h"
 #include "Hardware/Comm/VIATimer2.h"
@@ -56,7 +57,6 @@ class VIA final : public IBusDevice {
                    : (cyclesUntilEvent > pendingCycles + 1U ? cyclesUntilEvent - pendingCycles - 1U : 0U);
     }
     [[nodiscard]] inline bool isIRQAsserted() const noexcept;
-    [[nodiscard]] bool IsIdle() const noexcept { return !anyActive; }
 
    private:
     enum class Register : Byte {
@@ -121,9 +121,9 @@ class VIA final : public IBusDevice {
             cyclesUntilEvent = UINT32_MAX;
             return;
         }
-        const Byte sr_mode = (acr >> 2) & 0x07;
-        const bool t2_sr_reload = ((0x32U >> sr_mode) & 1U) != 0;
-        const bool t1NeedsWake = timer1.t1Active || ((acr & 0xC0) != 0);
+        const Byte sr_mode = static_cast<Byte>((acr >> VIAConstants::kAcrSrModeShift) & VIAConstants::kAcrSrModeMask);
+        const bool t2_sr_reload = ((VIAConstants::kSrT2ReloadMask >> sr_mode) & 1U) != 0U;
+        const bool t1NeedsWake = timer1.t1Active || ((acr & VIAConstants::kAcrT1ControlMask) != 0U);
         const bool t2NeedsWake = (t2Step != 0) && (timer2.t2_interrupt_armed || t2_sr_reload);
         const uint32_t t1Next = t1NeedsWake ? (static_cast<uint32_t>(timer1.t1c) + 1U) : UINT32_MAX;
         const uint32_t t2Next = t2NeedsWake ? (static_cast<uint32_t>(timer2.t2c) + 1U) : UINT32_MAX;
@@ -140,15 +140,15 @@ class VIA final : public IBusDevice {
     }
 
     void UpdateAnyActive() noexcept {
-        const Byte sr_mode = (acr >> 2) & 0x07;
-        const bool t2_sr_reload = ((0x32U >> sr_mode) & 1U) != 0;
+        const Byte sr_mode = static_cast<Byte>((acr >> VIAConstants::kAcrSrModeShift) & VIAConstants::kAcrSrModeMask);
+        const bool t2_sr_reload = ((VIAConstants::kSrT2ReloadMask >> sr_mode) & 1U) != 0U;
         if (shiftRegister.sr_active && (sr_mode == 2 || sr_mode == 6)) {
             slowFlags |= SLOW_SR_ACTIVE;
         } else {
             slowFlags &= static_cast<uint8_t>(~SLOW_SR_ACTIVE);
         }
-        anyActive = timer1.t1Active || ((acr & 0xC0) != 0) || timer2.t2_interrupt_armed || t2_sr_reload ||
-                    slowFlags != 0;
+        anyActive = timer1.t1Active || ((acr & VIAConstants::kAcrT1ControlMask) != 0U) || timer2.t2_interrupt_armed ||
+                    t2_sr_reload || slowFlags != 0;
         RecalculateNextEvent();
     }
 
@@ -160,11 +160,9 @@ class VIA final : public IBusDevice {
     inline bool HandleTimer2() noexcept;
     inline void HandleShiftRegister(bool timer2_underflowed) noexcept;
 
-    inline void UpdateCA2Output(bool val) noexcept;
-    inline void UpdateCB1Output(bool val) noexcept;
-    inline void UpdateCB2Output(bool val) noexcept;
-
     [[nodiscard]] inline Byte GetEffectiveORB() const noexcept;
+    [[nodiscard]] inline Word GetEffectiveT1C() const noexcept;
+    [[nodiscard]] inline Word GetEffectiveT2C() const noexcept;
 };
 
 }  // namespace Hardware
@@ -181,35 +179,38 @@ inline void VIA::SetInputA(Byte val) noexcept { ira = val; }
 
 inline void VIA::SetPortBCallback(std::function<void(Byte)> callback) { port_b_callback = std::move(callback); }
 
-inline void VIA::UpdateCA2Output(bool val) noexcept { controlLines.SetCA2Out(val); }
-
-inline void VIA::UpdateCB1Output(bool val) noexcept { controlLines.SetCB1Out(val); }
-
-inline void VIA::UpdateCB2Output(bool val) noexcept { controlLines.SetCB2Out(val); }
-
 inline void VIA::UpdateIRQ() noexcept {
-    ifr = static_cast<Byte>((ifr & 0x7F) | (((ifr & ier & 0x7F) != 0) ? 0x80 : 0x00));
+    ifr = static_cast<Byte>((ifr & VIAConstants::kIfrMask) |
+                            (((ifr & ier & VIAConstants::kIfrMask) != 0U) ? VIAConstants::kIfrIrq : 0x00U));
 }
 
-inline bool VIA::isIRQAsserted() const noexcept { return (ifr & 0x80) != 0; }
+inline bool VIA::isIRQAsserted() const noexcept { return (ifr & VIAConstants::kIfrIrq) != 0U; }
 
 inline Hardware::Byte VIA::GetEffectiveORB() const noexcept {
-    if ((acr & 0x80) != 0) {
-        return (orb & ~0x80) | (timer1.t1_pb7_output ? 0x80 : 0);
+    if ((acr & VIAConstants::kAcrT1Pb7Out) != 0U) {
+        return (orb & ~0x80U) | (timer1.t1_pb7_output ? 0x80U : 0U);
     }
     return orb;
+}
+
+inline Word VIA::GetEffectiveT1C() const noexcept {
+    return static_cast<Word>(timer1.t1c - pendingCycles);
+}
+
+inline Word VIA::GetEffectiveT2C() const noexcept {
+    return static_cast<Word>(timer2.t2c - (pendingCycles * static_cast<uint32_t>(t2Step)));
 }
 
 inline bool VIA::HandleTimer1() {
     auto res = timer1.Clock(acr);
     if (res.underflow) [[unlikely]] {
         if (res.interruptTriggered) {
-            ifr |= 0x40;
+            ifr |= VIAConstants::kIfrT1;
         }
 
-        if (res.pb7Toggled && ((ddrb & 0x80) != 0)) {
+        if (res.pb7Toggled && ((ddrb & 0x80U) != 0U)) {
             if (port_b_callback) {
-                port_b_callback((irb & ~ddrb) | (GetEffectiveORB() & ddrb));
+                port_b_callback(GetPortB());
             }
         }
 
@@ -221,7 +222,7 @@ inline bool VIA::HandleTimer1() {
 inline bool VIA::HandleTimer2() noexcept {
     auto res = timer2.Clock(acr);
     if (res.interruptTriggered) {
-        ifr |= 0x20;
+        ifr |= VIAConstants::kIfrT2;
         UpdateIRQ();
     }
     return res.underflow;
@@ -234,14 +235,14 @@ inline void VIA::HandleShiftRegister(bool timer2_underflowed) noexcept {
 
     auto res = shiftRegister.Clock(acr, timer2_underflowed, controlLines.cb2_in);
     if (res.cb1PulsePending) {
-        UpdateCB1Output(false);
+        controlLines.SetCB1Out(false);
         slowFlags |= SLOW_CB1_PULSE;
     }
     if (res.cb2Updated) {
-        UpdateCB2Output(res.cb2Out);
+        controlLines.SetCB2Out(res.cb2Out);
     }
     if (res.interruptTriggered) {
-        ifr |= 0x04;
+        ifr |= VIAConstants::kIfrSr;
         UpdateIRQ();
     }
 }

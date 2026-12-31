@@ -62,20 +62,12 @@ void NetworkLoop::StartHttpClientRequest(int opt, int contentType, std::string_v
     httpClient.StartHttpClientRequest(opt, contentType, url, host, path, postData);
 }
 
-int NetworkLoop::FindFreeLinkId() const {
-    return socketManager.FindFreeLinkId();
-}
-
 bool NetworkLoop::IsAnyConnectionActive() const {
     return socketManager.IsAnyConnectionActive();
 }
 
 bool NetworkLoop::IsConnectionActive(int linkId) const {
     return socketManager.IsConnectionActive(linkId);
-}
-
-const ATConnection& NetworkLoop::GetConnection(int linkId) const {
-    return socketManager.GetConnection(linkId);
 }
 
 bool NetworkLoop::GetConnectionStatus(int linkId, std::string& outProtocol, std::string& outHost, int& outPort) const {

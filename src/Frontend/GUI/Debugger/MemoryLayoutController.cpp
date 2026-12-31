@@ -6,6 +6,8 @@
 
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/Control/EmulationState.h"
+#include "Hardware/Core/ByteUtils.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI {
 
@@ -63,7 +65,9 @@ std::expected<void, std::string> MemoryLayoutController::ApplyDeviceLayout(
         bus.GetRegisteredDevices().assign(editDevices.begin(), editDevices.end());
         bus.RebuildDeviceMap();
         backend.GetCPU().Reset();
-        backend.GetCPU().PC = static_cast<uint16_t>(bus.ReadDirect(0xFFFC) | (bus.ReadDirect(0xFFFD) << 8));
+        backend.GetCPU().PC = Hardware::ByteUtils::MakeWord(
+            bus.ReadDirect(Hardware::kVectorReset),
+            bus.ReadDirect(static_cast<Hardware::Word>(Hardware::kVectorReset + 1U)));
         backend.GetCPU().UpdatePagePtr(bus);
         emulation.sdEnabled = newSdEnabled;
         emulation.espEnabled = newEspEnabled;

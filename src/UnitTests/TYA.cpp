@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "UnitTests/TestHelpers/CpuTestFixture.h"
 
 #include "Hardware/Core/Bus.h"
 #include "Hardware/CPU/CPU.h"
@@ -7,17 +8,7 @@
 
 using namespace Hardware;
 
-class TYA_Test : public ::testing::Test {
-protected:
-    void SetUp() override {
-        bus.RegisterDevice(0x0000, 0xFFFF, &ram);
-        cpu.Reset();
-    }
-
-    Bus bus;
-    RAM ram{0x10000};
-    CPU cpu;
-};
+using TYA_Test = TestHelpers::CpuTestFixture;
 
 TEST_F(TYA_Test, TYA) {
     bus.WriteDirect(0xFFFC, 0x00);

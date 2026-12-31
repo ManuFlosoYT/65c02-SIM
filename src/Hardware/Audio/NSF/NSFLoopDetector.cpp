@@ -109,11 +109,6 @@ uint64_t NSFLoopDetector::ComputePitchDutyKey(const std::array<NSFChannelFrameSt
     return key;
 }
 
-bool NSFLoopDetector::FramesMatchForLoop(const std::array<NSFChannelFrameState, 4>& a,
-                                         const std::array<NSFChannelFrameState, 4>& b) {
-    return FramesMatchImpl(a, b);
-}
-
 LoopStopDecision NSFLoopDetector::RecordFrame(uint32_t frame,
                                               const std::array<NSFChannelFrameState, 4>& currentChannels,
                                               bool wroteAnyRegisterThisFrame) {

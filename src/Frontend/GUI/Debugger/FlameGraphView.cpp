@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "Frontend/GUI/Debugger/SubroutineAggregator.h"
+#include "Frontend/GUI/Style/Style.h"
+#include "Hardware/Core/ByteUtils.h"
 
 namespace GUI {
 
@@ -39,24 +41,6 @@ std::shared_ptr<FlameGraphNode> FindNodeByPath(
         current = next;
     }
     return current;
-}
-
-bool MatchesLoweredFilter(std::string_view name, uint16_t addr, std::string_view loweredFilter) {
-    std::string lowerName;
-    lowerName.reserve(name.size());
-    for (char c : name) {
-        lowerName.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    }
-    if (lowerName.find(loweredFilter) != std::string::npos) {
-        return true;
-    }
-    std::array<char, 8> hexBuf{};
-    const auto res = std::format_to_n(hexBuf.data(), hexBuf.size() - 1, "${:04x}", addr);
-    const size_t len = std::min(static_cast<size_t>(res.size), hexBuf.size() - 1);
-    hexBuf.at(len) = '\0';
-    const std::string_view hexDollar(hexBuf.data(), len);
-    return hexDollar.find(loweredFilter) != std::string::npos ||
-           hexDollar.substr(1).find(loweredFilter) != std::string::npos;
 }
 
 }  // namespace
@@ -110,7 +94,7 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
 
     if (snapshot.totalCycles == 0 || !snapshot.root || snapshot.root->children.empty()) {
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.7F, 0.7F, 0.7F, 1.0F),
+        ImGui::TextColored(Theme::TextMuted,
                            "No profiler data recorded yet. Enable 'Capture' and run code in the emulator.");
         return actions;
     }
@@ -124,7 +108,7 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
     const uint64_t activeTotalCycles = activeRoot->totalCycles;
     if (activeTotalCycles == 0) {
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.7F, 0.7F, 0.7F, 1.0F), "Selected subtree has 0 total cycles.");
+        ImGui::TextColored(Theme::TextMuted, "Selected subtree has 0 total cycles.");
         return actions;
     }
 
@@ -202,11 +186,7 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
             const float boxX0 = x0;
             const float boxX1 = std::max(x0 + 1.0F, x1 - 1.0F);
 
-            uint32_t hash = 2166136261U;
-            for (char c : box.node->name) {
-                hash = (hash ^ static_cast<uint8_t>(c)) * 16777619U;
-            }
-            hash = (hash ^ box.node->address);
+            const uint32_t hash = Hardware::ByteUtils::Fnv1a32(box.node->name) ^ box.node->address;
 
             const float h = 0.02F + 0.12F * (static_cast<float>(hash & 0xFF) / 255.0F);
             const float s = 0.70F + 0.25F * (static_cast<float>((hash >> 8) & 0xFF) / 255.0F);
@@ -247,7 +227,7 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
                                   2.0F);
                 if (ImGui::BeginItemTooltip()) {
                     if (box.node->isInterrupt) {
-                        ImGui::TextColored(ImVec4(1.0F, 0.4F, 0.4F, 1.0F), "[Interrupt Handler]");
+                        ImGui::TextColored(Theme::ErrorSoft, "[Interrupt Handler]");
                     }
                     ImGui::Text("%s ($%04X)", box.node->name.c_str(), box.node->address);
                     ImGui::Separator();
@@ -262,7 +242,7 @@ FlameGraphActions FlameGraphView::Draw(const Hardware::SubroutineProfiler::Snaps
                     ImGui::Text("Call Count:   %u", box.node->callCount);
                     if (box.node->pageCrossPenalties > 0) {
                         ImGui::Spacing();
-                        ImGui::TextColored(ImVec4(1.0F, 0.85F, 0.2F, 1.0F),
+                        ImGui::TextColored(Theme::WarningSoft,
                                            "⚠️ %u page cross penalties (+%u cycles in indexed modes)",
                                            box.node->pageCrossPenalties, box.node->pageCrossPenalties);
                     }

@@ -2,16 +2,16 @@
 
 #include <cstdint>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/ISerializable.h"
 
 namespace Hardware {
 
 struct RasterTimingGenerator {
-    static constexpr uint32_t VRAM_WIDTH = 100;
-    static constexpr uint32_t VRAM_HEIGHT = 75;
-    static constexpr uint32_t DISPLAY_WIDTH = 132;
-    static constexpr uint32_t DISPLAY_HEIGHT = 78;
-    static constexpr uint32_t VRAM_HEIGHT_DRAWABLE_BY_CPU = 64;
+    static constexpr uint32_t VRAM_WIDTH = VideoConstants::kVramWidth;
+    static constexpr uint32_t DISPLAY_WIDTH = VideoConstants::kDisplayWidth;
+    static constexpr uint32_t DISPLAY_HEIGHT = VideoConstants::kDisplayHeight;
+    static constexpr uint32_t VRAM_HEIGHT_DRAWABLE_BY_CPU = VideoConstants::kVramHeightDrawableByCpu;
 
     uint8_t ticksToNextEvent = static_cast<uint8_t>(VRAM_WIDTH);
     bool isBlanking = false;

@@ -27,7 +27,6 @@ inline void checkNumberOperands(const Token& op, const Value& left, const Value&
 [[nodiscard]] inline Value evalUnaryOp(const Token& op, const Value& right) {
     switch (op.type) {
         case TokenType::Bang:
-        case TokenType::BangEqual:
             return !isTruthy(right);
         case TokenType::Minus:
             checkNumberOperand(op, right);

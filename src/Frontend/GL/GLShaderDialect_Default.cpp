@@ -2,7 +2,7 @@
 
 namespace Frontend::GL {
 
-std::string AdaptShaderSource(std::string_view source, bool /*isFragment*/) {
+std::string AdaptShaderSource(std::string_view source) {
     return std::string(source);
 }
 

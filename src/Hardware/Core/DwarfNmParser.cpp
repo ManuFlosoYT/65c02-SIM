@@ -1,6 +1,6 @@
 #include "Hardware/Core/DwarfNmParser.h"
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/Core/SymbolTable.h"
-#include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -48,33 +48,21 @@ std::string_view NextToken(std::string_view& sv) {
 }
 
 bool ParseUInt(std::string_view sv, unsigned int& out, int base = 10) {
-    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t')) {
-        sv.remove_prefix(1);
-    }
-    if (sv.empty()) {
+    const auto parsed = Hardware::ByteUtils::ParseInteger<unsigned int>(sv, base == 0, false);
+    if (!parsed) {
         return false;
     }
-    if (base == 0) {
-        if (sv.size() > 2 && sv[0] == '0' && (sv[1] == 'x' || sv[1] == 'X')) {
-            sv.remove_prefix(2);
-            base = 16;
-        } else {
-            base = 10;
-        }
-    }
-    auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), out, base);
-    return ec == std::errc{};
+    out = *parsed;
+    return true;
 }
 
 bool ParseHex64(std::string_view sv, uint64_t& out) {
-    if (sv.size() > 2 && sv[0] == '0' && (sv[1] == 'x' || sv[1] == 'X')) {
-        sv.remove_prefix(2);
-    }
-    if (sv.empty()) {
+    const auto parsed = Hardware::ByteUtils::ParseHex<uint64_t>(sv, false);
+    if (!parsed) {
         return false;
     }
-    auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), out, 16);
-    return ec == std::errc{};
+    out = *parsed;
+    return true;
 }
 
 }  // namespace

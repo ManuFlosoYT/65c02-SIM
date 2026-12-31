@@ -125,17 +125,6 @@ void MIDISequencerTransport::Stop() {
     seekPending_ = true;
 }
 
-void MIDISequencerTransport::Reset() {
-    playing_ = false;
-    playheadBeats_ = 0.0;
-    playheadSeconds_ = 0.0;
-    activeNotes_.clear();
-    nextEventIdx_ = 0;
-    lastSliceEndSec_ = 0.0;
-    seekPending_ = true;
-    indexBuilt_ = false;
-}
-
 void MIDISequencerTransport::SetPlayheadBeats(double beats, SIDLiveSynthesizer& synth) {
     playheadBeats_ = std::max(0.0, beats);
     activeNotes_.clear();
@@ -157,18 +146,12 @@ void MIDISequencerTransport::StepSequencerSlice(Hardware::SID& sid, const MIDIPr
         SeekToSeconds(sliceStartSec);
     }
 
-    bool anySolo = false;
-    for (const auto& track : project.tracks) {
-        if (track.solo) {
-            anySolo = true;
-            break;
-        }
-    }
+    const bool anySolo = HasAnySoloTrack(project);
 
     for (std::size_t idx = activeNotes_.size(); idx > 0; --idx) {
         const ActiveNote active = activeNotes_.at(idx - 1);
         const auto& track = project.tracks.at(active.trackIdx);
-        const bool trackAudible = anySolo ? track.solo : !track.muted;
+        const bool trackAudible = IsTrackAudible(track, anySolo);
         if (!trackAudible || sliceEndSec >= active.endSec) {
             synth.TriggerVoiceNoteOffByNoteId(sid, active.noteId);
             activeNotes_.at(idx - 1) = activeNotes_.back();
@@ -183,8 +166,7 @@ void MIDISequencerTransport::StepSequencerSlice(Hardware::SID& sid, const MIDIPr
         const NoteEvent& ev = events_.at(nextEventIdx_);
         if (ev.startSec >= lowerBound && sliceStartSec < ev.endSec) {
             const auto& track = project.tracks.at(ev.trackIdx);
-            const bool trackAudible = anySolo ? track.solo : !track.muted;
-            if (trackAudible) {
+            if (IsTrackAudible(track, anySolo)) {
                 pendingEventIndices_.push_back(nextEventIdx_);
             }
         }

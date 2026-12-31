@@ -1,6 +1,6 @@
 #include "Hardware/Core/DbgFormatParser.h"
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/Core/SymbolTable.h"
-#include <charconv>
 #include <cstdint>
 #include <fstream>
 #include <string_view>
@@ -49,37 +49,11 @@ void ForEachAttribute(std::string_view attrString, Fn&& fn) {
 }
 
 int ParseIntDef(std::string_view strVal, int def = -1) {
-    while (!strVal.empty() && (strVal.front() == ' ' || strVal.front() == '\t')) {
-        strVal.remove_prefix(1);
-    }
-    if (strVal.empty()) {
-        return def;
-    }
-    int base = 10;
-    if (strVal.size() > 2 && strVal[0] == '0' && (strVal[1] == 'x' || strVal[1] == 'X')) {
-        strVal.remove_prefix(2);
-        base = 16;
-    }
-    int result = def;
-    auto [ptr, ec] = std::from_chars(strVal.data(), strVal.data() + strVal.size(), result, base);
-    return ec == std::errc{} ? result : def;
+    return Hardware::ByteUtils::ParseInteger<int>(strVal, true, false).value_or(def);
 }
 
 unsigned int ParseUIntDef(std::string_view strVal, unsigned int def = 0) {
-    while (!strVal.empty() && (strVal.front() == ' ' || strVal.front() == '\t')) {
-        strVal.remove_prefix(1);
-    }
-    if (strVal.empty()) {
-        return def;
-    }
-    int base = 10;
-    if (strVal.size() > 2 && strVal[0] == '0' && (strVal[1] == 'x' || strVal[1] == 'X')) {
-        strVal.remove_prefix(2);
-        base = 16;
-    }
-    unsigned int result = def;
-    auto [ptr, ec] = std::from_chars(strVal.data(), strVal.data() + strVal.size(), result, base);
-    return ec == std::errc{} ? result : def;
+    return Hardware::ByteUtils::ParseInteger<unsigned int>(strVal, true, false).value_or(def);
 }
 
 void ParseSpanIds(std::string_view spanStr, std::vector<unsigned int>& outSpanIds) {
@@ -95,14 +69,6 @@ void ParseSpanIds(std::string_view spanStr, std::vector<unsigned int>& outSpanId
 }
 
 }  // namespace
-
-std::unordered_map<std::string, std::string> DbgFormatParser::ParseAttributes(const std::string& attrString) {
-    std::unordered_map<std::string, std::string> attrs;
-    ForEachAttribute(attrString, [&attrs](std::string_view key, std::string_view val) {
-        attrs.emplace(std::string(key), std::string(val));
-    });
-    return attrs;
-}
 
 void DbgFormatParser::ProcessRecord(SymbolTable& table, std::string_view type, std::string_view attrString) {
     if (type == "file") {
@@ -188,54 +154,6 @@ void DbgFormatParser::ProcessRecord(SymbolTable& table, std::string_view type, s
     }
 }
 
-void DbgFormatParser::ProcessRecord(SymbolTable& table, const std::string& type, std::unordered_map<std::string, std::string>& attrs) {
-    if (type == "file") {
-        DbgFile fileObj;
-        fileObj.id = ParseUIntDef(attrs["id"]);
-        fileObj.name = std::move(attrs["name"]);
-        fileObj.size = ParseUIntDef(attrs["size"]);
-        table.AddFile(std::move(fileObj));
-    } else if (type == "sym") {
-        DbgSym symObj;
-        symObj.id = ParseUIntDef(attrs["id"]);
-        symObj.name = std::move(attrs["name"]);
-        symObj.addrsize = std::move(attrs["addrsize"]);
-        symObj.typeId = ParseIntDef(attrs["type"]);
-        symObj.scopeId = ParseIntDef(attrs["scope"]);
-        symObj.defLineId = ParseIntDef(attrs["def"]);
-        symObj.val = ParseIntDef(attrs["val"]);
-        symObj.segId = ParseIntDef(attrs["seg"]);
-        table.AddSym(std::move(symObj));
-    } else if (type == "span") {
-        DbgSpan spanObj;
-        spanObj.id = ParseUIntDef(attrs["id"]);
-        spanObj.segId = ParseUIntDef(attrs["seg"]);
-        spanObj.start = ParseUIntDef(attrs["start"]);
-        spanObj.size = ParseUIntDef(attrs["size"]);
-        table.AddSpan(spanObj);
-    } else if (type == "line") {
-        DbgLine lineObj;
-        lineObj.id = ParseUIntDef(attrs["id"]);
-        lineObj.fileId = ParseUIntDef(attrs["file"]);
-        lineObj.line = ParseUIntDef(attrs["line"]);
-        
-        const std::string& spanStr = attrs["span"];
-        if (!spanStr.empty()) {
-            ParseSpanIds(spanStr, lineObj.spanIds);
-        }
-        table.AddLine(std::move(lineObj));
-    } else if (type == "seg") {
-        DbgSeg segObj;
-        segObj.id = ParseUIntDef(attrs["id"]);
-        segObj.name = std::move(attrs["name"]);
-        segObj.start = ParseUIntDef(attrs["start"]);
-        segObj.size = ParseUIntDef(attrs["size"]);
-        segObj.addrsize = std::move(attrs["addrsize"]);
-        segObj.type = std::move(attrs["type"]);
-        table.AddSeg(std::move(segObj));
-    }
-}
-
 bool DbgFormatParser::ParseFile(const std::string& path, SymbolTable& table) {
     std::ifstream file(path);
     if (!file.is_open()) {
@@ -264,10 +182,7 @@ bool DbgFormatParser::ParseFile(const std::string& path, SymbolTable& table) {
 
         std::string_view lineView(line);
         std::string_view type = lineView.substr(0, splitPos);
-        std::string_view attrsView = lineView.substr(splitPos + 1);
-        while (!attrsView.empty() && (attrsView.front() == ' ' || attrsView.front() == '\t')) {
-            attrsView.remove_prefix(1);
-        }
+        std::string_view attrsView = Hardware::ByteUtils::TrimLeadingSpaces(lineView.substr(splitPos + 1));
         ProcessRecord(table, type, attrsView);
     }
 

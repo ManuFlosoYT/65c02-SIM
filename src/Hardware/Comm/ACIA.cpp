@@ -79,7 +79,7 @@ void ACIA::Write(Word address, Byte data) {
             break;
         case Register::Status:
             // 6551 programmed reset on status write
-            CMD &= 0xE0;
+            CMD &= ACIA_CMD_RESET_KEEP_MASK;
             STATUS &= ~(ACIA_STATUS_IRQ | ACIA_STATUS_OVRN | ACIA_STATUS_PE | ACIA_STATUS_FE | ACIA_STATUS_RDRF);
             STATUS |= ACIA_STATUS_TDRE;
             cachedFrameTicks = 0;

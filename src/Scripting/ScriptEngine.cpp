@@ -3,8 +3,6 @@
 #include <atomic>
 #include <deque>
 #include <exception>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -12,6 +10,7 @@
 #include <vector>
 
 #include "Hardware/Core/Emulator/Emulator.h"
+#include "Hardware/Core/FileUtils.h"
 #include "Scripting/EmulatorInterpreter.h"
 #include "Scripting/EmulatorScriptBindings.h"
 #include "Scripting/Lang/ScriptCompiler.h"
@@ -68,12 +67,10 @@ void ScriptEngine::SetMirrorToStdout(bool enabled) {
 }
 
 bool ScriptEngine::LoadAndRun(const std::string& filepath) {
-    std::ifstream file(filepath);
-    if (!file.good()) {
+    std::string source;
+    if (!FileUtils::ReadTextFile(filepath, source)) {
         return false;
     }
-
-    std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 
     try {
         auto stmts = ScriptCompiler::compileProgram(source);
@@ -85,7 +82,6 @@ bool ScriptEngine::LoadAndRun(const std::string& filepath) {
             pImpl->pendingStmts = std::move(stmts);
             hasPending.store(true, std::memory_order_release);
             pImpl->abortRequested = false;
-            isRunning = true;
         }
 
         emulatorRef.Resume();
@@ -100,7 +96,6 @@ void ScriptEngine::Stop() {
     if (pImpl) {
         pImpl->abortRequested = true;
     }
-    isRunning = false;
 }
 
 void ScriptEngine::ExecutePendingScript() {
@@ -122,6 +117,4 @@ void ScriptEngine::ExecutePendingScript() {
             AppendOutput(std::string("Runtime Error: ") + e.what() + "\n");
         }
     }
-
-    isRunning = false;
 }

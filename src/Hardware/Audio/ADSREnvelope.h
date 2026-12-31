@@ -84,9 +84,7 @@ struct ADSREnvelope {
     }
 
     constexpr void AdvanceDormant(uint64_t elapsed) noexcept {
-        if (ratePeriod > 0) {
-            rateCounter = static_cast<uint16_t>((static_cast<uint64_t>(rateCounter) + elapsed) % ratePeriod);
-        }
+        rateCounter = ComputeNextRateCounter(elapsed);
     }
 
     [[nodiscard]] constexpr bool IsSilent() const noexcept { return holdZero && level == 0; }
@@ -96,17 +94,23 @@ struct ADSREnvelope {
                targetSustainLevel == 0 && targetReleaseRate == 0;
     }
 
-    [[nodiscard]] constexpr uint16_t ComputeEffectiveRateCounter(uint64_t dormantElapsed) const noexcept {
-        return (ratePeriod > 0 && dormantElapsed > 0)
-                   ? static_cast<uint16_t>((static_cast<uint64_t>(rateCounter) + dormantElapsed) % ratePeriod)
+    [[nodiscard]] constexpr uint16_t ComputeNextRateCounter(uint64_t elapsed) const noexcept {
+        return (ratePeriod > 0 && elapsed > 0)
+                   ? static_cast<uint16_t>((static_cast<uint64_t>(rateCounter) + elapsed) % ratePeriod)
                    : rateCounter;
     }
 
-    bool SaveState(std::ostream& out) const;
-    bool SaveState(std::ostream& out, uint64_t dormantElapsed) const;
+    bool SaveState(std::ostream& out, uint64_t dormantElapsed = 0) const;
     bool LoadState(std::istream& inStream);
 
    private:
+    inline void LatchActiveRate() noexcept {
+        attackRate = targetAttackRate;
+        decayRate = targetDecayRate;
+        sustainLevel = targetSustainLevel;
+        releaseRate = targetReleaseRate;
+    }
+
     void HandleGateChange(bool newGate) noexcept;
     void StepEnvelope() noexcept;
 };

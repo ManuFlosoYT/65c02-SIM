@@ -36,7 +36,6 @@ struct Api {
     decltype(&::sws_freeContext) sws_freeContext = nullptr;
     decltype(&::av_audio_fifo_write) av_audio_fifo_write = nullptr;
     decltype(&::av_audio_fifo_size) av_audio_fifo_size = nullptr;
-    decltype(&::av_frame_unref) av_frame_unref = nullptr;
     decltype(&::av_audio_fifo_read) av_audio_fifo_read = nullptr;
     decltype(&::avcodec_send_frame) avcodec_send_frame = nullptr;
     decltype(&::avcodec_receive_packet) avcodec_receive_packet = nullptr;

@@ -16,6 +16,7 @@
 #include "Frontend/GUI/Debugger/NetworkSnifferWindow.h"
 #include "Frontend/GUI/Debugger/ProfilerWindow.h"
 #include "Frontend/GUI/Debugger/SettingsWindow.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 
 namespace GUI {
 
@@ -36,17 +37,6 @@ DebuggerHost::DebuggerHost() {
 DebuggerHost::~DebuggerHost() = default;
 DebuggerHost::DebuggerHost(DebuggerHost&&) noexcept = default;
 DebuggerHost& DebuggerHost::operator=(DebuggerHost&&) noexcept = default;
-
-void DebuggerHost::ResetAll() {
-    lastBackend_ = nullptr;
-    activeTelemetry_ = {};
-    for (const auto& panel : panels_) {
-        if (panel) {
-            panel->OnBackendChanged(nullptr);
-            panel->Reset();
-        }
-    }
-}
 
 void DebuggerHost::NotifyBackendChanged(Backend::IEmulatorBackend* backend) {
     lastBackend_ = backend;
@@ -131,17 +121,10 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
             DebugExecutionController::ToggleRunPause(*ctx.backend);
         }
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!ctx.rom.loaded) {
-            ImGui::TextUnformatted("Load a ROM to start execution.");
-        } else if (isPaused) {
-            ImGui::TextUnformatted("Resume CPU execution.");
-        } else {
-            ImGui::TextUnformatted("Pause CPU execution.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(!ctx.rom.loaded ? "Load a ROM to start execution."
+                       : (isPaused     ? "Resume CPU execution."
+                                       : "Pause CPU execution."),
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     ImGui::SetCursorPosX(horizontalPadding);
     if (ImGui::Button("Step", ImVec2(adjustedWidth, 0))) {
@@ -149,15 +132,9 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
             DebugExecutionController::Step(*ctx.backend);
         }
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!ctx.rom.loaded) {
-            ImGui::TextUnformatted("Load a ROM to step.");
-        } else {
-            ImGui::TextUnformatted("Execute a single CPU instruction.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(!ctx.rom.loaded ? "Load a ROM to step."
+                                       : "Execute a single CPU instruction.",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
 
     const bool canStepBack = ctx.backend && ctx.backend->CanRewind() && ctx.backend->IsPaused();
     ImGui::BeginDisabled(!canStepBack);
@@ -167,15 +144,9 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
             DebugExecutionController::StepBack(*ctx.backend);
         }
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        if (!canStepBack) {
-            ImGui::TextUnformatted("Emulator must be paused and have history to step back.");
-        } else {
-            ImGui::TextUnformatted("Step back to previous CPU instruction.");
-        }
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip(!canStepBack ? "Emulator must be paused and have history to step back."
+                                    : "Step back to previous CPU instruction.",
+                       ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
 
@@ -183,11 +154,7 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
     if (ImGui::Button("Reset", ImVec2(adjustedWidth, 0))) {
         DebugExecutionController::Reset(ctx.romCartridge);
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Reset CPU and system state.");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Reset CPU and system state.", ImGuiHoveredFlags_AllowWhenDisabled);
 
     ImGui::Spacing();
 
@@ -197,11 +164,7 @@ void DebuggerHost::DrawControlButtons(DebuggerContext& ctx, float sidebarWidth) 
     if (ImGui::Button("Exit", ImVec2(adjustedWidth, 0))) {
         ctx.debugger.open = false;
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Close the debug menu.");
-        ImGui::EndTooltip();
-    }
+    ShowHoveredTooltip("Close the debug menu.", ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar();
 }

@@ -21,14 +21,6 @@ struct ACIAFrameConfig {
     }
 };
 
-constexpr int CalculateBaudRate(Byte ctrl) noexcept {
-    return ACIAFrameConfig::CalculateBaudRate(ctrl);
-}
-
-constexpr int CalculateFrameBits(Byte ctrl, Byte cmd) noexcept {
-    return ACIAFrameConfig::CalculateFrameBits(ctrl, cmd);
-}
-
 static_assert(ACIAFrameConfig::CalculateBaudRate(0) == 0);
 static_assert(ACIAFrameConfig::CalculateBaudRate(0x0F) == 19200);
 static_assert(ACIAFrameConfig::CalculateFrameBits(0x00, 0x00) == 10);

@@ -10,7 +10,10 @@
 #include <format>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <utility>
+
+#include "Frontend/FrontendConstants.h"
 
 namespace Frontend::Platform {
 
@@ -23,14 +26,69 @@ bool OpenURL(std::string_view url) {
 }
 
 std::filesystem::path GetExecutableDirectory() {
-    static const std::filesystem::path cached = []() {
-        std::array<char, MAX_PATH> buffer{};
-        if (GetModuleFileNameA(nullptr, buffer.data(), static_cast<DWORD>(buffer.size())) > 0) {
-            return std::filesystem::path(buffer.data()).parent_path();
+    const auto exePath = GetExecutablePath();
+    return exePath.empty() ? std::filesystem::current_path() : exePath.parent_path();
+}
+
+std::filesystem::path FindExecutableInPath(std::string_view name) {
+    if (name.empty()) {
+        return {};
+    }
+    const wchar_t* pathEnv = _wgetenv(L"PATH");
+    if (pathEnv == nullptr || pathEnv[0] == L'\0') {
+        return {};
+    }
+    const std::filesystem::path namePath(name);
+    const bool hasExt = namePath.has_extension();
+    const wchar_t* pathExtEnv = _wgetenv(L"PATHEXT");
+    const std::wstring_view pathExtView =
+        (pathExtEnv != nullptr && pathExtEnv[0] != L'\0') ? pathExtEnv : L".COM;.EXE;.BAT;.CMD";
+
+    std::error_code ec;
+    const std::wstring_view pathView(pathEnv);
+    size_t start = 0;
+    while (start <= pathView.size()) {
+        const size_t sep = pathView.find(L';', start);
+        std::wstring_view dir = (sep == std::wstring_view::npos)
+                                    ? pathView.substr(start)
+                                    : pathView.substr(start, sep - start);
+        if (dir.size() >= 2 && dir.front() == L'"' && dir.back() == L'"') {
+            dir.remove_prefix(1);
+            dir.remove_suffix(1);
         }
-        return std::filesystem::current_path();
-    }();
-    return cached;
+        if (!dir.empty()) {
+            const std::filesystem::path base = std::filesystem::path(dir) / namePath;
+            if (std::filesystem::is_regular_file(base, ec) && !ec) {
+                return base;
+            }
+            if (!hasExt) {
+                size_t extStart = 0;
+                while (extStart <= pathExtView.size()) {
+                    const size_t extSep = pathExtView.find(L';', extStart);
+                    const std::wstring_view ext = (extSep == std::wstring_view::npos)
+                                                      ? pathExtView.substr(extStart)
+                                                      : pathExtView.substr(extStart, extSep - extStart);
+                    if (!ext.empty()) {
+                        std::filesystem::path candidate = base;
+                        candidate += ext;
+                        ec.clear();
+                        if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
+                            return candidate;
+                        }
+                    }
+                    if (extSep == std::wstring_view::npos) {
+                        break;
+                    }
+                    extStart = extSep + 1;
+                }
+            }
+        }
+        if (sep == std::wstring_view::npos) {
+            break;
+        }
+        start = sep + 1;
+    }
+    return {};
 }
 
 std::filesystem::path GetExecutablePath() {
@@ -250,7 +308,7 @@ void EnsureVideoEncoderDependencies() {
         }
     }
 
-    std::filesystem::path binDir = baseDir / "65c02-SIM" / "bin";
+    std::filesystem::path binDir = baseDir / Frontend::kAppDirName / "bin";
     std::error_code ec;
     std::filesystem::create_directories(binDir, ec);
 
@@ -292,7 +350,6 @@ void EnsureVideoEncoderDependencies() {
 }
 
 void ShowSoftKeyboard() {}
-void HideSoftKeyboard() {}
 bool IsTouchDevice() { return false; }
 
 }  // namespace Frontend::Platform

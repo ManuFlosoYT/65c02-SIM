@@ -6,7 +6,6 @@ namespace Frontend {
 
 Version Version::Parse(const std::string& versionStr) {
     Version version;
-    version.tag = versionStr;
     std::string cleanVer = versionStr;
 
     if (!cleanVer.empty() && cleanVer[0] == 'v') {

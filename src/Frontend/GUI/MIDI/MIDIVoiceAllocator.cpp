@@ -11,7 +11,7 @@ namespace GUI::MIDI {
 
 MIDITrackRole MIDIVoiceAllocator::ResolveTrackRole(MIDITrackRole role, int channel, int mainChannel,
                                                    int bassChannel) {
-    if (channel == 9 || role == MIDITrackRole::Percussion) {
+    if (channel == Constants::kPercussionChannel || role == MIDITrackRole::Percussion) {
         return MIDITrackRole::Percussion;
     }
     if (role != MIDITrackRole::Auto) {
@@ -203,13 +203,7 @@ void MIDIVoiceAllocator::AnalyzeAndAssignTrackRoles(MIDIProject& project) {
 
 void MIDIVoiceAllocator::ComputeVoicePreviewAllocation(MIDIProject& project,
                                                       Hardware::SIDModel chipModel) {
-    bool anySolo = false;
-    for (const auto& track : project.tracks) {
-        if (track.solo) {
-            anySolo = true;
-            break;
-        }
-    }
+    const bool anySolo = HasAnySoloTrack(project);
 
     struct NoteAllocItem {
         MIDINote* note = nullptr;
@@ -220,8 +214,7 @@ void MIDIVoiceAllocator::ComputeVoicePreviewAllocation(MIDIProject& project,
 
     std::vector<NoteAllocItem> items;
     for (auto& track : project.tracks) {
-        const bool trackActive = anySolo ? track.solo : !track.muted;
-        if (!trackActive) {
+        if (!IsTrackAudible(track, anySolo)) {
             for (auto& note : track.notes) {
                 note.assignedSidVoice = -1;
             }

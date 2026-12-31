@@ -7,11 +7,24 @@
 #include "Frontend/Control/CartridgeUtils.h"
 #include "Frontend/Control/RomCartridgeLoaderService.h"
 #include "Frontend/Control/SymbolLoaderService.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Hardware/Core/CartridgeLoader.h"
 #include "Hardware/Core/Console.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace Control {
+
+namespace {
+
+void ResetLoadedRomState(ROMState& rom) {
+    rom.symbols.Clear();
+    rom.loaded = false;
+    rom.bin.clear();
+    rom.data.clear();
+}
+
+}  // namespace
 
 RomCartridgeController::RomCartridgeController(AppState& state, BackendLifecycleController& lifecycle) noexcept
     : state_(state), lifecycle_(lifecycle) {}
@@ -44,7 +57,8 @@ bool RomCartridgeController::LoadRomOrCartridge(const std::string& path,
         return false;
     }
 
-    const bool isCartridge = path.ends_with(".65c") || path.ends_with(".c65");
+    const std::filesystem::path srcPath(path);
+    const bool isCartridge = Frontend::IsCartridgeExtension(srcPath.extension().string());
     const auto result = isCartridge
         ? Control::LoadCartridge(*state_.backend, state_.rom, state_.emulation, state_.render, path, data)
         : Control::LoadBinaryRom(*state_.backend, state_.rom, path, data);
@@ -131,7 +145,7 @@ void RomCartridgeController::ExecuteEjectCartridge() {
         state_.backend->SetESPEnabled(false);
         state_.backend->SetSDEnabled(false);
         state_.backend->SetCycleAccurate(true);
-        state_.backend->SetTargetIPS(1000000);
+        state_.backend->SetTargetIPS(Hardware::kDefaultCpuClockHz);
         state_.backend->Reset();
         state_.backend->Pause();
     }
@@ -139,11 +153,8 @@ void RomCartridgeController::ExecuteEjectCartridge() {
     state_.emulation.espEnabled = false;
     state_.emulation.sdEnabled = false;
     state_.emulation.cycleAccurate = true;
-    state_.emulation.instructionsPerFrame = 1000000;
-    state_.rom.symbols.Clear();
-    state_.rom.loaded = false;
-    state_.rom.bin.clear();
-    state_.rom.data.clear();
+    state_.emulation.instructionsPerFrame = Hardware::kDefaultCpuClockHz;
+    ResetLoadedRomState(state_.rom);
 }
 
 void RomCartridgeController::EjectCurrentRom() {
@@ -157,10 +168,7 @@ void RomCartridgeController::EjectCurrentRom() {
     }
     ::Console::Clear();
     state_.render.crtNeedsReset = true;
-    state_.rom.symbols.Clear();
-    state_.rom.loaded = false;
-    state_.rom.bin.clear();
-    state_.rom.data.clear();
+    ResetLoadedRomState(state_.rom);
 }
 
 bool RomCartridgeController::ShouldPromptCartridgeSDSave() const {
@@ -172,16 +180,7 @@ bool RomCartridgeController::ShouldPromptCartridgeSDSave() const {
            state_.backend->GetSDCard().IsModified();
 }
 
-void RomCartridgeController::PromptOrExecuteCartridgeAction(PendingCartridgeAction action) {
-    if (ShouldPromptCartridgeSDSave()) {
-        if (state_.backend) {
-            state_.backend->Pause();
-        }
-        state_.popups.showCartridgeSavePrompt = true;
-        state_.popups.pendingCartridgeAction = action;
-        return;
-    }
-
+void RomCartridgeController::DispatchCartridgeAction(PendingCartridgeAction action) {
     switch (action) {
         case PendingCartridgeAction::Reset:
             ExecuteReset();
@@ -195,6 +194,19 @@ void RomCartridgeController::PromptOrExecuteCartridgeAction(PendingCartridgeActi
         case PendingCartridgeAction::None:
             break;
     }
+}
+
+void RomCartridgeController::PromptOrExecuteCartridgeAction(PendingCartridgeAction action) {
+    if (ShouldPromptCartridgeSDSave()) {
+        if (state_.backend) {
+            state_.backend->Pause();
+        }
+        state_.popups.showCartridgeSavePrompt = true;
+        state_.popups.pendingCartridgeAction = action;
+        return;
+    }
+
+    DispatchCartridgeAction(action);
 }
 
 void RomCartridgeController::ConfirmCartridgeAction(bool saveChanges) {
@@ -210,20 +222,7 @@ void RomCartridgeController::ConfirmCartridgeAction(bool saveChanges) {
 
     const auto action = state_.popups.pendingCartridgeAction;
     state_.popups.pendingCartridgeAction = PendingCartridgeAction::None;
-
-    switch (action) {
-        case PendingCartridgeAction::Reset:
-            ExecuteReset();
-            break;
-        case PendingCartridgeAction::Eject:
-            ExecuteEjectCartridge();
-            break;
-        case PendingCartridgeAction::Exit:
-            state_.requestExit = true;
-            break;
-        case PendingCartridgeAction::None:
-            break;
-    }
+    DispatchCartridgeAction(action);
 }
 
 }  // namespace Control

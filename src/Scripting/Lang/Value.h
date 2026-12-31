@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Token.h"
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <variant>
@@ -8,6 +9,10 @@
 #include <utility>
 
 namespace System::Hardware::Scripting::Lang {
+
+[[nodiscard]] inline bool isAborted(const std::atomic<bool>* abortFlag) noexcept {
+    return abortFlag != nullptr && abortFlag->load(std::memory_order_relaxed);
+}
 
 struct Callable {
     std::string name;

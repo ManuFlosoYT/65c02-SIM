@@ -7,6 +7,8 @@
 #include <utility>
 
 #include "Hardware/Core/Bus.h"
+#include "Hardware/Core/ByteUtils.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/SubroutineProfiler.h"
 #include "Hardware/CPU/CPURegisters.h"
 
@@ -63,7 +65,6 @@ class CPU : public CPURegisters {
 
     template <bool Debug>
     void IRQ(Bus& bus);
-    void IRQ(Bus& bus);
 
     template <bool Debug>
     void NMI(Bus& bus);
@@ -76,8 +77,6 @@ class CPU : public CPURegisters {
     [[nodiscard]] int GetRemainingCycles() const;
 
     void SetProfiler(SubroutineProfiler* prof) { profiler = prof; }
-    [[nodiscard]] SubroutineProfiler* GetProfiler() const { return profiler; }
-    [[nodiscard]] uint64_t GetCycleCount() const { return cycleCount; }
 
     template <bool Debug>
     inline void TraceJSR(Word target, Word returnAddr) {
@@ -156,6 +155,22 @@ class CPU : public CPURegisters {
     template <bool Debug>
     [[gnu::noinline, gnu::cold]] Byte FetchPCByteSlow(Bus& bus);
 
+    template <bool Debug>
+    [[gnu::always_inline]] static inline Byte* GetStackWritePage(Bus& bus) {
+        if constexpr (!Debug) {
+            return bus.GetPageWritePtr(1);
+        }
+        return nullptr;
+    }
+
+    template <bool Debug>
+    [[gnu::always_inline]] static inline const Byte* GetStackReadPage(Bus& bus) {
+        if constexpr (!Debug) {
+            return bus.GetPageReadPtr(1);
+        }
+        return nullptr;
+    }
+
     template <bool Debug, uint8_t CdlFlag>
     [[gnu::always_inline]] inline Byte FetchPCByte(Bus& bus);
 
@@ -216,7 +231,7 @@ inline int Hardware::CPU::Step(Bus& bus) {
 template <bool Debug>
 [[gnu::noinline, gnu::cold]] void Hardware::CPU::EnsureInitSlow(Bus& bus) {
     if (!isInit) {
-        PC = ReadWord<Debug>(0xFFFC, bus);
+        PC = ReadWord<Debug>(kVectorReset, bus);
         isInit = true;
     }
     UpdatePagePtr(bus);
@@ -276,7 +291,7 @@ inline void Hardware::CPU::EnterInterrupt(Bus& bus, std::string_view traceName) 
             profiler->OnInterrupt(VectorAddr, cycleCount, traceName);
         }
     }
-    if constexpr (VectorAddr == 0xFFFA) {
+    if constexpr (VectorAddr == kVectorNMI) {
         waiting = false;
         pendingNMI.store(false, std::memory_order_relaxed);
     }
@@ -293,13 +308,13 @@ template <bool Debug>
 inline void Hardware::CPU::IRQ(Bus& bus) {
     waiting = false;
     if (!I) {
-        EnterInterrupt<Debug, 0xFFFE>(bus, "IRQ");
+        EnterInterrupt<Debug, kVectorIRQ>(bus, "IRQ");
     }
 }
 
 template <bool Debug>
 inline void Hardware::CPU::NMI(Bus& bus) {
-    EnterInterrupt<Debug, 0xFFFA>(bus, "NMI");
+    EnterInterrupt<Debug, kVectorNMI>(bus, "NMI");
 }
 
 template <bool Debug>
@@ -378,14 +393,13 @@ inline Hardware::Word Hardware::CPU::FetchWord(Bus& bus) {
             bus.LogCDL(PC, CDL_OPERAND);
             bus.LogCDL(static_cast<Word>(PC + 1), CDL_OPERAND);
         }
-        const Word dato = static_cast<Word>(current_page_base[lo]) |
-                          (static_cast<Word>(current_page_base[lo + 1]) << 8);
+        const Word dato = ByteUtils::MakeWord(current_page_base[lo], current_page_base[lo + 1]);
         PC += 2;
         return dato;
     }
-    Word dato = FetchByte<Debug>(bus);
-    dato |= (FetchByte<Debug>(bus) << 8);
-    return dato;
+    const Byte loByte = FetchByte<Debug>(bus);
+    const Byte hiByte = FetchByte<Debug>(bus);
+    return ByteUtils::MakeWord(loByte, hiByte);
 }
 
 template <bool Debug>
@@ -448,13 +462,13 @@ inline Hardware::Word Hardware::CPU::ReadWord(Word addr, Bus& bus) {
         if ((addr & 0xFF) != 0xFF) [[likely]] {
             if (const Byte* page = bus.GetPageReadPtr(addr >> 8)) [[likely]] {
                 const Word offset = addr & 0xFF;
-                return static_cast<Word>(page[offset]) | (static_cast<Word>(page[offset + 1]) << 8);
+                return ByteUtils::MakeWord(page[offset], page[offset + 1]);
             }
         }
     }
-    Word dato = bus.Read<Debug>(addr);
-    dato |= (bus.Read<Debug>(addr + 1) << 8);
-    return dato;
+    const Byte lo = bus.Read<Debug>(addr);
+    const Byte hi = bus.Read<Debug>(static_cast<Word>(addr + 1));
+    return ByteUtils::MakeWord(lo, hi);
 }
 
 template <bool Debug>
@@ -466,84 +480,69 @@ inline Hardware::Word Hardware::CPU::ReadWordZP(Byte zpAddr, Bus& bus) {
     if constexpr (!Debug) {
         if (zpAddr != 0xFF) [[likely]] {
             if (const Byte* page0 = bus.GetPageReadPtr(0)) [[likely]] {
-                return static_cast<Word>(page0[zpAddr]) | (static_cast<Word>(page0[zpAddr + 1]) << 8);
+                return ByteUtils::MakeWord(page0[zpAddr], page0[zpAddr + 1]);
             }
         }
     }
-    Word low = bus.Read<Debug>(zpAddr);
-    Word high = bus.Read<Debug>(static_cast<Byte>(zpAddr + 1));
-    return low | (high << 8);
+    const Byte low = bus.Read<Debug>(zpAddr);
+    const Byte high = bus.Read<Debug>(static_cast<Byte>(zpAddr + 1));
+    return ByteUtils::MakeWord(low, high);
 }
 
 template <bool Debug>
 inline void Hardware::CPU::PushByte(Byte val, Bus& bus) {
     const Byte sp = static_cast<Byte>(SP);
-    if constexpr (!Debug) {
-        if (Byte* stackPage = bus.GetPageWritePtr(1)) [[likely]] {
-            stackPage[sp] = val;
-            SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
-            return;
-        }
+    if (Byte* stackPage = GetStackWritePage<Debug>(bus)) [[likely]] {
+        stackPage[sp] = val;
+    } else {
+        bus.Write<Debug>(static_cast<Word>(kStackBase | sp), val);
     }
-    bus.Write<Debug>(static_cast<Word>(0x0100U | sp), val);
-    SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
+    SP = static_cast<Word>(kStackBase | static_cast<Byte>(sp - 1));
 }
 
 template <bool Debug>
 inline Hardware::Byte Hardware::CPU::PopByte(Bus& bus) {
     const Byte sp = static_cast<Byte>(static_cast<Byte>(SP) + 1);
-    SP = static_cast<Word>(0x0100U | sp);
-    if constexpr (!Debug) {
-        if (const Byte* stackPage = bus.GetPageReadPtr(1)) [[likely]] {
-            return stackPage[sp];
-        }
+    SP = static_cast<Word>(kStackBase | sp);
+    if (const Byte* stackPage = GetStackReadPage<Debug>(bus)) [[likely]] {
+        return stackPage[sp];
     }
-    return bus.Read<Debug>(static_cast<Word>(0x0100U | sp));
+    return bus.Read<Debug>(static_cast<Word>(kStackBase | sp));
 }
 
 template <bool Debug>
 inline void Hardware::CPU::PushWord(Word val, Bus& bus) {
     Byte sp = static_cast<Byte>(SP);
-    if constexpr (!Debug) {
-        if (Byte* stackPage = bus.GetPageWritePtr(1)) [[likely]] {
-            stackPage[sp] = static_cast<Byte>((val >> 8) & 0xFFU);
-            sp = static_cast<Byte>(sp - 1);
-            stackPage[sp] = static_cast<Byte>(val & 0xFFU);
-            SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
-            return;
-        }
+    const auto hi = static_cast<Byte>((val >> 8U) & 0xFFU);
+    const auto lo = static_cast<Byte>(val & 0xFFU);
+    if (Byte* stackPage = GetStackWritePage<Debug>(bus)) [[likely]] {
+        stackPage[sp] = hi;
+        sp = static_cast<Byte>(sp - 1);
+        stackPage[sp] = lo;
+    } else {
+        bus.Write<Debug>(static_cast<Word>(kStackBase | sp), hi);
+        sp = static_cast<Byte>(sp - 1);
+        bus.Write<Debug>(static_cast<Word>(kStackBase | sp), lo);
     }
-    bus.Write<Debug>(static_cast<Word>(0x0100U | sp), static_cast<Byte>((val >> 8) & 0xFFU));
-    sp = static_cast<Byte>(sp - 1);
-    bus.Write<Debug>(static_cast<Word>(0x0100U | sp), static_cast<Byte>(val & 0xFFU));
-    SP = static_cast<Word>(0x0100U | static_cast<Byte>(sp - 1));
+    SP = static_cast<Word>(kStackBase | static_cast<Byte>(sp - 1));
 }
 
 template <bool Debug>
 inline Hardware::Word Hardware::CPU::PopWord(Bus& bus) {
     Byte sp = static_cast<Byte>(SP);
-    if constexpr (!Debug) {
-        if (const Byte* stackPage = bus.GetPageReadPtr(1)) [[likely]] {
-            sp = static_cast<Byte>(sp + 1);
-            const Word low = stackPage[sp];
-            sp = static_cast<Byte>(sp + 1);
-            const Word high = stackPage[sp];
-            SP = static_cast<Word>(0x0100U | sp);
-            return static_cast<Word>(low | (high << 8));
-        }
+    Byte low = 0;
+    Byte high = 0;
+    if (const Byte* stackPage = GetStackReadPage<Debug>(bus)) [[likely]] {
+        sp = static_cast<Byte>(sp + 1);
+        low = stackPage[sp];
+        sp = static_cast<Byte>(sp + 1);
+        high = stackPage[sp];
+    } else {
+        sp = static_cast<Byte>(sp + 1);
+        low = bus.Read<Debug>(static_cast<Word>(kStackBase | sp));
+        sp = static_cast<Byte>(sp + 1);
+        high = bus.Read<Debug>(static_cast<Word>(kStackBase | sp));
     }
-    sp = static_cast<Byte>(sp + 1);
-    const Word low = bus.Read<Debug>(static_cast<Word>(0x0100U | sp));
-    sp = static_cast<Byte>(sp + 1);
-    const Word high = bus.Read<Debug>(static_cast<Word>(0x0100U | sp));
-    SP = static_cast<Word>(0x0100U | sp);
-    return static_cast<Word>(low | (high << 8));
-}
-
-inline void Hardware::CPU::IRQ(Bus& bus) {
-    if (bus.HasActiveHooks()) {
-        IRQ<true>(bus);
-        return;
-    }
-    IRQ<false>(bus);
+    SP = static_cast<Word>(kStackBase | sp);
+    return ByteUtils::MakeWord(low, high);
 }

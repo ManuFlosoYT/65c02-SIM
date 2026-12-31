@@ -45,12 +45,6 @@ using GLsizeiptr = std::ptrdiff_t;
 #ifndef GL_TEXTURE_2D
 #define GL_TEXTURE_2D 0x0DE1
 #endif
-#ifndef GL_TEXTURE_WIDTH
-#define GL_TEXTURE_WIDTH 0x1000
-#endif
-#ifndef GL_TEXTURE_HEIGHT
-#define GL_TEXTURE_HEIGHT 0x1001
-#endif
 #ifndef GL_TEXTURE_MAG_FILTER
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #endif
@@ -180,8 +174,6 @@ inline void(GL_LOADER_APIENTRY* p_glGetShaderInfoLog)(GLuint shader, GLsizei buf
 inline void(GL_LOADER_APIENTRY* p_glGetShaderiv)(GLuint shader, GLenum pname, GLint* params) = nullptr;
 inline void(GL_LOADER_APIENTRY* p_glGetTexImage)(GLenum target, GLint level, GLenum format, GLenum type,
                                                  void* pixels) = nullptr;
-inline void(GL_LOADER_APIENTRY* p_glGetTexLevelParameteriv)(GLenum target, GLint level, GLenum pname,
-                                                            GLint* params) = nullptr;
 inline GLint(GL_LOADER_APIENTRY* p_glGetUniformLocation)(GLuint program, const GLchar* name) = nullptr;
 inline GLboolean(GL_LOADER_APIENTRY* p_glIsEnabled)(GLenum cap) = nullptr;
 inline void(GL_LOADER_APIENTRY* p_glLinkProgram)(GLuint program) = nullptr;
@@ -245,7 +237,6 @@ inline void(GL_LOADER_APIENTRY* p_glViewport)(GLint x, GLint y, GLsizei width, G
 #define glGetShaderInfoLog Frontend::GL::Detail::p_glGetShaderInfoLog
 #define glGetShaderiv Frontend::GL::Detail::p_glGetShaderiv
 #define glGetTexImage Frontend::GL::Detail::p_glGetTexImage
-#define glGetTexLevelParameteriv Frontend::GL::Detail::p_glGetTexLevelParameteriv
 #define glGetUniformLocation Frontend::GL::Detail::p_glGetUniformLocation
 #define glIsEnabled Frontend::GL::Detail::p_glIsEnabled
 #define glLinkProgram Frontend::GL::Detail::p_glLinkProgram

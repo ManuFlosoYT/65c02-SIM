@@ -8,10 +8,7 @@ namespace Hardware {
 [[gnu::noinline]] void ADSREnvelope::HandleGateChange(bool newGate) noexcept {
     const bool gateRising = (!gate && newGate);
     gate = newGate;
-    attackRate = targetAttackRate;
-    decayRate = targetDecayRate;
-    sustainLevel = targetSustainLevel;
-    releaseRate = targetReleaseRate;
+    LatchActiveRate();
     if (gateRising) {
         state = ATTACK;
         ratePeriod = RATE_COUNTER_PERIODS[attackRate & 0x0F];
@@ -25,10 +22,7 @@ namespace Hardware {
 [[gnu::noinline]] void ADSREnvelope::StepEnvelope() noexcept {
     rateCounter = 0;
 
-    attackRate = targetAttackRate;
-    decayRate = targetDecayRate;
-    sustainLevel = targetSustainLevel;
-    releaseRate = targetReleaseRate;
+    LatchActiveRate();
 
     if (state == ATTACK) ratePeriod = RATE_COUNTER_PERIODS[attackRate & 0x0F];
     else if (state == DECAY) ratePeriod = RATE_COUNTER_PERIODS[decayRate & 0x0F];
@@ -82,12 +76,8 @@ namespace Hardware {
     }
 }
 
-bool ADSREnvelope::SaveState(std::ostream& out) const {
-    return SaveState(out, 0);
-}
-
 bool ADSREnvelope::SaveState(std::ostream& out, uint64_t dormantElapsed) const {
-    const uint16_t effectiveRateCounter = ComputeEffectiveRateCounter(dormantElapsed);
+    const uint16_t effectiveRateCounter = ComputeNextRateCounter(dormantElapsed);
     Hardware::ISerializable::Serialize(out, state);
     Hardware::ISerializable::Serialize(out, level);
     Hardware::ISerializable::Serialize(out, effectiveRateCounter);

@@ -39,6 +39,12 @@ public:
         return true;
     }
 
+    static inline void SkipComma(std::string_view cmd, size_t& pos) noexcept {
+        if (pos < cmd.size() && cmd[pos] == ',') {
+            pos++;
+        }
+    }
+
     static inline int ParseIntParam(std::string_view cmd, size_t& pos) noexcept {
         int value = -1;
         TryParseIntParam(cmd, pos, value);

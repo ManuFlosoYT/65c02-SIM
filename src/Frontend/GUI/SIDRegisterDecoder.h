@@ -15,12 +15,6 @@ class SID;
 
 namespace GUI {
 
-inline constexpr std::array<ImU32, 3> kSidVoiceColors = {
-    IM_COL32(79, 195, 247, 240),
-    IM_COL32(255, 183, 77, 240),
-    IM_COL32(240, 98, 146, 240),
-};
-
 struct SIDFilterState {
     uint16_t fc = 0;
     uint8_t resonance = 0;
@@ -48,9 +42,7 @@ struct SpectrumBarStyle {
 [[nodiscard]] SIDFilterState DecodeSIDFilterState(uint8_t reg15, uint8_t reg16, uint8_t reg17, uint8_t reg18) noexcept;
 [[nodiscard]] SIDFilterState DecodeSIDFilterState(const Hardware::SID& sid);
 [[nodiscard]] std::string GetSIDWaveformText(uint8_t control);
-[[nodiscard]] std::string FormatMidiNoteName(int midiNote, bool padNaturalWithDash = false);
 
-void DrawSIDColoredText(const ImVec4& color, std::string_view text);
 bool DrawSIDStatusPill(const char* label, bool active, bool interactive = true, float padX = 6.0F);
 void DrawSIDMuteSoloButtons(Hardware::SID& sid, int voiceIndex);
 void DrawSIDSpectrumBars(const std::array<float, SIDAudioAnalyzer::NUM_BANDS>& spectrum,

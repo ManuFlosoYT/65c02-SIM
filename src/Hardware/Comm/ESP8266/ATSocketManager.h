@@ -45,10 +45,8 @@ public:
     void StartServer(int port);
     void StopServer();
 
-    [[nodiscard]] int FindFreeLinkId() const;
     [[nodiscard]] bool IsAnyConnectionActive() const;
     [[nodiscard]] bool IsConnectionActive(int linkId) const;
-    [[nodiscard]] const ATConnection& GetConnection(int linkId) const;
     [[nodiscard]] bool GetConnectionStatus(int linkId, std::string& outProtocol, std::string& outHost,
                                            int& outPort) const;
 
@@ -57,6 +55,11 @@ public:
 private:
     asio::io_context& EnsureIoContext();
     static void CancelAndCloseConnection(ATConnection& conn);
+    static void StopAndCloseConnection(ATConnection& conn);
+    void SendConnectResponse(int linkId);
+    void WaitForRxBuffer(const ATConnection& conn) const;
+    template <typename SocketT>
+    bool HandleRxError(int linkId, ATConnection& conn, SocketT* waitSocket);
 
     void RxLoopTCP(int linkId);
     void RxLoopUDP(int linkId);

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include "Frontend/FrontendConstants.h"
 #include "Hardware/Core/Logger.h"
 
 #include "Hardware/Audio/NSFRunner.h"
@@ -18,15 +19,15 @@ std::string ResolveHeadlessRomPath(const Args& args) {
         return args.romPath;
     }
 
-    static constexpr const char* fallbackCandidates[] = {
-        "output/rom/room.bin",
+    static constexpr std::array<std::string_view, 3> fallbackCandidates = {
+        kFallbackRomPath,
         "./output/rom/room.bin",
         "room.bin"
     };
 
-    for (const char* candidate : fallbackCandidates) {
+    for (std::string_view candidate : fallbackCandidates) {
         if (std::filesystem::exists(candidate)) {
-            return candidate;
+            return std::string(candidate);
         }
     }
 
@@ -81,7 +82,8 @@ int HeadlessRunner::RunEmulation(const Args& args, int sidSampleRate) {
 
     std::string romPath = ResolveHeadlessRomPath(args);
     if (romPath.empty()) {
-        Core::Logger::Error("Headless: No ROM provided and fallback ROM not found.\nTried: output/rom/room.bin, ./output/rom/room.bin, room.bin");
+        Core::Logger::Error("Headless: No ROM provided and fallback ROM not found.\nTried: {}, ./output/rom/room.bin, room.bin",
+                            kFallbackRomPath);
         return -1;
     }
     if (args.romPath.empty()) {

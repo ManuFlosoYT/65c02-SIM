@@ -8,24 +8,6 @@
 
 namespace Hardware {
 
-std::shared_ptr<FlameGraphNode> FlameGraphNode::FindOrAddChild(uint16_t childAddr, std::string_view childName,
-                                                               bool interrupt) {
-    for (const auto& child : children) {
-        if (child && child->address == childAddr && child->isInterrupt == interrupt) {
-            if (!childName.empty() && (child->name.empty() || (child->name[0] == '$' && childName[0] != '$'))) {
-                child->name.assign(childName);
-            }
-            return child;
-        }
-    }
-    auto newChild = std::make_shared<FlameGraphNode>();
-    newChild->address = childAddr;
-    newChild->name.assign(childName);
-    newChild->isInterrupt = interrupt;
-    children.push_back(newChild);
-    return newChild;
-}
-
 FlameGraphNode* SubroutineProfiler::FindOrCreateChild(FlameGraphNode* parent, uint16_t childAddr, bool interrupt,
                                                       std::string_view explicitName) {
     for (const auto& child : parent->children) {
@@ -87,30 +69,31 @@ void SubroutineProfiler::SetSymbolTable(const Control::SymbolTable* symTable) {
             if (!node || depth > MAX_CALL_STACK_DEPTH) {
                 return;
             }
-            if (node->address != 0 && (node->name.empty() || node->name[0] == '$')) {
-                std::string resolved = ResolveName(node->address);
-                if (!resolved.empty() && resolved[0] != '$') {
-                    node->name = std::move(resolved);
-                }
-            }
+            UpgradeSymbolNameIfNeeded(node->name, node->address);
             for (const auto& child : node->children) {
                 self(self, child, depth + 1);
             }
         };
         updateNames(updateNames, root);
         for (auto& alert : pageCrossTracker.GetAlerts()) {
-            if (alert.subroutineAddr != 0 && (alert.subroutineName.empty() || alert.subroutineName[0] == '$')) {
-                std::string resolved = ResolveName(alert.subroutineAddr);
-                if (!resolved.empty() && resolved[0] != '$') {
-                    alert.subroutineName = std::move(resolved);
-                }
-            }
+            UpgradeSymbolNameIfNeeded(alert.subroutineName, alert.subroutineAddr);
         }
     }
     dataVersion.fetch_add(1, std::memory_order_release);
 }
 
-void SubroutineProfiler::OnJSR(uint16_t targetAddr, uint16_t returnAddr, uint64_t currentCycle) {
+void SubroutineProfiler::UpgradeSymbolNameIfNeeded(std::string& name, uint16_t addr) const {
+    if (addr == 0 || (!name.empty() && name[0] != '$')) {
+        return;
+    }
+    std::string resolved = ResolveName(addr);
+    if (!resolved.empty() && resolved[0] != '$') {
+        name = std::move(resolved);
+    }
+}
+
+void SubroutineProfiler::PushFrame(uint16_t addr, uint16_t returnAddr, uint64_t currentCycle, bool interrupt,
+                                   std::string_view explicitName) {
     if (!enabled.load(std::memory_order_relaxed)) {
         return;
     }
@@ -123,78 +106,45 @@ void SubroutineProfiler::OnJSR(uint16_t targetAddr, uint16_t returnAddr, uint64_
     }
 
     FlameGraphNode* parent = callStackDepth == 0 ? root.get() : callStack[callStackDepth - 1].node;
-    FlameGraphNode* node = FindOrCreateChild(parent, targetAddr, false);
+    FlameGraphNode* node = FindOrCreateChild(parent, addr, interrupt, explicitName);
     node->callCount++;
-    callStack[callStackDepth++] = {node, currentCycle, 0, returnAddr, false};
+    callStack[callStackDepth++] = {node, currentCycle, 0, returnAddr, interrupt};
     dataVersion.fetch_add(1, std::memory_order_release);
+}
+
+void SubroutineProfiler::PopFrameEvent(uint64_t currentCycle) {
+    if (!enabled.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(profilerMutex);
+    lastCycle = std::max(lastCycle, currentCycle);
+    const size_t overflow = overflowDepth.load(std::memory_order_relaxed);
+    if (overflow > 0) {
+        overflowDepth.store(overflow - 1, std::memory_order_relaxed);
+        return;
+    }
+    PopFrame(currentCycle);
+    dataVersion.fetch_add(1, std::memory_order_release);
+}
+
+void SubroutineProfiler::OnJSR(uint16_t targetAddr, uint16_t returnAddr, uint64_t currentCycle) {
+    PushFrame(targetAddr, returnAddr, currentCycle, false);
 }
 
 void SubroutineProfiler::OnRTS(uint64_t currentCycle) {
-    if (!enabled.load(std::memory_order_relaxed)) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(profilerMutex);
-    lastCycle = std::max(lastCycle, currentCycle);
-    const size_t overflow = overflowDepth.load(std::memory_order_relaxed);
-    if (overflow > 0) {
-        overflowDepth.store(overflow - 1, std::memory_order_relaxed);
-        return;
-    }
-    PopFrame(currentCycle);
-    dataVersion.fetch_add(1, std::memory_order_release);
+    PopFrameEvent(currentCycle);
 }
 
 void SubroutineProfiler::OnBRK(uint16_t vectorAddr, uint16_t pc, uint64_t currentCycle) {
-    if (!enabled.load(std::memory_order_relaxed)) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(profilerMutex);
-    lastCycle = std::max(lastCycle, currentCycle);
-
-    if (callStackDepth >= MAX_CALL_STACK_DEPTH) {
-        overflowDepth.store(overflowDepth.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-        return;
-    }
-
-    FlameGraphNode* parent = callStackDepth == 0 ? root.get() : callStack[callStackDepth - 1].node;
-    FlameGraphNode* node = FindOrCreateChild(parent, vectorAddr, true);
-    node->callCount++;
-    callStack[callStackDepth++] = {node, currentCycle, 0, pc, true};
-    dataVersion.fetch_add(1, std::memory_order_release);
+    PushFrame(vectorAddr, pc, currentCycle, true);
 }
 
 void SubroutineProfiler::OnRTI(uint64_t currentCycle) {
-    if (!enabled.load(std::memory_order_relaxed)) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(profilerMutex);
-    lastCycle = std::max(lastCycle, currentCycle);
-    const size_t overflow = overflowDepth.load(std::memory_order_relaxed);
-    if (overflow > 0) {
-        overflowDepth.store(overflow - 1, std::memory_order_relaxed);
-        return;
-    }
-    PopFrame(currentCycle);
-    dataVersion.fetch_add(1, std::memory_order_release);
+    PopFrameEvent(currentCycle);
 }
 
 void SubroutineProfiler::OnInterrupt(uint16_t vectorAddr, uint64_t currentCycle, std::string_view name) {
-    if (!enabled.load(std::memory_order_relaxed)) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(profilerMutex);
-    lastCycle = std::max(lastCycle, currentCycle);
-
-    if (callStackDepth >= MAX_CALL_STACK_DEPTH) {
-        overflowDepth.store(overflowDepth.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-        return;
-    }
-
-    FlameGraphNode* parent = callStackDepth == 0 ? root.get() : callStack[callStackDepth - 1].node;
-    FlameGraphNode* node = FindOrCreateChild(parent, vectorAddr, true, name);
-    node->callCount++;
-    callStack[callStackDepth++] = {node, currentCycle, 0, 0, true};
-    dataVersion.fetch_add(1, std::memory_order_release);
+    PushFrame(vectorAddr, 0, currentCycle, true, name);
 }
 
 void SubroutineProfiler::OnPageCross(uint16_t pc, uint16_t baseAddr, uint16_t effectiveAddr) {
@@ -253,11 +203,8 @@ SubroutineProfiler::Snapshot SubroutineProfiler::GetSnapshot() const {
         auto dst = std::make_shared<FlameGraphNode>();
         dst->address = src->address;
         dst->name = src->name;
-        if (dst->address != 0 && (dst->name.empty() || dst->name[0] == '$') && symbolTable != nullptr) {
-            std::string resolved = ResolveName(dst->address);
-            if (!resolved.empty() && resolved[0] != '$') {
-                dst->name = std::move(resolved);
-            }
+        if (symbolTable != nullptr) {
+            UpgradeSymbolNameIfNeeded(dst->name, dst->address);
         }
         dst->totalCycles = src->totalCycles;
         dst->selfCycles = src->selfCycles;
@@ -309,12 +256,7 @@ SubroutineProfiler::Snapshot SubroutineProfiler::GetSnapshot() const {
     snapshot.pageCrossAlerts = pageCrossTracker.GetAlerts();
     if (symbolTable != nullptr) {
         for (auto& alert : snapshot.pageCrossAlerts) {
-            if (alert.subroutineAddr != 0 && (alert.subroutineName.empty() || alert.subroutineName[0] == '$')) {
-                std::string resolved = ResolveName(alert.subroutineAddr);
-                if (!resolved.empty() && resolved[0] != '$') {
-                    alert.subroutineName = std::move(resolved);
-                }
-            }
+            UpgradeSymbolNameIfNeeded(alert.subroutineName, alert.subroutineAddr);
         }
     }
     return snapshot;

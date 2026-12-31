@@ -11,6 +11,26 @@ namespace {
 constexpr std::array<uint8_t, 32> kLengthTable = {10, 254, 20,  2,  40, 4,  80, 6,  160, 8,  60, 10, 14, 12, 26, 14,
                                                   12, 16,  24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30};
 
+template <typename ChannelState>
+void ReloadEnvelope(ChannelState& ch) noexcept {
+    ch.envDecayLevel = 15U;
+    ch.envDivider = ch.volumeOrPeriod;
+}
+
+template <typename ChannelState>
+void ClockEnvelope(ChannelState& ch) noexcept {
+    if (ch.envDivider == 0U) {
+        ch.envDivider = ch.volumeOrPeriod;
+        if (ch.envDecayLevel > 0U) {
+            --ch.envDecayLevel;
+        } else if (ch.lengthHalt) {
+            ch.envDecayLevel = 15U;
+        }
+    } else {
+        --ch.envDivider;
+    }
+}
+
 }  // namespace
 
 void SimulatedNESAPU::Reset() {
@@ -80,9 +100,7 @@ void SimulatedNESAPU::WriteRegister(uint16_t addr, uint8_t val) {
             if (p.enabled) {
                 p.lengthCounter = kLengthTable[(val >> 3U) & 0x1FU];
             }
-            p.envDecayLevel = 15U;
-            p.envDivider = p.volumeOrPeriod;
-            p.envStart = false;
+            ReloadEnvelope(p);
             p.wroteHighByte = true;
             break;
         }
@@ -119,9 +137,7 @@ void SimulatedNESAPU::WriteRegister(uint16_t addr, uint8_t val) {
             if (noise_.enabled) {
                 noise_.lengthCounter = kLengthTable[(val >> 3U) & 0x1FU];
             }
-            noise_.envDecayLevel = 15U;
-            noise_.envDivider = noise_.volumeOrPeriod;
-            noise_.envStart = false;
+            ReloadEnvelope(noise_);
             noise_.wroteHighByte = true;
             break;
         case 0x4015U:
@@ -207,36 +223,10 @@ std::array<NSFChannelFrameState, 4> SimulatedNESAPU::EvaluateFrameState(
 void SimulatedNESAPU::StepFrameSequencer() {
     for (int subStep = 0; subStep < 4; ++subStep) {
         for (auto& p : pulse_) {
-            if (p.envStart) {
-                p.envStart = false;
-                p.envDecayLevel = 15U;
-                p.envDivider = p.volumeOrPeriod;
-            } else if (p.envDivider == 0U) {
-                p.envDivider = p.volumeOrPeriod;
-                if (p.envDecayLevel > 0U) {
-                    --p.envDecayLevel;
-                } else if (p.lengthHalt) {
-                    p.envDecayLevel = 15U;
-                }
-            } else {
-                --p.envDivider;
-            }
+            ClockEnvelope(p);
         }
 
-        if (noise_.envStart) {
-            noise_.envStart = false;
-            noise_.envDecayLevel = 15U;
-            noise_.envDivider = noise_.volumeOrPeriod;
-        } else if (noise_.envDivider == 0U) {
-            noise_.envDivider = noise_.volumeOrPeriod;
-            if (noise_.envDecayLevel > 0U) {
-                --noise_.envDecayLevel;
-            } else if (noise_.lengthHalt) {
-                noise_.envDecayLevel = 15U;
-            }
-        } else {
-            --noise_.envDivider;
-        }
+        ClockEnvelope(noise_);
 
         if (triangle_.linearReload) {
             triangle_.linearCounter = triangle_.linearReloadValue;

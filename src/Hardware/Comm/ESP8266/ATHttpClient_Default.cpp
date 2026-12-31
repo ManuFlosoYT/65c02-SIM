@@ -11,6 +11,24 @@
 
 namespace Hardware {
 
+namespace {
+
+void ConfigureHttpClient(httplib::Client& cli) {
+    cli.set_follow_location(true);
+    cli.set_connection_timeout(std::chrono::seconds(5));
+    cli.set_read_timeout(std::chrono::seconds(10));
+}
+
+std::string ExtractContentType(const httplib::Headers& headers) {
+    auto it = headers.find("Content-Type");
+    if (it != headers.end()) {
+        return it->second;
+    }
+    return "application/x-www-form-urlencoded";
+}
+
+}  // namespace
+
 ATHttpClient::ATHttpClient(IESPModemSink& espRef) : esp(espRef) {}
 
 ATHttpClient::~ATHttpClient() {
@@ -124,28 +142,16 @@ void ATHttpClient::PerformHttpsRequest(int linkId, std::string host, int port, s
     try {
         std::string base = "https://" + host + ":" + std::to_string(port);
         httplib::Client cli(base);
-        cli.set_follow_location(true);
-        cli.set_connection_timeout(std::chrono::seconds(5));
-        cli.set_read_timeout(std::chrono::seconds(10));
+        ConfigureHttpClient(cli);
         if (headers.find("User-Agent") == headers.end()) {
             headers.emplace("User-Agent", "65C02-SIM/ESP8266");
         }
 
         httplib::Result res;
         if (method == "POST") {
-            std::string ctype = "application/x-www-form-urlencoded";
-            auto it = headers.find("Content-Type");
-            if (it != headers.end()) {
-                ctype = it->second;
-            }
-            res = cli.Post(path, headers, body, ctype);
+            res = cli.Post(path, headers, body, ExtractContentType(headers));
         } else if (method == "PUT") {
-            std::string ctype = "application/x-www-form-urlencoded";
-            auto it = headers.find("Content-Type");
-            if (it != headers.end()) {
-                ctype = it->second;
-            }
-            res = cli.Put(path, headers, body, ctype);
+            res = cli.Put(path, headers, body, ExtractContentType(headers));
         } else if (method == "DELETE") {
             res = cli.Delete(path, headers);
         } else if (method == "HEAD") {
@@ -264,9 +270,7 @@ void ATHttpClient::PerformHttpClientRequest(int opt, int contentType, std::strin
     try {
         std::string base = reqScheme + "://" + reqHost + ":" + std::to_string(reqPort);
         httplib::Client cli(base);
-        cli.set_follow_location(true);
-        cli.set_connection_timeout(std::chrono::seconds(5));
-        cli.set_read_timeout(std::chrono::seconds(10));
+        ConfigureHttpClient(cli);
 
         httplib::Headers headers = {{"User-Agent", "65C02-SIM/ESP8266"}};
         std::string ctype = "application/x-www-form-urlencoded";

@@ -6,6 +6,7 @@
 #include <format>
 #include <string_view>
 
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/Core/TerminalBuffer.h"
 
 namespace Console {
@@ -48,43 +49,18 @@ static bool ParseColor(std::string_view str, uint32_t& outColor) {
     } else if (str.starts_with("rgb:")) {
         str.remove_prefix(4);
     }
-    if (str.length() == 6) {
-        auto fromHex = [](char c) -> int {
-            if (c >= '0' && c <= '9') {
-                return c - '0';
-            }
-            if (c >= 'a' && c <= 'f') {
-                return c - 'a' + 10;
-            }
-            if (c >= 'A' && c <= 'F') {
-                return c - 'A' + 10;
-            }
-            return -1;
-        };
-        int r1 = fromHex(str[0]);
-        int r2 = fromHex(str[1]);
-        int g1 = fromHex(str[2]);
-        int g2 = fromHex(str[3]);
-        int b1 = fromHex(str[4]);
-        int b2 = fromHex(str[5]);
-        if (r1 >= 0 && r2 >= 0 && g1 >= 0 && g2 >= 0 && b1 >= 0 && b2 >= 0) {
-            auto r = static_cast<uint32_t>((r1 << 4) | r2);
-            auto g = static_cast<uint32_t>((g1 << 4) | g2);
-            auto b = static_cast<uint32_t>((b1 << 4) | b2);
-            outColor = 0xFF000000 | (b << 16) | (g << 8) | r;
+    if (str.length() == 6 && std::ranges::all_of(str, Hardware::ByteUtils::IsHexDigit)) {
+        if (const auto rgb = Hardware::ByteUtils::ParseHex<uint32_t>(str, true)) {
+            const uint32_t r = (*rgb >> 16U) & 0xFFU;
+            const uint32_t g = (*rgb >> 8U) & 0xFFU;
+            const uint32_t b = *rgb & 0xFFU;
+            outColor = 0xFF000000U | (b << 16U) | (g << 8U) | r;
             return true;
         }
     }
-    bool allDigits = !str.empty() && std::all_of(str.begin(), str.end(), ::isdigit);
-    if (allDigits) {
-        int idx = 0;
-        for (char c : str) {
-            idx = idx * 10 + (c - '0');
-            if (idx > 255) {
-                return false;
-            }
-        }
-        outColor = GetColor256(idx);
+    if (const auto idx = Hardware::ByteUtils::ParseInteger<int>(str, false, true);
+        idx.has_value() && *idx >= 0 && *idx <= 255) {
+        outColor = GetColor256(*idx);
         return true;
     }
     return false;

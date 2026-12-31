@@ -8,6 +8,8 @@
 
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
+#include "Frontend/GUI/Style/Style.h"
 #include "Hardware/Core/BreakpointManager.h"
 
 namespace GUI {
@@ -104,7 +106,7 @@ void DrawBreakpointList(Hardware::BreakpointManager& manager, const std::vector<
             ImGui::Text("%llu", static_cast<unsigned long long>(entry.hitCount));
 
             ImGui::TableNextColumn();
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.3F, 0.3F, 1.0F));
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::Error);
             if (ImGui::SmallButton("X##del")) {
                 removeId = entry.id;
             }
@@ -126,11 +128,6 @@ void BreakpointPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
     lastManager_ = nullptr;
     lastVersion_ = UINT64_MAX;
     bpSnapshot_.clear();
-}
-
-void BreakpointPanel::Reset() {
-    OnBackendChanged(nullptr);
-    form_ = FormState{};
 }
 
 Hardware::BreakCondition BreakpointPanel::BuildConditionFromForm() const {
@@ -232,9 +229,7 @@ void BreakpointPanel::DrawConditionForm(float scale) {
                 form_.exprError.clear();
             }
             if (!form_.exprError.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.4F, 0.4F, 1.0F));
-                ImGui::TextUnformatted(form_.exprError.c_str());
-                ImGui::PopStyleColor();
+                DrawColoredText(Theme::ErrorSoft, form_.exprError);
             }
             ImGui::PushItemWidth(100.0F * scale);
             break;
@@ -244,9 +239,7 @@ void BreakpointPanel::DrawConditionForm(float scale) {
 }
 
 void BreakpointPanel::DrawHelperSection(float scale) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
-    ImGui::TextUnformatted("Quick Breakpoints");
-    ImGui::PopStyleColor();
+    DrawColoredText(Theme::SectionHeader, "Quick Breakpoints");
 
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0F * scale, 3.0F * scale));
 
@@ -318,9 +311,7 @@ void BreakpointPanel::Draw(DebuggerContext& ctx) {
         }
     }
 
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
-    ImGui::TextUnformatted("Breakpoints");
-    ImGui::PopStyleColor();
+    DrawColoredText(Theme::SectionHeader, "Breakpoints");
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     const std::string activeText = "(" + std::to_string(activeCount) + " active)";
@@ -345,9 +336,7 @@ void BreakpointPanel::Draw(DebuggerContext& ctx) {
 
     ImGui::Spacing();
 
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7F, 0.7F, 1.0F, 1.0F));
-    ImGui::TextUnformatted("New Breakpoint");
-    ImGui::PopStyleColor();
+    DrawColoredText(Theme::SectionHeader, "New Breakpoint");
 
     DrawConditionForm(ctx.uiScale);
 

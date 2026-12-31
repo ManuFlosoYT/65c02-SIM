@@ -10,11 +10,14 @@
 #include "Frontend/Control/StorageScriptController.h"
 #include "Frontend/Control/UIModalState.h"
 #include "Frontend/GUI/BackendErrorPopup.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/SDKBrowserPopup.h"
 #include "Frontend/GUI/SDKUpdatePopup.h"
+#include "Frontend/GUI/Style/Style.h"
 #include "Frontend/GUI/UpdatePopup.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Hardware/Core/Emulator/SavestateManager.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI::PopupManager {
 
@@ -44,9 +47,7 @@ void DrawROMAndStatePopups(const Backend::IEmulatorBackend* backend, Control::Po
         const auto result =
             backend != nullptr ? backend->GetLastLoadResult() : Core::SavestateLoadResult::GenericError;
         if (result == Core::SavestateLoadResult::VersionMismatch || result == Core::SavestateLoadResult::HashMismatch) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 1.0F, 0.0F, 1.0F));
-            ImGui::TextUnformatted("Warning: Savestate compatibility issue");
-            ImGui::PopStyleColor();
+            DrawColoredText(Theme::Warning, "Warning: Savestate compatibility issue");
             if (result == Core::SavestateLoadResult::VersionMismatch) {
                 ImGui::TextUnformatted("Version mismatch detected:");
                 ImGui::Bullet();
@@ -63,9 +64,7 @@ void DrawROMAndStatePopups(const Backend::IEmulatorBackend* backend, Control::Po
                 "The state was loaded, but some things might not work "
                 "correctly.");
         } else if (result == Core::SavestateLoadResult::StructuralError) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.0F, 0.0F, 1.0F));
-            ImGui::TextUnformatted("Error: Failed to load state");
-            ImGui::PopStyleColor();
+            DrawColoredText(Theme::Error, "Error: Failed to load state");
             ImGui::TextUnformatted("The data is structurally incompatible or corrupted.");
         } else {
             ImGui::TextUnformatted("An unknown error occurred while loading the state.");
@@ -106,12 +105,16 @@ void DrawSDCardPopups(Control::PopupState& popups, Control::StorageScriptControl
 
     OpenModalIfIdle("SD Folder Deletion Warning", popups.sdCardMountSentinelWarning);
     DrawCenteredModal("SD Folder Deletion Warning", kAutoResizeModalFlags, [&popups, &storage]() {
-        ImGui::TextUnformatted("The sentinel file '.65C02_SIM_mount' was not found in:");
+        const std::string sentinelLine =
+            std::format("The sentinel file '{}' was not found in:", Hardware::kSdMountSentinel);
+        const std::string createBtnLabel =
+            std::format("Create {} & Allow Deletion", Hardware::kSdMountSentinel);
+        ImGui::TextUnformatted(sentinelLine.c_str());
         ImGui::TextUnformatted(popups.sdCardPendingMountFolder.c_str());
         ImGui::Spacing();
         ImGui::TextUnformatted("Without this file, file deletions on the host will be restricted to prevent accidental data loss.");
         ImGui::Spacing();
-        if (ImGui::Button("Create .65C02_SIM_mount & Allow Deletion")) {
+        if (ImGui::Button(createBtnLabel.c_str())) {
             storage.ConfirmMountFolder(true);
             ImGui::CloseCurrentPopup();
         }
@@ -192,7 +195,7 @@ void DrawBackendFrozenPopup(Control::PopupState& popups,
     }
 
     DrawCenteredModal(popupId, kAutoResizeModalFlags, [&popups, &romCartridge, uiScale]() {
-        ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "The emulator backend has frozen.");
+        DrawColoredText(Theme::Error, "The emulator backend has frozen.");
         ImGui::Spacing();
         ImGui::TextUnformatted("The emulator should be running, but no cycles have been emitted for 5 seconds.");
         ImGui::TextUnformatted("Do you want to restart the backend?");

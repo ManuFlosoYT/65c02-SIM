@@ -1,8 +1,8 @@
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/MIDI/PianoRollController.h"
 #include "Frontend/GUI/MIDI/MIDIProjectSession.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <format>
@@ -94,13 +94,7 @@ double PianoRollController::FloorSnapBeatValue(double beat, double snapBeats) {
 }
 
 std::string PianoRollController::PitchToNoteName(int pitch) {
-    static constexpr std::array<const char*, 12> NOTE_NAMES = {
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
-    };
-    const int clamped = std::clamp(pitch, 0, 127);
-    const int octave = (clamped / 12) - 1;
-    const auto noteIdx = static_cast<std::size_t>(clamped % 12);
-    return std::format("{}{}", NOTE_NAMES.at(noteIdx), octave);
+    return FormatMidiNoteName(std::clamp(pitch, Constants::kMinPitch, Constants::kMaxPitch), false);
 }
 
 bool PianoRollController::IsBlackKey(int pitch) noexcept {

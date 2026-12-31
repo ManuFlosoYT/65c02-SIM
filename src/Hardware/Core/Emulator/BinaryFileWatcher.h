@@ -20,12 +20,7 @@ class BinaryFileWatcher {
     void SetLastBinModificationTime(std::filesystem::file_time_type t) noexcept {
         lastBinModificationTime.store(static_cast<int64_t>(t.time_since_epoch().count()), std::memory_order_relaxed);
     }
-    [[nodiscard]] std::filesystem::file_time_type GetLastBinModificationTime() const noexcept {
-        return std::filesystem::file_time_type{std::filesystem::file_time_type::duration{
-            static_cast<std::filesystem::file_time_type::rep>(lastBinModificationTime.load(std::memory_order_relaxed))}};
-    }
 
-    [[nodiscard]] bool PollModified(std::string_view binPath, TimePoint& watchCheck) noexcept;
     [[nodiscard]] bool PollModified(std::string_view binPath, TimePoint& watchCheck, TimePoint now) noexcept;
 
    private:

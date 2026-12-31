@@ -63,7 +63,6 @@ public:
     static Logger& Instance();
 
     void SetLevel(LogLevel level) noexcept;
-    [[nodiscard]] LogLevel GetLevel() const noexcept;
 
     void SetMode(LogMode mode);
     [[nodiscard]] LogMode GetMode() const noexcept;

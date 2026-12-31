@@ -38,6 +38,8 @@ endif()
 
 if(EMSCRIPTEN)
     list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*/Frontend/Compiler/.*\\.cpp$")
+    list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*/Frontend/Control/SDKCatalogScanner\\.cpp$")
+    list(FILTER FRONTEND_SOURCES EXCLUDE REGEX ".*/Frontend/Version\\.cpp$")
 endif()
 
 if(WIN32)
@@ -149,19 +151,17 @@ if(EMSCRIPTEN)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/PlatformBootstrap_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLLoader_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GL/GLShaderDialect_Wasm.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GLPboFrameGrabber_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GUI/MIDI/MIDICompilerPipeline_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GUI/Video/VideoReadback_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/MediaExporter_Wasm.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/UpdateChecker_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/BrowserFileBridge_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/SharedUrlLoader_Wasm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/WebExports_Wasm.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/FFmpegEncoder_Stub.cpp"
     )
 else()
     target_sources(SIM_65C02 PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/ConfigWatcher_Default.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/ReleaseDownloader_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKInstaller_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/SDKDownloader_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/Control/AppUpdater_Default.cpp"
@@ -177,8 +177,6 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/GUI/Video/VideoReadback_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/MediaExporter_Default.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/UpdateChecker_Default.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/BrowserFileBridge_Default.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Frontend/web/SharedUrlLoader_Default.cpp"
     )
     if(WIN32)
         target_sources(SIM_65C02 PRIVATE

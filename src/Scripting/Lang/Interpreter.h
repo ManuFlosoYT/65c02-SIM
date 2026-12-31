@@ -9,9 +9,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
-#include <span>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -28,15 +26,7 @@ public:
         builtins_.define(std::move(name), std::move(func));
     }
 
-    template <typename F>
-        requires (!std::is_invocable_r_v<Value, F&, std::span<const Value>> &&
-                  std::is_invocable_r_v<Value, F&, const std::vector<Value>&>)
-    void defineBuiltin(std::string name, F func) {
-        builtins_.define(std::move(name), std::move(func));
-    }
-
     [[nodiscard]] BuiltinRegistry& builtinRegistry() noexcept { return builtins_; }
-    [[nodiscard]] const BuiltinRegistry& builtinRegistry() const noexcept { return builtins_; }
 
     void setPrintHandler(std::function<void(const std::string&)> handler) {
         printHandler_ = std::move(handler);
@@ -53,14 +43,8 @@ public:
     }
 
     [[nodiscard]] Context& hostContext() noexcept { return hostContext_; }
-    [[nodiscard]] const Context& hostContext() const noexcept { return hostContext_; }
-
-    [[nodiscard]] static bool isTruthy(const Value& value) { return Lang::isTruthy(value); }
-    [[nodiscard]] static bool isEqual(const Value& a, const Value& b) { return Lang::isEqual(a, b); }
-    [[nodiscard]] static std::string stringify(const Value& value) { return Lang::stringify(value); }
 
 private:
-    [[nodiscard]] bool isAborted() const noexcept;
     void execute(Stmt* stmt);
 
     Value visitBinaryExpr(BinaryExpr* expr);

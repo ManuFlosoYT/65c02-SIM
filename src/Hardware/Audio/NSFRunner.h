@@ -47,8 +47,6 @@ public:
     static NSFRunResult RunFile(const std::string& nsfPath, const NSFRunConfig& config = {});
     static NSFRunResult RunFromMemory(std::span<const uint8_t> nsfData, const NSFRunConfig& config = {});
     static bool WriteTraceJson(const NSFRunResult& result, const std::string& outputPath);
-    static bool RunAndWriteTrace(const std::string& nsfPath, const std::string& outputPath,
-                                 const NSFRunConfig& config = {});
 };
 
 }  // namespace Hardware

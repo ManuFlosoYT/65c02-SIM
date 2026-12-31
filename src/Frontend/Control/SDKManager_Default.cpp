@@ -71,7 +71,6 @@ void AppendHeadersFromDirs(const std::array<std::filesystem::path, 6>& dirs,
 void PrepareSDKPrompt(SDKState& sdk, SDKPromptMode mode) {
     const auto meta = SDKDownloader::BuildReleaseMetadata(PROJECT_VERSION, SDK_ZIP_EXPECTED_SHA256);
     sdk.expectedFilename = meta.filename;
-    sdk.releaseTag = meta.tag;
     sdk.releasePageUrl = meta.releasePageUrl;
     sdk.downloadUrl = meta.downloadUrl;
     sdk.expectedSha256 = meta.expectedSha256;

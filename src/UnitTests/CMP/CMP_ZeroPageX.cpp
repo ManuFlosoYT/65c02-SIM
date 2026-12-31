@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "UnitTests/TestHelpers/CpuTestFixture.h"
 
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/CPU/Instructions/InstructionSet.h"
@@ -7,17 +8,7 @@
 
 using namespace Hardware;
 
-class CMP_ZeroPageX_Test : public ::testing::Test {
-protected:
-    void SetUp() override {
-        bus.RegisterDevice(0x0000, 0xFFFF, &ram);
-        cpu.Reset();
-    }
-
-    Bus bus;
-    RAM ram{0x10000};
-    CPU cpu;
-};
+using CMP_ZeroPageX_Test = TestHelpers::CpuTestFixture;
 
 TEST_F(CMP_ZeroPageX_Test, CMP_ZeroPageX) {
     cpu.A = 0x05;

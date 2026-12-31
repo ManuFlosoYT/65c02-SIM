@@ -271,16 +271,6 @@ void SymbolTable::MarkLoaded(bool isLoaded) {
     loaded = isLoaded;
 }
 
-const DbgSeg* SymbolTable::GetSegment(unsigned int segId) const {
-    auto iter = segs.find(segId);
-    return iter != segs.end() ? &iter->second : nullptr;
-}
-
-const DbgSpan* SymbolTable::GetSpan(unsigned int spanId) const {
-    auto iter = spans.find(spanId);
-    return iter != spans.end() ? &iter->second : nullptr;
-}
-
 bool SymbolTable::LoadFromFile(const std::string& path) {
     if (path.ends_with(".elf")) {
         return LoadFromELF(path);

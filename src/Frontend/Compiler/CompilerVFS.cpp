@@ -1,11 +1,10 @@
 #include "Frontend/Compiler/CompilerVFS.h"
 #include "Frontend/Compiler/ToolchainLocator.h"
 #include <miniz.h>
-#include <bit>
 #include <filesystem>
-#include <fstream>
 #include <span>
 #include <vector>
+#include "Hardware/Core/FileUtils.h"
 #include "Hardware/Core/Logger.h"
 #include "embedded_llvm_mos.h"
 
@@ -16,12 +15,7 @@ std::string CompilerVFS::compilerPath;
 bool CompilerVFS::initialized = false;
 
 static void WriteFile(const std::string& path, std::span<const uint8_t> data) {
-    fs::path tempPath(path);
-    fs::create_directories(tempPath.parent_path());
-    std::ofstream out(path, std::ios::binary);
-    if (out && !data.empty()) {
-        out.write(std::bit_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    }
+    (void)Hardware::FileUtils::WriteBinaryFile(path, data, true);
 }
 
 void CompilerVFS::Initialize() {
@@ -55,10 +49,6 @@ void CompilerVFS::Initialize() {
     }
 }
 
-void CompilerVFS::EnsureInitialized() {
-    Initialize();
-}
-
 void CompilerVFS::Cleanup() {
     if (!tempDir.empty()) {
         std::error_code errorCode;
@@ -70,11 +60,11 @@ void CompilerVFS::Cleanup() {
 }
 
 std::string CompilerVFS::GetTempDir() {
-    EnsureInitialized();
+    Initialize();
     return tempDir;
 }
 
 std::string CompilerVFS::GetCompilerExecutable() {
-    EnsureInitialized();
+    Initialize();
     return compilerPath;
 }

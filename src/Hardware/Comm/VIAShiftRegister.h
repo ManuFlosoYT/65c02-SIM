@@ -3,6 +3,8 @@
 #include <bit>
 #include <cstdint>
 
+#include "Hardware/Comm/VIAConstants.h"
+
 namespace Hardware {
 
 using Byte = uint8_t;
@@ -32,9 +34,6 @@ struct VIAShiftRegister {
         sr_cnt = 0;
     }
 
-    constexpr void Clock() noexcept {
-    }
-
     struct ShiftResult {
         bool cb1PulsePending = false;
         bool cb2Updated = false;
@@ -42,14 +41,34 @@ struct VIAShiftRegister {
         bool interruptTriggered = false;
     };
 
+    constexpr void ShiftBit(bool shiftOut, bool keepActive, bool cb2In, ShiftResult& res) noexcept {
+        if (shiftOut) {
+            sr_out_cb2 = (sr & 0x80U) != 0U;
+            res.cb2Updated = true;
+            res.cb2Out = sr_out_cb2;
+            sr = std::rotl(sr, 1);
+        } else {
+            sr = static_cast<Byte>((sr << 1U) | (cb2In ? 1U : 0U));
+        }
+
+        sr_cnt++;
+        if (sr_cnt == 8U) {
+            res.interruptTriggered = true;
+            if (!keepActive) {
+                sr_active = false;
+            }
+            sr_cnt = 0U;
+        }
+    }
+
     constexpr ShiftResult Clock(Byte acr, bool timer2_underflowed, bool cb2_in) noexcept {
         ShiftResult res;
         if (!sr_active) {
             return res;
         }
 
-        Byte sr_mode = (acr >> 2) & 0x07;
-        if (sr_mode == 0) {
+        const Byte sr_mode = static_cast<Byte>((acr >> VIAConstants::kAcrSrModeShift) & VIAConstants::kAcrSrModeMask);
+        if (sr_mode == 0U) {
             return res;
         }
 
@@ -76,23 +95,7 @@ struct VIAShiftRegister {
         }
 
         if (shift) {
-            if ((sr_mode & 0x04) != 0) {
-                sr_out_cb2 = (sr & 0x80) != 0;
-                res.cb2Updated = true;
-                res.cb2Out = sr_out_cb2;
-                sr = std::rotl(sr, 1);
-            } else {
-                sr = static_cast<Byte>((sr << 1) | (cb2_in ? 1 : 0));
-            }
-
-            sr_cnt++;
-            if (sr_cnt == 8) {
-                res.interruptTriggered = true;
-                if (sr_mode != 4) {
-                    sr_active = false;
-                }
-                sr_cnt = 0;
-            }
+            ShiftBit((sr_mode & 0x04U) != 0U, sr_mode == 4U, cb2_in, res);
         }
         return res;
     }
@@ -103,23 +106,9 @@ struct VIAShiftRegister {
             return res;
         }
 
-        Byte sr_mode = (acr >> 2) & 0x07;
-        if (sr_mode == 3 || sr_mode == 7) {
-            if (sr_mode == 7) {
-                sr_out_cb2 = (sr & 0x80) != 0;
-                res.cb2Updated = true;
-                res.cb2Out = sr_out_cb2;
-                sr = std::rotl(sr, 1);
-            } else {
-                sr = static_cast<Byte>((sr << 1) | (cb2_in ? 1 : 0));
-            }
-
-            sr_cnt++;
-            if (sr_cnt == 8) {
-                res.interruptTriggered = true;
-                sr_active = false;
-                sr_cnt = 0;
-            }
+        const Byte sr_mode = static_cast<Byte>((acr >> VIAConstants::kAcrSrModeShift) & VIAConstants::kAcrSrModeMask);
+        if (sr_mode == 3U || sr_mode == 7U) {
+            ShiftBit(sr_mode == 7U, false, cb2_in, res);
         }
         return res;
     }

@@ -25,7 +25,6 @@ public:
     DebuggerHost& operator=(DebuggerHost&&) noexcept;
 
     void Draw(DebuggerContext& ctx);
-    void ResetAll();
     void NotifyBackendChanged(Backend::IEmulatorBackend* backend);
 
 private:

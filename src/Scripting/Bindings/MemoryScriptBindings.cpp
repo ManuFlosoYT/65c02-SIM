@@ -1,15 +1,13 @@
 #include "Scripting/Bindings/MemoryScriptBindings.h"
 
-#include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <ios>
 #include <span>
 #include <string>
 #include <variant>
 #include <vector>
 
 #include "Hardware/Core/Emulator/Emulator.h"
+#include "Hardware/Core/FileUtils.h"
 #include "Scripting/Bindings/BindingArgHelpers.h"
 #include "Scripting/Lang/BuiltinRegistry.h"
 #include "Scripting/Lang/Value.h"
@@ -107,24 +105,15 @@ void MemoryScriptBindings::Register(BuiltinRegistry& registry, Core::Emulator& e
             return false;
         }
 
-        std::ifstream file(*path, std::ios::binary | std::ios::ate);
-        if (!file) {
-            return false;
-        }
-        const std::streamoff sz = file.tellg();
-        if (sz < 0) {
-            return false;
-        }
-        file.seekg(0);
-        std::vector<char> buf(static_cast<std::size_t>(sz));
-        if (!buf.empty() && !file.read(buf.data(), sz)) {
+        std::vector<uint8_t> buf;
+        if (!FileUtils::ReadBinaryFile(*path, buf)) {
             return false;
         }
 
         emu.WaitUntilSafeToMutate();
         auto addr = static_cast<uint16_t>(*addrOpt);
-        for (const char c : buf) {
-            bus.WriteDirect(addr++, static_cast<uint8_t>(c));
+        for (const uint8_t b : buf) {
+            bus.WriteDirect(addr++, b);
         }
         return true;
     });

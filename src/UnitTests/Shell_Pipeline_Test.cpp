@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+#include "Hardware/Core/ByteUtils.h"
+
 namespace {
 
 constexpr size_t MAX_PIPELINE_STAGES = 4;
@@ -58,12 +60,7 @@ struct PipelineParseResult {
 };
 
 [[nodiscard]] constexpr std::string_view trim(std::string_view sv) noexcept {
-    const auto start = sv.find_first_not_of(" \t\r\n");
-    if (start == std::string_view::npos) {
-        return {};
-    }
-    const auto end = sv.find_last_not_of(" \t\r\n");
-    return sv.substr(start, end - start + 1);
+    return Hardware::ByteUtils::TrimAscii(sv);
 }
 
 struct TokenizeResult {

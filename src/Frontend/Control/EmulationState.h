@@ -4,11 +4,12 @@
 #include <string>
 #include <vector>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/SymbolTable.h"
 
 namespace Control {
 
-inline constexpr int kDefaultSidSampleRate = 48000;
+inline constexpr int kDefaultSidSampleRate = Hardware::SidConstants::kDefaultSampleRate;
 
 struct ROMState {
     std::string bin;
@@ -57,7 +58,7 @@ struct MediaExportConfig {
 };
 
 struct EmulationState {
-    int instructionsPerFrame = 1000000;
+    int instructionsPerFrame = Hardware::kDefaultCpuClockHz;
     bool gpuEnabled = false;
     bool espEnabled = false;
     bool sdEnabled = false;

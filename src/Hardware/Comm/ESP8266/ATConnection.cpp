@@ -43,16 +43,4 @@ void ATConnection::StopRxThread() {
     }
 }
 
-void ATConnection::Reset() {
-    StopRxThread();
-    std::lock_guard<std::recursive_mutex> lock(rxThreadMutex);
-    std::lock_guard<std::mutex> ioLock(ioMutex);
-    udpRemoteEndpoint = {};
-    udpMode = 0;
-    isHttps = false;
-    protocol.clear();
-    remoteHost.clear();
-    remotePort = 0;
-}
-
 }  // namespace Hardware

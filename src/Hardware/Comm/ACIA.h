@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Comm/ACIAFrameConfig.h"
 
@@ -18,8 +19,11 @@ constexpr Byte ACIA_STATUS_FE   = 0x02;
 constexpr Byte ACIA_STATUS_PE   = 0x01;
 
 constexpr Byte ACIA_CMD_ECHO    = 0x10;
+constexpr Byte ACIA_CMD_TX_IRQ_MASK = 0x0C;
+constexpr Byte ACIA_CMD_TX_IRQ_ENABLED = 0x04;
 constexpr Byte ACIA_CMD_RX_IRQ_DISABLE = 0x02;
 constexpr Byte ACIA_CMD_DTR     = 0x01;
+constexpr Byte ACIA_CMD_RESET_KEEP_MASK = 0xE0;
 
 class ACIA final : public IBusDevice {
    public:
@@ -47,7 +51,7 @@ class ACIA final : public IBusDevice {
     [[nodiscard]] inline Byte GetTxData() const noexcept { return txData; }
     [[nodiscard]] inline Byte GetRxData() const noexcept { return rxData; }
 
-    inline void Clock(int ips = 1000000) noexcept;
+    inline void Clock(int ips = kDefaultCpuClockHz) noexcept;
     inline void Clock(uint32_t cycles, int ips) noexcept;
     [[nodiscard]] inline uint32_t GetSafeSkipCycles() const noexcept;
     [[nodiscard]] inline bool IsIdle() const noexcept;
@@ -99,7 +103,7 @@ inline void ACIA::UpdateIRQ() noexcept {
     const unsigned rxIrq = static_cast<unsigned>((STATUS & ACIA_STATUS_RDRF) != 0) &
                            static_cast<unsigned>((CMD & ACIA_CMD_RX_IRQ_DISABLE) == 0);
     const unsigned txIrq = static_cast<unsigned>((STATUS & ACIA_STATUS_TDRE) != 0) &
-                           static_cast<unsigned>((CMD & 0x0C) == 0x04);
+                           static_cast<unsigned>((CMD & ACIA_CMD_TX_IRQ_MASK) == ACIA_CMD_TX_IRQ_ENABLED);
     const unsigned irq = rxIrq | txIrq | static_cast<unsigned>(dcdInterrupt) | static_cast<unsigned>(dsrInterrupt);
     STATUS = static_cast<Byte>((STATUS & ~ACIA_STATUS_IRQ) | (irq != 0U ? ACIA_STATUS_IRQ : 0U));
 }

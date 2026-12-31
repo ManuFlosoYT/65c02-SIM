@@ -35,7 +35,7 @@ GLPostProcessPass& GLPostProcessPass::operator=(GLPostProcessPass&& other) noexc
 
 GLuint GLPostProcessPass::CompileShader(const char* vertSrc, const char* fragSrc) {
     auto compile = [](GLenum type, const char* src) -> GLuint {
-        const std::string adaptedSource = Frontend::GL::AdaptShaderSource(src, type == GL_FRAGMENT_SHADER);
+        const std::string adaptedSource = Frontend::GL::AdaptShaderSource(src);
         const char* shaderSourcePtr = adaptedSource.c_str();
         GLuint shaderId = glCreateShader(type);
         glShaderSource(shaderId, 1, &shaderSourcePtr, nullptr);

@@ -2,6 +2,7 @@
 
 #include "Hardware/CPU/CPU.h"
 #include "Hardware/Core/Bus.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace Hardware::Instructions {
 
@@ -14,9 +15,9 @@ void BRK::Execute(CPU& cpu, Bus& bus) {
     cpu.PushByte<Debug>(processorStatus, bus);
     cpu.I = 1;
     cpu.D = 0;
-    Word vectorAddr = 0xFFFE;
+    Word vectorAddr = kVectorIRQ;
     if (cpu.HasPendingNMI()) {
-        vectorAddr = 0xFFFA;
+        vectorAddr = kVectorNMI;
         cpu.ClearPendingNMI();
     }
     cpu.PC = cpu.ReadWord<Debug>(vectorAddr, bus);

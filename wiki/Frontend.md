@@ -125,6 +125,9 @@ struct AppState {
 | [`IDEBuildService`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/IDEBuildService.h) | `IDEBuildService.h` | Compiles IDE C/Assembly buffers (`CompilerFrontend` with `CompilerTypes.h`), deploys ROMs or MicroDOS binaries via `RomCartridgeController`/`StorageScriptController`, and syncs ELF symbols. |
 | [`SymbolLoaderService`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/SymbolLoaderService.h) | `SymbolLoaderService.h` | Loads `.dbg`/`.elf` symbols from disk or memory into `ROMState` and synchronizes them with `SubroutineProfiler`. |
 | [`SharePayloadCodec`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/SharePayloadCodec.h) | `SharePayloadCodec.h` | Shared 4-byte LE size + zlib codec for cartridge URL sharing (`CartridgeExporter` & `SharedUrlLoader_Wasm`). |
+| [`ReleaseDownloader`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/ReleaseDownloader.h) | `ReleaseDownloader.h` / `_Default.cpp` | Shared async GitHub release downloader & SHA-256 verifier backing both `AppUpdater` and `SDKDownloader` with per-instance state and `ReleaseDownloadOptions`. |
+| [`RecordingClock`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/RecordingClock.h) | `RecordingClock.h` | Pause-aware 60 FPS PTS gating clock shared by `MediaExporter_Default` and `RecordingController`. |
+| [`FrontendConstants`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/FrontendConstants.h) | `FrontendConstants.h` | `constexpr` repository/binary/app-dir names, cartridge extension helper, window/recording/layout constants, log level names, and `FFmpegPolicy` shared by both FFmpeg backends. |
 | [`ROMState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) & [`EmulationState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/EmulationState.h) | `EmulationState.h` | Holds binary ROM payload/symbols, target IPS, peripheral flags, cycle accuracy, `MediaExportConfig`, and `kDefaultSidSampleRate`. |
 | [`CRTParams`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/CRTParams.h) | `CRTParams.h` | Unified shader parameters for 20 CRT effects, phosphor monitor type (`RGB`, `GreenP1`, `AmberP3`, `WhiteP4`), `SetAll(bool)`, gamma curve, and `operator==` comparison. |
 | [`PopupState`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Frontend/Control/UIModalState.h) | `UIModalState.h` | Modal dialog triggers, cartridge SD save alerts, and the 5-second backend freeze watchdog state (`backendFrozen`, `UpdateWatchdog`). |
@@ -139,7 +142,8 @@ Workspace rendering is dispatched from [`Frontend::DrawGUIWindows()`](https://gi
 Frontend/GUI/
 ├── ControlWindow.cpp          ← ControlPanel: master controls & RecordingController delegation
 ├── ConsoleWindow.cpp          ← ConsolePanel + ConsoleViewState: VT100 terminal & ACIA bridge
-├── RegistersWindow.cpp        ← RegistersPanel: narrow passive CPU register & flag inspector
+├── RegistersWindow.cpp        ← `DrawRegistersSection` helper (CPU register & flag inspector)
+├── ImGuiHelpers.h             ← Shared inline ImGui widgets/formatters (tooltips, colored text, copyable fields, M/S buttons, SID model combo, zero-alloc note/frequency formatting)
 ├── LCDWindow.cpp              ← LCDPanel: narrow passive HD44780 2x16 character display
 ├── SIDViewerWindow.cpp        ← SIDViewerPanel + SIDOscilloscopeTab / SIDSpectrumTab / SIDFilterTrackerTab / SIDRegisterDecoder
 ├── ScriptConsoleWindow.cpp    ← ScriptConsolePanel: narrow passive script console view

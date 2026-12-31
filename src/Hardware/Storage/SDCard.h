@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Storage/SDBlockStorage.h"
 
@@ -27,7 +28,6 @@ class SDCard final : public IBusDevice {
     bool MountFolder(const std::string& folderPath, bool allowDeletion = false);
     [[nodiscard]] bool IsFolderMount() const { return storage.IsFolderMount(); }
     [[nodiscard]] bool IsDeletionAllowed() const { return storage.IsDeletionAllowed(); }
-    void SetDeletionAllowed(bool allow) { storage.SetDeletionAllowed(allow); }
     bool SyncFromHost();
     bool SyncToHost();
     void FlushStorage() const { storage.FlushIfDirty(); }
@@ -42,13 +42,7 @@ class SDCard final : public IBusDevice {
                 return 0xFFU;
         }
     }
-    [[nodiscard]] Byte ReadDirect(Word address) override {
-        switch (address & 0x03U) {
-            case 0: return storage.IsMounted() ? 0x01U : 0x00U;
-            case 1: return last_miso;
-            default: return 0xFFU;
-        }
-    }
+    [[nodiscard]] Byte ReadDirect(Word address) override { return Read(address); }
     void Write(Word address, Byte data) override;
     [[nodiscard]] std::string GetName() const override { return "SD Card"; }
     [[nodiscard]] bool IsReadOnly() const override { return storage.IsReadOnly(); }
@@ -119,7 +113,7 @@ class SDCard final : public IBusDevice {
     uint16_t current_crc = 0;
     uint16_t received_crc = 0;
 
-    alignas(64) std::array<std::uint8_t, 512> data_buffer{};
+    alignas(64) std::array<std::uint8_t, kSectorSize> data_buffer{};
 
     SDBlockStorage storage;
     uint32_t rngState = 0x12345678U;
@@ -130,7 +124,7 @@ class SDCard final : public IBusDevice {
     uint32_t NextRandom() noexcept;
     bool CheckForStopCommand(uint8_t mosi);
     void ProcessCommand();
-    bool PrepareBlockTransfer(uint32_t arg, State nextState, bool isMultiblock, bool isWrite);
+    bool PrepareBlockTransfer(uint32_t arg, bool isMultiblock, bool isWrite);
     void HandleAcmd(uint8_t cmd, uint32_t arg);
     void HandleStandardCmd(uint8_t cmd, uint32_t arg);
     void HandleAcmd41(uint32_t arg);
@@ -150,7 +144,6 @@ class SDCard final : public IBusDevice {
     void QueueResponse1(uint8_t response1);
     void QueueResponse2(uint8_t response1, uint8_t response2);
     void QueueResponse3(uint8_t response1, uint32_t response3);
-    void QueueResponse7(uint8_t response1, uint32_t response7);
     void ReadBlockFromImage();
     void WriteBlockToImage();
 

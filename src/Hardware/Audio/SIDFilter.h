@@ -7,6 +7,7 @@
 #include <numbers>
 
 #include "Hardware/Core/BinarySerializer.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace Hardware {
 
@@ -99,7 +100,8 @@ struct SIDFilter {
         dcOffset6581 = (model == SIDModel::MOS6581) ? ((volScaled - 0.5F) * 0.45F) : 0.0F;
     }
 
-    inline void UpdateFilterCoefficients(uint16_t fc, uint8_t res, SIDModel model, double clockRate = 1000000.0) noexcept {
+    inline void UpdateFilterCoefficients(uint16_t fc, uint8_t res, SIDModel model,
+                                         double clockRate = SidConstants::kNativeClockNtscHz) noexcept {
         const double fcScaled = static_cast<double>(fc) * (1.0 / 2047.0);
         double cutoffHz = 0.0;
         double filterQ = 1.0;

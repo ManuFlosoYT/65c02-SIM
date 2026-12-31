@@ -31,7 +31,6 @@ struct UpdateState {
     std::string expectedFilename;
     std::string releasePageUrl;
     std::string downloadUrl;
-    std::string sha256Url;
     std::string expectedSha256;
     std::string replaceError;
 
@@ -42,7 +41,6 @@ struct UpdateState {
           expectedFilename(other.expectedFilename),
           releasePageUrl(other.releasePageUrl),
           downloadUrl(other.downloadUrl),
-          sha256Url(other.sha256Url),
           expectedSha256(other.expectedSha256),
           replaceError(other.replaceError) {}
     UpdateState& operator=(const UpdateState& other) {
@@ -52,7 +50,6 @@ struct UpdateState {
             expectedFilename = other.expectedFilename;
             releasePageUrl = other.releasePageUrl;
             downloadUrl = other.downloadUrl;
-            sha256Url = other.sha256Url;
             expectedSha256 = other.expectedSha256;
             replaceError = other.replaceError;
         }
@@ -127,7 +124,6 @@ struct SDKState {
     SDKPromptMode promptMode = SDKPromptMode::None;
     std::string extractedVersion;
     std::string expectedFilename = "SDK.zip";
-    std::string releaseTag;
     std::string releasePageUrl;
     std::string downloadUrl;
     std::string expectedSha256;

@@ -1,14 +1,11 @@
 #pragma once
-#include <cstdint>
 #include <iostream>
 #include <string>
 #include "Hardware/Core/IMemoryBlockDevice.h"
 #include "Hardware/Core/ISerializable.h"
+#include "Hardware/Core/MemoryMap.h"
 
 namespace Hardware {
-
-using Byte = uint8_t;
-using Word = uint16_t;
 
 class IBusDevice : public ISerializable, public IMemoryBlockDevice {
    public:

@@ -48,11 +48,6 @@ public:
         current_->assign(name, value);
     }
 
-    void resetGlobals() noexcept {
-        globals_.reset(nullptr);
-        current_ = &globals_;
-    }
-
 private:
     Environment globals_;
     Environment* current_ = nullptr;

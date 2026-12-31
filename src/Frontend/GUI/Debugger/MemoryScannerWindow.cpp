@@ -9,6 +9,7 @@
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/GUI/Debugger/DebuggerContext.h"
 #include "Frontend/GUI/Debugger/MemoryDataFormatter.h"
+#include "Frontend/GUI/Style/Style.h"
 
 namespace GUI {
 
@@ -56,7 +57,7 @@ void DrawResults(Hardware::Bus& bus, const Control::ScannerState& scan) {
             const std::uint16_t current = ReadScanValue(bus, cand.address, scan.query.type);
             const bool changed = current != cand.previous;
             if (changed) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.8F, 0.2F, 1.0F));
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::WarningSoft);
             }
             ImGui::TextUnformatted(std::format("{:0{}X}", current, digits).c_str());
             if (changed) {
@@ -71,10 +72,6 @@ void DrawResults(Hardware::Bus& bus, const Control::ScannerState& scan) {
 
 void MemoryScannerPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*/) {
     Control::ClearScan(scanner_);
-}
-
-void MemoryScannerPanel::Reset() {
-    scanner_ = Control::ScannerState{};
 }
 
 void MemoryScannerPanel::Draw(DebuggerContext& ctx) {

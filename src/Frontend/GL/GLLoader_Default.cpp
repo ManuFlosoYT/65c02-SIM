@@ -60,7 +60,6 @@ bool LoadFunctions() {
     ok = LoadProc(Detail::p_glGetShaderInfoLog, "glGetShaderInfoLog") && ok;
     ok = LoadProc(Detail::p_glGetShaderiv, "glGetShaderiv") && ok;
     ok = LoadProc(Detail::p_glGetTexImage, "glGetTexImage") && ok;
-    ok = LoadProc(Detail::p_glGetTexLevelParameteriv, "glGetTexLevelParameteriv") && ok;
     ok = LoadProc(Detail::p_glGetUniformLocation, "glGetUniformLocation") && ok;
     ok = LoadProc(Detail::p_glIsEnabled, "glIsEnabled") && ok;
     ok = LoadProc(Detail::p_glLinkProgram, "glLinkProgram") && ok;

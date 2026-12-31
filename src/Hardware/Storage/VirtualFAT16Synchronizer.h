@@ -14,12 +14,14 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Hardware/Core/HardwareConstants.h"
+
 namespace Hardware {
 
 class SparseDiskImage {
 public:
     static constexpr size_t kPageSize = 4096U;
-    static constexpr size_t kSectorSize = 512U;
+    static constexpr size_t kSectorSize = Hardware::kSectorSize;
     static constexpr size_t kSectorsPerPage = 8U;
     static constexpr size_t kTotalSectors = 65536U;
     static constexpr size_t kTotalPages = kTotalSectors / kSectorsPerPage;
@@ -153,7 +155,6 @@ public:
     [[nodiscard]] size_t GetAllocatedPageCount() const noexcept { return pages.size(); }
     [[nodiscard]] bool Empty() const noexcept { return pages.empty(); }
     [[nodiscard]] static constexpr size_t TotalBytes() noexcept { return kTotalSectors * kSectorSize; }
-    [[nodiscard]] static constexpr size_t TotalSectors() noexcept { return kTotalSectors; }
 
 private:
     std::array<uint16_t, kTotalPages> pageMap{};

@@ -1,9 +1,8 @@
 #include "Hardware/Core/CartridgeManifestParser.h"
 
 #include <algorithm>
-#include <array>
+#include <stdexcept>
 #include <string_view>
-#include <utility>
 
 namespace Core {
 
@@ -16,13 +15,23 @@ void ValidateRangeOverlaps(const RangeCollection& ranges) {
     const RangeType* lastMMIO = nullptr;
 
     for (const auto& range : ranges) {
-        const bool isMemory = (range.name == "RAM" || range.name == "ROM");
+        const auto* spec = FindCartridgeDeviceSpec(range.name);
+        const bool isMemory = (spec != nullptr && spec->isMemory);
         const RangeType*& prev = isMemory ? lastMemory : lastMMIO;
         if (prev != nullptr && range.start <= prev->end) {
             throw std::runtime_error("Manifest bus configuration contains overlapping devices: " +
                                      std::string(prev->name) + " and " + std::string(range.name));
         }
         prev = &range;
+    }
+}
+
+void ApplySidModelIfPresent(const nlohmann::json& obj, const char* key, Cartridge& outCartridge) {
+    if (outCartridge.config.sidModel.has_value() || !obj.contains(key)) {
+        return;
+    }
+    if (auto model = CartridgeManifestParser::ParseSIDModelJson(obj[key]); model.has_value()) {
+        outCartridge.config.sidModel = model;
     }
 }
 
@@ -79,10 +88,7 @@ void CartridgeManifestParser::ParseConfig(const nlohmann::json& manifestJson, Ca
             outCartridge.config.sdEnabled = configObj["sd_enabled"].get<bool>();
         }
         if (configObj.contains("sid_model")) {
-            auto model = ParseSIDModelJson(configObj["sid_model"]);
-            if (model.has_value()) {
-                outCartridge.config.sidModel = model;
-            }
+            ApplySidModelIfPresent(configObj, "sid_model", outCartridge);
         }
     }
 }
@@ -96,18 +102,8 @@ void CartridgeManifestParser::ParseBus(const nlohmann::json& manifestJson, Cartr
     for (const auto& devJson : manifestJson["bus"]) {
         outCartridge.busDevices.push_back(ParseDeviceConfig(devJson));
         if (!outCartridge.config.sidModel.has_value() && devJson.is_object() && devJson.value("name", "") == "SID") {
-            if (devJson.contains("model")) {
-                auto model = ParseSIDModelJson(devJson["model"]);
-                if (model.has_value()) {
-                    outCartridge.config.sidModel = model;
-                }
-            }
-            if (!outCartridge.config.sidModel.has_value() && devJson.contains("sid_model")) {
-                auto model = ParseSIDModelJson(devJson["sid_model"]);
-                if (model.has_value()) {
-                    outCartridge.config.sidModel = model;
-                }
-            }
+            ApplySidModelIfPresent(devJson, "model", outCartridge);
+            ApplySidModelIfPresent(devJson, "sid_model", outCartridge);
         }
     }
 
@@ -145,9 +141,7 @@ DeviceConfig CartridgeManifestParser::ParseDeviceConfig(const nlohmann::json& de
         throw std::runtime_error("Device missing name in bus configuration");
     }
 
-    if (dev.name != "RAM" && dev.name != "ROM" && dev.name != "VIA" && dev.name != "LCD" &&
-        dev.name != "ESP32" && dev.name != "ESP8266" && dev.name != "ACIA" && dev.name != "GPU" && dev.name != "SID" && 
-        dev.name != "SD Card" && dev.name != "microDOS-GPU") {
+    if (FindCartridgeDeviceSpec(dev.name) == nullptr) {
         throw std::runtime_error("Unknown device name: " + dev.name);
     }
 
@@ -171,19 +165,6 @@ void CartridgeManifestParser::ValidateBusRequirements(const std::vector<DeviceCo
     bool hasRAM = false;
     bool hasROM = false;
 
-    static constexpr std::array<std::pair<std::string_view, uint32_t>, 10> kDeviceMaxRange = {{
-        {"RAM", 0x8000},
-        {"ROM", 0x8000},
-        {"ACIA", 0x0004},
-        {"VIA", 0x0010},
-        {"ESP32", 0x0004},
-        {"ESP8266", 0x0004},
-        {"SD Card", 0x0004},
-        {"SID", 0x0020},
-        {"GPU", 0x2000},
-        {"microDOS-GPU", 0x2000},
-    }};
-
     struct RangeEntry {
         uint16_t start;
         uint16_t end;
@@ -198,12 +179,11 @@ void CartridgeManifestParser::ValidateBusRequirements(const std::vector<DeviceCo
             continue;
         }
 
-        uint32_t rangeSize = static_cast<uint32_t>(dev.end) - static_cast<uint32_t>(dev.start) + 1;
+        const uint32_t rangeSize = static_cast<uint32_t>(dev.end) - static_cast<uint32_t>(dev.start) + 1U;
 
-        if (const auto rangeIt = std::ranges::find_if(
-                kDeviceMaxRange, [&](const auto& entry) { return entry.first == dev.name; });
-            rangeIt != kDeviceMaxRange.end()) {
-            if (rangeSize > rangeIt->second) {
+        if (const auto* spec = FindCartridgeDeviceSpec(dev.name); spec != nullptr) {
+            const uint32_t maxCapacity = spec->isMemory ? 0x8000U : spec->maxSize;
+            if (rangeSize > maxCapacity) {
                 throw std::runtime_error("Manifest " + dev.name + " range exceeds raw memory/MMIO capacity");
             }
         }

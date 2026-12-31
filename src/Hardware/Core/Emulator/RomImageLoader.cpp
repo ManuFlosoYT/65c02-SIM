@@ -2,15 +2,17 @@
 
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <system_error>
 #include <vector>
 
 #include "Hardware/Core/Emulator/BinaryFileWatcher.h"
 #include "Hardware/Core/Emulator/HardwareRig.h"
+#include "Hardware/Core/FileUtils.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/HardwarePlatform.h"
 #include "Hardware/Core/Logger.h"
 #include "Hardware/Core/MemoryMap.h"
+#include "Hardware/CPU/Instructions/InstructionSet.h"
 
 namespace Core {
 
@@ -24,17 +26,10 @@ bool RomImageLoader::LoadFromFile(HardwareRig& rig, const std::string& binPath, 
         return true;
     }
 
-    std::ifstream file(binPath, std::ios::binary);
-    if (!file.is_open()) {
-        errorMsg = "Error opening file " + binPath;
-        Core::Logger::Error("{}", errorMsg);
-        return false;
-    }
-
     std::error_code ec;
     const std::uintmax_t fileSize = std::filesystem::file_size(binPath, ec);
     if (ec) {
-        errorMsg = "Error reading file size for " + binPath;
+        errorMsg = "Error opening file " + binPath;
         Core::Logger::Error("{}", errorMsg);
         return false;
     }
@@ -44,18 +39,11 @@ bool RomImageLoader::LoadFromFile(HardwareRig& rig, const std::string& binPath, 
         return false;
     }
 
-    std::vector<char> raw(static_cast<size_t>(fileSize));
-    if (fileSize > 0) {
-        file.read(raw.data(), static_cast<std::streamsize>(fileSize));
-        if (file.gcount() != static_cast<std::streamsize>(fileSize)) {
-            errorMsg = "Error reading file " + binPath;
-            Core::Logger::Error("{}", errorMsg);
-            return false;
-        }
-    }
-    std::vector<uint8_t> buffer(raw.size());
-    if (!buffer.empty()) {
-        std::memcpy(buffer.data(), raw.data(), buffer.size());
+    std::vector<uint8_t> buffer;
+    if (!Hardware::FileUtils::ReadBinaryFile(binPath, buffer)) {
+        errorMsg = "Error reading file " + binPath;
+        Core::Logger::Error("{}", errorMsg);
+        return false;
     }
 
     return LoadFromMemory(rig, buffer, binPath, errorMsg, watcher, setupHardware);
@@ -77,15 +65,17 @@ bool RomImageLoader::LoadFromMemory(HardwareRig& rig, std::span<const uint8_t> d
         return false;
     }
 
-    std::memset(romRaw, 0xDB, Hardware::ROM_SIZE);
+    std::memset(romRaw, Hardware::INS_STP, Hardware::ROM_SIZE);
     if (!data.empty()) {
         std::memcpy(romRaw, data.data(), data.size());
     }
 
     if (data.empty()) {
         // Default reset vector to 0x8000 for empty ROM
-        rig.rom.WriteDirect(0x7FFC, 0x00);
-        rig.rom.WriteDirect(0x7FFD, 0x80);
+        rig.rom.WriteDirect(static_cast<Hardware::Word>(Hardware::kDefaultRomResetOffset),
+                            static_cast<Hardware::Byte>(Hardware::DefaultMap::ROM_START & 0xFFU));
+        rig.rom.WriteDirect(static_cast<Hardware::Word>(Hardware::kDefaultRomResetOffset + 1U),
+                            static_cast<Hardware::Byte>((Hardware::DefaultMap::ROM_START >> 8U) & 0xFFU));
     }
 
     rig.currentBinPath = name;

@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "Hardware/Core/HardwareConstants.h"
+
 namespace Control {
 
 enum class CRTMonitorType : int {
@@ -34,8 +36,8 @@ struct CRTParams {
     bool humBar = true;
     CRTMonitorType monitorType = CRTMonitorType::RGB;
     float gamma = 2.20F;
-    int nativeWidth = 100;
-    int nativeHeight = 75;
+    int nativeWidth = Hardware::VideoConstants::kVramWidth;
+    int nativeHeight = Hardware::VideoConstants::kVramHeight;
     int internalScale = 8;
 
     [[nodiscard]] constexpr bool HasActiveFilters() const noexcept {

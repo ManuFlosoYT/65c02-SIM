@@ -6,11 +6,14 @@
 
 #include "Frontend/Control/EmulationState.h"
 #include "Hardware/Audio/SIDWaveTables.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI {
 
 float SIDAudioAnalyzer::SidFrequencyToHz(uint16_t sidFreq) noexcept {
-    return static_cast<float>(sidFreq) * (1000000.0F / 16777216.0F);
+    return static_cast<float>(
+        static_cast<double>(sidFreq) *
+        (Hardware::SidConstants::kNativeClockNtscHz / Hardware::SidConstants::kPhaseAccumulatorScale));
 }
 
 std::optional<int> SIDAudioAnalyzer::FrequencyToMidiNote(uint16_t sidFreq) noexcept {
@@ -31,7 +34,7 @@ void SIDAudioAnalyzer::SynthesizeVoiceWaveform(const Hardware::SID& sid,
                                                bool phaseTrigger,
                                                std::array<float, WAVE_POINTS>& outPoints) {
     if (!noiseInitialized_) {
-        for (size_t v = 0; v < 3; ++v) {
+        for (size_t v = 0; v < Hardware::SidConstants::kMaxVoices; ++v) {
             for (size_t n = 0; n < WAVE_POINTS; ++n) {
                 noiseBuffer_.at(v).at(n) = noiseDist_(randomGenerator_);
             }
@@ -51,7 +54,7 @@ void SIDAudioAnalyzer::SynthesizeVoiceWaveform(const Hardware::SID& sid,
         phase -= std::floor(phase);
 
         float val = 0.0F;
-        if (voice.frequency > 0 && envLevel > 0.0F && (voice.control & 0x08) == 0) {
+        if (voice.frequency > 0 && envLevel > 0.0F && (voice.control & Hardware::SidConstants::kCtrlTest) == 0) {
             const uint8_t waveControl = (voice.control >> 4) & 0x0F;
             const bool noiseOn = (waveControl & 0x08) != 0;
             const bool pulseOn = (waveControl & 0x04) != 0;
@@ -70,7 +73,7 @@ void SIDAudioAnalyzer::SynthesizeVoiceWaveform(const Hardware::SID& sid,
                     val = noiseBuffer_.at(static_cast<size_t>(voiceIndex)).at(nIdx);
                 }
             } else {
-                const auto acc = static_cast<uint32_t>(phase * 16777216.0F) & 0xFFFFFFU;
+                const auto acc = static_cast<uint32_t>(phase * static_cast<float>(Hardware::SidConstants::kPhaseAccumulatorScale)) & 0xFFFFFFU;
                 const auto ix = static_cast<uint16_t>(acc >> 12U);
                 const uint16_t pulseOutput = (ix >= (voice.pulseWidth & 0xFFFU)) ? 0xFFFU : 0U;
                 const uint32_t msb = acc & 0x800000U;
@@ -157,7 +160,7 @@ void SIDAudioAnalyzer::ComputeVoiceShares(const Hardware::SID& sid,
             continue;
         }
         const auto& voice = sid.GetVoice(v);
-        if (voice.frequency == 0 || voice.env.level == 0 || (voice.control & 0x08) != 0) {
+        if (voice.frequency == 0 || voice.env.level == 0 || (voice.control & Hardware::SidConstants::kCtrlTest) != 0) {
             continue;
         }
         const uint8_t waveControl = (voice.control >> 4) & 0x0F;

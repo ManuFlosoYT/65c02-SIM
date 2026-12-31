@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Core/SPSCQueue.h"
 #include "Hardware/Audio/ADSRBugMonitor.h"
@@ -34,8 +35,8 @@ struct SIDProfilingStats {
 
 class SID final : public IBusDevice {
    public:
-    static constexpr int MAX_SID_VOICES = 3;
-    static constexpr double SID_NATIVE_RATE = 1000000.0;
+    static constexpr int MAX_SID_VOICES = static_cast<int>(SidConstants::kMaxVoices);
+    static constexpr double SID_NATIVE_RATE = SidConstants::kNativeClockNtscHz;
     
     SID();
     ~SID() override;
@@ -44,8 +45,7 @@ class SID final : public IBusDevice {
     SID(SID&&) = delete;
     SID& operator=(SID&&) = delete;
 
-    void Init(int sampleRate = 48000);
-    void SetClockRate(double clockRate);
+    void Init(int sampleRate = SidConstants::kDefaultSampleRate);
     void SetCpuClockRate(double rate);
     void Close();
     void Reset() override;
@@ -107,8 +107,6 @@ class SID final : public IBusDevice {
         }
     }
 
-    [[nodiscard]] bool IsDormant() const { return isDormant.load(std::memory_order_relaxed); }
-
     void StartRecording(const std::string& filename);
     void StopRecording();
     bool IsRecording() const;
@@ -143,8 +141,8 @@ class SID final : public IBusDevice {
     // Hot CL 0 scalars (vptr + hot fields <= 64 B)
     uint64_t clockCounter = 0;
     uint64_t sidCycleAccumulator = 0;
-    uint64_t nextTrackerFrameClock = 16666;
-    std::atomic<uint64_t> cpuClockRateInt{1000000};
+    uint64_t nextTrackerFrameClock = SidConstants::kDefaultTrackerFramePeriod;
+    std::atomic<uint64_t> cpuClockRateInt{static_cast<uint64_t>(kDefaultCpuClockHz)};
     std::atomic<bool> isDormant{true};
     std::atomic<bool> soundEnabled{false};
     std::atomic<bool> emulationPaused{true};
@@ -166,7 +164,7 @@ class SID final : public IBusDevice {
 
     // Cold section isolated from 1 MHz synthesis cache lines
     alignas(64) uint64_t dormantClockAnchor = 0;
-    std::atomic<uint64_t> trackerFramePeriod{16666};
+    std::atomic<uint64_t> trackerFramePeriod{SidConstants::kDefaultTrackerFramePeriod};
     std::atomic<uint64_t> twoFramesClocks{33333};
     std::array<std::uint8_t, 0x20> registers{};
     std::array<ADSRBugMonitor, MAX_SID_VOICES> adsrBugMonitors{};
@@ -186,6 +184,9 @@ class SID final : public IBusDevice {
     void ProcessPendingControlFlags() noexcept;
     void ProcessPendingUIWrites() noexcept;
     void UpdateEffectiveVoiceMask() noexcept;
+    void SetVoiceFlag(std::atomic<uint8_t>& mask, int index, bool enabled) noexcept;
+    [[nodiscard]] static bool GetVoiceFlag(const std::atomic<uint8_t>& mask, int index) noexcept;
+    void ResumeAudioPlayback();
     void UpdateAudioState();
     void UpdateDormantState();
     void SyncDormantEnvelopes();
@@ -208,40 +209,38 @@ inline void Hardware::SID::UpdateEffectiveVoiceMask() noexcept {
     effectiveVoiceMask.store(static_cast<uint8_t>(base & ~mute), std::memory_order_release);
 }
 
-inline void Hardware::SID::SetVoiceMute(int index, bool mute) {
+inline void Hardware::SID::SetVoiceFlag(std::atomic<uint8_t>& mask, int index, bool enabled) noexcept {
     if (index < 0 || index >= MAX_SID_VOICES) {
         return;
     }
-    if (mute) {
-        voiceMuteMask.fetch_or(static_cast<uint8_t>(1U << index), std::memory_order_relaxed);
+    const auto bit = static_cast<uint8_t>(1U << static_cast<unsigned int>(index));
+    if (enabled) {
+        mask.fetch_or(bit, std::memory_order_relaxed);
     } else {
-        voiceMuteMask.fetch_and(static_cast<uint8_t>(~(1U << index)), std::memory_order_relaxed);
+        mask.fetch_and(static_cast<uint8_t>(~bit), std::memory_order_relaxed);
     }
     UpdateEffectiveVoiceMask();
+}
+
+inline bool Hardware::SID::GetVoiceFlag(const std::atomic<uint8_t>& mask, int index) noexcept {
+    if (index < 0 || index >= MAX_SID_VOICES) {
+        return false;
+    }
+    return (mask.load(std::memory_order_relaxed) & (1U << static_cast<unsigned int>(index))) != 0U;
+}
+
+inline void Hardware::SID::SetVoiceMute(int index, bool mute) {
+    SetVoiceFlag(voiceMuteMask, index, mute);
 }
 
 inline bool Hardware::SID::IsVoiceMuted(int index) const {
-    if (index < 0 || index >= MAX_SID_VOICES) {
-        return false;
-    }
-    return (voiceMuteMask.load(std::memory_order_relaxed) & (1U << index)) != 0;
+    return GetVoiceFlag(voiceMuteMask, index);
 }
 
 inline void Hardware::SID::SetVoiceSolo(int index, bool solo) {
-    if (index < 0 || index >= MAX_SID_VOICES) {
-        return;
-    }
-    if (solo) {
-        voiceSoloMask.fetch_or(static_cast<uint8_t>(1U << index), std::memory_order_relaxed);
-    } else {
-        voiceSoloMask.fetch_and(static_cast<uint8_t>(~(1U << index)), std::memory_order_relaxed);
-    }
-    UpdateEffectiveVoiceMask();
+    SetVoiceFlag(voiceSoloMask, index, solo);
 }
 
 inline bool Hardware::SID::IsVoiceSolo(int index) const {
-    if (index < 0 || index >= MAX_SID_VOICES) {
-        return false;
-    }
-    return (voiceSoloMask.load(std::memory_order_relaxed) & (1U << index)) != 0;
+    return GetVoiceFlag(voiceSoloMask, index);
 }

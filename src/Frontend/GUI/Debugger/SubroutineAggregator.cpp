@@ -1,9 +1,13 @@
 #include "Frontend/GUI/Debugger/SubroutineAggregator.h"
 
-#include <cctype>
+#include <algorithm>
+#include <array>
 #include <format>
+#include <span>
 #include <unordered_map>
 #include <utility>
+
+#include "Hardware/Core/ByteUtils.h"
 
 namespace GUI {
 
@@ -34,31 +38,49 @@ void CollectMetrics(const std::shared_ptr<Hardware::FlameGraphNode>& node,
 }
 
 std::string LowercaseAscii(std::string_view input) {
-    std::string out(input);
-    for (char& c : out) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return out;
-}
-
-bool MatchesLoweredFilter(std::string_view name, uint16_t addr, std::string_view loweredFilter) {
-    const std::string n = LowercaseAscii(name);
-    if (n.find(loweredFilter) != std::string::npos) {
-        return true;
-    }
-
-    const std::string hexPlain = std::format("{:04x}", addr);
-    if (hexPlain.find(loweredFilter) != std::string::npos) {
-        return true;
-    }
-    const std::string hexDollar = std::format("${:04x}", addr);
-    return hexDollar.find(loweredFilter) != std::string::npos;
+    return Hardware::ByteUtils::ToLowerAscii(input);
 }
 
 }  // namespace
 
 std::string FormatHex16(uint16_t addr) {
     return std::format("${:04X}", addr);
+}
+
+bool MatchesLoweredFilter(std::string_view name, uint16_t addr, std::string_view loweredFilter) noexcept {
+    if (loweredFilter.empty()) {
+        return true;
+    }
+    const auto matchesAt = [](std::string_view haystack, std::string_view needle) noexcept -> bool {
+        if (needle.size() > haystack.size()) {
+            return false;
+        }
+        const size_t limit = haystack.size() - needle.size();
+        for (size_t i = 0; i <= limit; ++i) {
+            bool ok = true;
+            for (size_t j = 0; j < needle.size(); ++j) {
+                if (Hardware::ByteUtils::ToLowerAscii(haystack[i + j]) != needle[j]) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (matchesAt(name, loweredFilter)) {
+        return true;
+    }
+
+    std::array<char, 8> hexBuf{};
+    hexBuf[0] = '$';
+    Hardware::ByteUtils::FormatHex4(addr, std::span<char, 4>(hexBuf.data() + 1, 4), false);
+    const std::string_view hexDollar(hexBuf.data(), 5);
+    return hexDollar.find(loweredFilter) != std::string_view::npos ||
+           hexDollar.substr(1).find(loweredFilter) != std::string_view::npos;
 }
 
 bool MatchesSubroutineFilter(std::string_view name, uint16_t addr, std::string_view filter) {

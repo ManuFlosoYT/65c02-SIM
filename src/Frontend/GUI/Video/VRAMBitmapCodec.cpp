@@ -4,6 +4,8 @@
 #include <chrono>
 #include <format>
 
+#include "Hardware/Core/ByteUtils.h"
+
 namespace GUI {
 
 namespace {
@@ -16,17 +18,8 @@ constexpr std::array<VRAMBitmapCodec::RGBTriple, 64> BuildVramPaletteLut() noexc
     return lut;
 }
 
-void WriteLE16(std::vector<uint8_t>& out, uint16_t val) {
-    out.push_back(static_cast<uint8_t>(val & 0xFFU));
-    out.push_back(static_cast<uint8_t>((val >> 8U) & 0xFFU));
-}
-
-void WriteLE32(std::vector<uint8_t>& out, uint32_t val) {
-    out.push_back(static_cast<uint8_t>(val & 0xFFU));
-    out.push_back(static_cast<uint8_t>((val >> 8U) & 0xFFU));
-    out.push_back(static_cast<uint8_t>((val >> 16U) & 0xFFU));
-    out.push_back(static_cast<uint8_t>((val >> 24U) & 0xFFU));
-}
+using Hardware::ByteUtils::AppendLE16;
+using Hardware::ByteUtils::AppendLE32;
 
 }  // namespace
 
@@ -71,23 +64,23 @@ std::vector<uint8_t> VRAMBitmapCodec::EncodeRGB24ToBMP(int width, int height, st
     // BITMAPFILEHEADER
     bmp.push_back('B');
     bmp.push_back('M');
-    WriteLE32(bmp, fileSize);
-    WriteLE16(bmp, 0);
-    WriteLE16(bmp, 0);
-    WriteLE32(bmp, 54U);
+    AppendLE32(bmp, fileSize);
+    AppendLE16(bmp, 0);
+    AppendLE16(bmp, 0);
+    AppendLE32(bmp, 54U);
 
     // BITMAPINFOHEADER
-    WriteLE32(bmp, 40U);
-    WriteLE32(bmp, static_cast<uint32_t>(width));
-    WriteLE32(bmp, static_cast<uint32_t>(height));
-    WriteLE16(bmp, 1U);
-    WriteLE16(bmp, 24U);
-    WriteLE32(bmp, 0U);
-    WriteLE32(bmp, imageSize);
-    WriteLE32(bmp, 0U);
-    WriteLE32(bmp, 0U);
-    WriteLE32(bmp, 0U);
-    WriteLE32(bmp, 0U);
+    AppendLE32(bmp, 40U);
+    AppendLE32(bmp, static_cast<uint32_t>(width));
+    AppendLE32(bmp, static_cast<uint32_t>(height));
+    AppendLE16(bmp, 1U);
+    AppendLE16(bmp, 24U);
+    AppendLE32(bmp, 0U);
+    AppendLE32(bmp, imageSize);
+    AppendLE32(bmp, 0U);
+    AppendLE32(bmp, 0U);
+    AppendLE32(bmp, 0U);
+    AppendLE32(bmp, 0U);
 
     for (int y = height - 1; y >= 0; --y) {
         const size_t rowOffset = static_cast<size_t>(y) * static_cast<size_t>(width) * 3U;

@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "Hardware/Comm/VIAConstants.h"
+
 namespace Hardware {
 
 using Byte = uint8_t;
@@ -41,12 +43,12 @@ struct VIAControlLines {
         return (((pcr >> 1) & 0x07U) >= 4U) ? ca2_out : ca2_in;
     }
     [[nodiscard]] constexpr bool GetCB1(Byte acr) const noexcept {
-        const Byte m = static_cast<Byte>((acr >> 2) & 0x07U);
-        return (((0x76U >> m) & 1U) != 0) ? cb1_out : cb1_in;
+        const Byte m = static_cast<Byte>((acr >> VIAConstants::kAcrSrModeShift) & VIAConstants::kAcrSrModeMask);
+        return (((VIAConstants::kSrCb1OutMask >> m) & 1U) != 0U) ? cb1_out : cb1_in;
     }
     [[nodiscard]] constexpr bool GetCB2(Byte acr, Byte pcr, bool srOutCb2) const noexcept {
-        const Byte m = static_cast<Byte>((acr >> 2) & 0x07U);
-        return (m != 0) ? srOutCb2 : ((((pcr >> 5) & 0x07U) >= 4U) ? cb2_out : cb2_in);
+        const Byte m = static_cast<Byte>((acr >> VIAConstants::kAcrSrModeShift) & VIAConstants::kAcrSrModeMask);
+        return (m != 0U) ? srOutCb2 : ((((pcr >> 5U) & 0x07U) >= 4U) ? cb2_out : cb2_in);
     }
 
     constexpr void SetCA2Out(bool val) noexcept { ca2_out = val; }
@@ -54,74 +56,24 @@ struct VIAControlLines {
     constexpr void SetCB2Out(bool val) noexcept { cb2_out = val; }
 
     [[nodiscard]] constexpr EdgeResult OnCA1(Byte pcr, bool val) noexcept {
-        const bool oldCa1 = ca1_in;
-        ca1_in = val;
-        const bool activeEdge = ((pcr & 0x01U) == 0U) ? (oldCa1 && !val) : (!oldCa1 && val);
-        if (!activeEdge) {
-            return {};
-        }
-        bool restore = false;
-        if (((pcr >> 1) & 0x07U) == 4U) {
-            ca2_out = true;
-            restore = true;
-        }
-        return {true, restore};
+        return HandleControlEdge(ca1_in, ca2_out, pcr, 0x01U, 1U, val);
     }
 
     [[nodiscard]] constexpr bool OnCA2(Byte pcr, bool val) noexcept {
-        const bool oldCa2 = ca2_in;
-        ca2_in = val;
-        const Byte ca2Mode = static_cast<Byte>((pcr >> 1) & 0x07U);
-        if (ca2Mode == 0U || ca2Mode == 1U) {
-            return oldCa2 && !val;
-        }
-        if (ca2Mode == 2U || ca2Mode == 3U) {
-            return !oldCa2 && val;
-        }
-        return false;
+        return HandleControlInputEdge(ca2_in, pcr, 1U, val);
     }
 
     [[nodiscard]] constexpr EdgeResult OnCB1(Byte pcr, bool val) noexcept {
-        const bool oldCb1 = cb1_in;
-        cb1_in = val;
-        const bool activeEdge = ((pcr & 0x10U) == 0U) ? (oldCb1 && !val) : (!oldCb1 && val);
-        if (!activeEdge) {
-            return {};
-        }
-        bool restore = false;
-        if (((pcr >> 5) & 0x07U) == 4U) {
-            cb2_out = true;
-            restore = true;
-        }
-        return {true, restore};
+        return HandleControlEdge(cb1_in, cb2_out, pcr, 0x10U, 5U, val);
     }
 
     [[nodiscard]] constexpr bool OnCB2(Byte pcr, bool val) noexcept {
-        const bool oldCb2 = cb2_in;
-        cb2_in = val;
-        const Byte cb2Mode = static_cast<Byte>((pcr >> 5) & 0x07U);
-        if (cb2Mode == 0U || cb2Mode == 1U) {
-            return oldCb2 && !val;
-        }
-        if (cb2Mode == 2U || cb2Mode == 3U) {
-            return !oldCb2 && val;
-        }
-        return false;
+        return HandleControlInputEdge(cb2_in, pcr, 5U, val);
     }
 
     [[nodiscard]] constexpr AccessResult OnPortARead(Byte pcr) noexcept {
-        const Byte ca2Mode = static_cast<Byte>((pcr >> 1) & 0x07U);
-        const Byte clearMask =
-            (ca2Mode == 1U || ca2Mode == 3U) ? static_cast<Byte>(0x02U) : static_cast<Byte>(0x03U);
-        if (ca2Mode == 4U) {
-            ca2_out = false;
-            return {clearMask, true, false};
-        }
-        if (ca2Mode == 5U) {
-            ca2_out = false;
-            return {clearMask, true, true};
-        }
-        return {clearMask, false, false};
+        return HandlePortAccess(ca2_out, pcr, 1U, VIAConstants::kIfrCa1,
+                                static_cast<Byte>(VIAConstants::kIfrCa1 | VIAConstants::kIfrCa2));
     }
 
     [[nodiscard]] constexpr AccessResult OnPortAWrite(Byte pcr) noexcept {
@@ -130,38 +82,75 @@ struct VIAControlLines {
 
     // static to satisfy readability-convert-member-functions-to-static
     [[nodiscard]] static constexpr Byte OnPortBRead(Byte pcr) noexcept {
-        const Byte cb2Mode = static_cast<Byte>((pcr >> 5) & 0x07U);
-        return (cb2Mode == 1U || cb2Mode == 3U) ? static_cast<Byte>(0x10U) : static_cast<Byte>(0x18U);
+        const Byte cb2Mode = static_cast<Byte>((pcr >> 5U) & 0x07U);
+        return (cb2Mode == 1U || cb2Mode == 3U)
+                   ? VIAConstants::kIfrCb1
+                   : static_cast<Byte>(VIAConstants::kIfrCb1 | VIAConstants::kIfrCb2);
     }
 
     [[nodiscard]] constexpr AccessResult OnPortBWrite(Byte pcr) noexcept {
-        const Byte cb2Mode = static_cast<Byte>((pcr >> 5) & 0x07U);
-        const Byte clearMask =
-            (cb2Mode == 1U || cb2Mode == 3U) ? static_cast<Byte>(0x10U) : static_cast<Byte>(0x18U);
-        if (cb2Mode == 4U) {
-            cb2_out = false;
+        return HandlePortAccess(cb2_out, pcr, 5U, VIAConstants::kIfrCb1,
+                                static_cast<Byte>(VIAConstants::kIfrCb1 | VIAConstants::kIfrCb2));
+    }
+
+    constexpr void ApplyPCR(Byte pcr) noexcept {
+        ApplyControlMode(ca2_out, pcr, 1U);
+        ApplyControlMode(cb2_out, pcr, 5U);
+    }
+
+   private:
+    [[nodiscard]] static constexpr EdgeResult HandleControlEdge(bool& pinIn, bool& handshakeOut, Byte pcr,
+                                                                Byte edgeBit, unsigned int modeShift,
+                                                                bool val) noexcept {
+        const bool oldVal = pinIn;
+        pinIn = val;
+        const bool activeEdge = ((pcr & edgeBit) == 0U) ? (oldVal && !val) : (!oldVal && val);
+        if (!activeEdge) {
+            return {};
+        }
+        bool restore = false;
+        if (((pcr >> modeShift) & 0x07U) == 4U) {
+            handshakeOut = true;
+            restore = true;
+        }
+        return {true, restore};
+    }
+
+    [[nodiscard]] static constexpr bool HandleControlInputEdge(bool& pinIn, Byte pcr, unsigned int modeShift,
+                                                               bool val) noexcept {
+        const bool oldVal = pinIn;
+        pinIn = val;
+        const Byte mode = static_cast<Byte>((pcr >> modeShift) & 0x07U);
+        if (mode == 0U || mode == 1U) {
+            return oldVal && !val;
+        }
+        if (mode == 2U || mode == 3U) {
+            return !oldVal && val;
+        }
+        return false;
+    }
+
+    [[nodiscard]] static constexpr AccessResult HandlePortAccess(bool& handshakeOut, Byte pcr, unsigned int modeShift,
+                                                                 Byte edgeOnlyMask, Byte bothMask) noexcept {
+        const Byte mode = static_cast<Byte>((pcr >> modeShift) & 0x07U);
+        const Byte clearMask = (mode == 1U || mode == 3U) ? edgeOnlyMask : bothMask;
+        if (mode == 4U) {
+            handshakeOut = false;
             return {clearMask, true, false};
         }
-        if (cb2Mode == 5U) {
-            cb2_out = false;
+        if (mode == 5U) {
+            handshakeOut = false;
             return {clearMask, true, true};
         }
         return {clearMask, false, false};
     }
 
-    constexpr void ApplyPCR(Byte pcr) noexcept {
-        const Byte ca2Mode = static_cast<Byte>((pcr >> 1) & 0x07U);
-        if (ca2Mode == 6U) {
-            ca2_out = false;
-        } else if (ca2Mode == 7U) {
-            ca2_out = true;
-        }
-
-        const Byte cb2Mode = static_cast<Byte>((pcr >> 5) & 0x07U);
-        if (cb2Mode == 6U) {
-            cb2_out = false;
-        } else if (cb2Mode == 7U) {
-            cb2_out = true;
+    static constexpr void ApplyControlMode(bool& outPin, Byte pcr, unsigned int modeShift) noexcept {
+        const Byte mode = static_cast<Byte>((pcr >> modeShift) & 0x07U);
+        if (mode == 6U) {
+            outPin = false;
+        } else if (mode == 7U) {
+            outPin = true;
         }
     }
 };

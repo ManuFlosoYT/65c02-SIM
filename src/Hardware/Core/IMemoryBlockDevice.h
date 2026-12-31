@@ -1,11 +1,10 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
+
+#include "Hardware/Core/MemoryMap.h"
 
 namespace Hardware {
-
-using Byte = uint8_t;
 
 class IMemoryBlockDevice {
    public:

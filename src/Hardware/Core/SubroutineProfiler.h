@@ -27,8 +27,6 @@ struct FlameGraphNode {
     uint32_t pageCrossPenalties = 0;
     uint16_t address = 0;
     bool isInterrupt = false;
-
-    std::shared_ptr<FlameGraphNode> FindOrAddChild(uint16_t childAddr, std::string_view childName, bool interrupt);
 };
 
 class SubroutineProfiler {
@@ -56,7 +54,6 @@ class SubroutineProfiler {
     void Clear();
     void Reset();
     void ClearPageCrossAlerts();
-    void ClearAlerts() { ClearPageCrossAlerts(); }
 
     void SetSymbolTable(const Control::SymbolTable* symTable);
 
@@ -69,10 +66,6 @@ class SubroutineProfiler {
 
     [[nodiscard]] Snapshot GetSnapshot() const;
 
-    [[nodiscard]] const PageCrossTracker& GetPageCrossTracker() const { return pageCrossTracker; }
-    [[nodiscard]] PageCrossTracker& GetPageCrossTracker() { return pageCrossTracker; }
-    [[nodiscard]] size_t GetOverflowDepth() const noexcept { return overflowDepth.load(std::memory_order_relaxed); }
-
    private:
     struct CallFrame {
         FlameGraphNode* node = nullptr;
@@ -84,7 +77,11 @@ class SubroutineProfiler {
 
     FlameGraphNode* FindOrCreateChild(FlameGraphNode* parent, uint16_t childAddr, bool interrupt,
                                       std::string_view explicitName = {});
+    void PushFrame(uint16_t addr, uint16_t returnAddr, uint64_t currentCycle, bool interrupt,
+                   std::string_view explicitName = {});
+    void PopFrameEvent(uint64_t currentCycle);
     void PopFrame(uint64_t currentCycle);
+    void UpgradeSymbolNameIfNeeded(std::string& name, uint16_t addr) const;
     [[nodiscard]] std::string ResolveName(uint16_t addr) const;
 
     alignas(64) std::atomic<bool> enabled{false};

@@ -4,6 +4,7 @@
 
 #include "Backend/IEmulatorBackend.h"
 #include "Frontend/Control/EmulationState.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 
 namespace GUI {
 
@@ -20,20 +21,12 @@ void DrawScriptConsoleWindow(Backend::IEmulatorBackend* backend, Control::Script
                 backend->GetScriptEngine().ClearOutput();
             }
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted("Clear script console output log");
-            ImGui::EndTooltip();
-        }
+        ShowHoveredTooltip("Clear script console output log");
         ImGui::SameLine();
         if (ImGui::Button("Close")) {
             script.showConsole = false;
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted("Close the script console window");
-            ImGui::EndTooltip();
-        }
+        ShowHoveredTooltip("Close the script console window");
 
         ImGui::Separator();
 

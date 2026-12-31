@@ -1,7 +1,7 @@
 #pragma once
 
 #include <array>
-#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 
@@ -13,8 +13,21 @@ namespace Hardware {
 
 class LCD final : public IBusDevice {
    public:
+    static constexpr size_t kCols = 16U;
+    static constexpr size_t kRows = 2U;
+
+    static constexpr Byte kCmdClearDisplay = 0x01U;
+    static constexpr Byte kCmdReturnHome = 0x02U;
+    static constexpr Byte kCmdEntryModeInc = 0x06U;
+    static constexpr Byte kCmdDisplayOnCursorOff = 0x0CU;
+    static constexpr Byte kCmdDisplayOnCursorOn = 0x0EU;
+    static constexpr Byte kCmdFunctionSet4Bit = 0x28U;
+    static constexpr Byte kCmdSetDdramAddr = 0x80U;
+    static constexpr Byte kDdramAddrMask = 0x7FU;
+    static constexpr Byte kDdramRow1Base = 0x40U;
+
     struct LCDSnapshot {
-        std::array<std::array<char, 16>, 2> screen{};
+        std::array<std::array<char, kCols>, kRows> screen{};
         int cursorX = 0;
         int cursorY = 0;
         bool displayOn = false;
@@ -38,18 +51,11 @@ class LCD final : public IBusDevice {
 
     [[nodiscard]] LCDSnapshot GetSnapshot() const noexcept;
 
-    [[nodiscard]] const std::array<std::array<char, 16>, 2>& GetScreen() const;
-
     [[nodiscard]] bool IsInitialized() const;
-
-    [[nodiscard]] bool IsDisplayOn() const;
-    [[nodiscard]] bool IsCursorOn() const;
-    [[nodiscard]] int GetCursorX() const;
-    [[nodiscard]] int GetCursorY() const;
 
    private:
     std::function<void(char)> onChar;
-    std::array<std::array<char, 16>, 2> screen;
+    std::array<std::array<char, kCols>, kRows> screen;
     HD44780BusLatch busLatch;
     int8_t cursorX = 0;
     int8_t cursorY = 0;
@@ -69,9 +75,4 @@ class LCD final : public IBusDevice {
 
 inline std::string Hardware::LCD::GetName() const { return "LCD"; }
 inline void Hardware::LCD::SetOutputCallback(std::function<void(char)> callback) { onChar = std::move(callback); }
-inline const std::array<std::array<char, 16>, 2>& Hardware::LCD::GetScreen() const { return screen; }
 inline bool Hardware::LCD::IsInitialized() const { return busLatch.is_init; }
-inline bool Hardware::LCD::IsDisplayOn() const { return display_on; }
-inline bool Hardware::LCD::IsCursorOn() const { return cursor_on; }
-inline int Hardware::LCD::GetCursorX() const { return cursorX; }
-inline int Hardware::LCD::GetCursorY() const { return cursorY; }

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Scripting/Lang/Value.h"
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -40,10 +39,6 @@ namespace Hardware::ScriptingBindings {
         return std::get_if<std::string>(&args[index]);
     }
     return nullptr;
-}
-
-[[nodiscard]] inline bool isAborted(const std::atomic<bool>* abortFlag) noexcept {
-    return abortFlag != nullptr && abortFlag->load(std::memory_order_relaxed);
 }
 
 }  // namespace Hardware::ScriptingBindings

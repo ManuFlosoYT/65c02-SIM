@@ -38,31 +38,14 @@ public:
     void ProcessCommand(const std::string& cmd);
 
     void SetNetworkLoop(NetworkLoop* loop);
-    [[nodiscard]] NetworkLoop* GetNetworkLoop() const;
 
     [[nodiscard]] inline bool IsMuxEnabled() const noexcept { return muxEnabled.load(std::memory_order_relaxed); }
-    void SetMuxEnabled(bool enabled);
-
-    [[nodiscard]] const VirtualWifiState& GetWifiState() const { return wifiState; }
-    [[nodiscard]] VirtualWifiState& GetWifiState() { return wifiState; }
 
     [[nodiscard]] CWMode GetCWMode() const;
-    void SetCWMode(CWMode mode);
 
     [[nodiscard]] bool IsWifiConnected() const;
-    void SetWifiConnected(bool connected);
 
     [[nodiscard]] const std::string& GetConnectedSSID() const;
-    void SetConnectedSSID(const std::string& ssid);
-
-    [[nodiscard]] bool IsEchoEnabled() const;
-    void SetEchoEnabled(bool enabled);
-
-    [[nodiscard]] ATState GetState() const;
-    void SetState(ATState state);
-
-    [[nodiscard]] const std::string& GetCommandBuffer() const;
-    void SetCommandBuffer(const std::string& buf);
 
     void EnqueueResponse(std::string_view response);
     void RecordTraffic(TrafficDirection dir, TrafficChannel ch, int linkId, std::string_view tag,
@@ -71,7 +54,6 @@ public:
     bool SaveState(std::ostream& out) const;
     bool LoadState(std::istream& inStream);
 
-    void SetResponseCallback(std::function<void(const std::string&)> cb);
     void SetResetCallback(std::function<void()> cb);
     [[nodiscard]] const std::string& GetLastResponse() const;
 
@@ -103,10 +85,15 @@ private:
 
     void PerformConnection(int linkId, std::string_view type, std::string_view host, int port,
                            std::string_view params, size_t pos);
+    void TrimCipsendBufferIfOversized();
 
     static constexpr size_t kMaxCommandBufferSize = 4096U;
     static constexpr int kMaxCipsendLength = 65536;
     static constexpr size_t kCipsendShrinkThreshold = 4096U;
+    static constexpr int kDefaultServerPort = 333;
+    static constexpr int kCloseAllLinksSentinel = 5;
+    static constexpr std::string_view kDefaultLocalIp = "127.0.0.1";
+    static constexpr std::string_view kDefaultStaMac = "00:11:22:33:44:55";
 
     IESPModemSink* esp{nullptr};
     NetworkLoop* networkLoop{nullptr};
@@ -114,7 +101,6 @@ private:
     std::string commandBuffer;
     std::string cipsendBuffer;
     std::string lastResponse;
-    std::function<void(const std::string&)> responseCallback;
     std::function<void()> resetCallback;
     VirtualWifiState wifiState;
 

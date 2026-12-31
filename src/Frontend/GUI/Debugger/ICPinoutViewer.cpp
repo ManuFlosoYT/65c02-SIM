@@ -8,6 +8,8 @@
 #include <span>
 #include <string>
 
+#include "Frontend/GUI/Style/Style.h"
+
 namespace GUI {
 
 namespace {
@@ -287,7 +289,7 @@ void DrawPinSide(ImDrawList* drawList,
             mousePos.y >= hoverMin.y && mousePos.y <= hoverMax.y) {
             drawList->AddRectFilled(hoverMin, hoverMax, IM_COL32(255, 255, 255, 24), 3.0F);
             if (ImGui::BeginTooltip()) {
-                ImGui::TextColored(ImVec4(0.22F, 0.74F, 0.97F, 1.0F), "Pin %d: %s", pin.number, pin.label);
+                ImGui::TextColored(Theme::AccentPrimary, "Pin %d: %s", pin.number, pin.label);
                 ImGui::Separator();
                 ImGui::TextUnformatted(pin.desc);
                 switch (state) {

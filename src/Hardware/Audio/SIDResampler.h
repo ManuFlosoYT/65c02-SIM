@@ -6,11 +6,14 @@
 #include <cstdint>
 #include <vector>
 
+#include "Hardware/Core/HardwareConstants.h"
+
 namespace Hardware {
 
 class SIDResampler {
 public:
-    SIDResampler(double inputRate = 1000000.0, double outputRate = 48000.0);
+    SIDResampler(double inputRate = SidConstants::kNativeClockNtscHz,
+                 double outputRate = static_cast<double>(SidConstants::kDefaultSampleRate));
     ~SIDResampler() = default;
 
     void SetRates(double inRate, double outRate);
@@ -30,26 +33,14 @@ public:
         if (fSample == 0.0F) {
             if (silentSampleCount < numInputTaps) {
                 ++silentSampleCount;
-                float* const ringData = ringBuffer.data();
-                ringData[ringIndex] = 0.0F;
-                ringData[ringIndex + ringBufferSize] = 0.0F;
-                ++ringIndex;
-                if (ringIndex == ringBufferSize) [[unlikely]] {
-                    ringIndex = 0U;
-                }
+                PushRingSample(0.0);
             }
         } else {
             if (!initialized) [[unlikely]] {
                 InitializeTables();
             }
             silentSampleCount = 0U;
-            float* const ringData = ringBuffer.data();
-            ringData[ringIndex] = fSample;
-            ringData[ringIndex + ringBufferSize] = fSample;
-            ++ringIndex;
-            if (ringIndex == ringBufferSize) [[unlikely]] {
-                ringIndex = 0U;
-            }
+            PushRingSample(sample);
         }
 
         fractionalTime += 1.0;
@@ -80,6 +71,17 @@ private:
     static constexpr int PHASES = 32;
     static constexpr int FILTER_HALF_TAPS = 11;
     static constexpr int FILTER_TAPS = FILTER_HALF_TAPS * 2;
+    static constexpr double phaseScale = static_cast<double>(PHASES);
+
+    [[gnu::always_inline]] void PushRingSample(double sample) noexcept {
+        const auto fSample = static_cast<float>(sample);
+        float* const ringData = ringBuffer.data();
+        ringData[ringIndex] = fSample;
+        ringData[ringIndex + ringBufferSize] = fSample;
+        if (++ringIndex == ringBufferSize) [[unlikely]] {
+            ringIndex = 0U;
+        }
+    }
 
     void InitializeTables() noexcept;
     void BuildPolyphaseTable();
@@ -89,8 +91,7 @@ private:
     double decimAccum = 0.0;
     double decimInv = 1.0;
     double fractionalTime = 0.0;
-    double ratio = 1000000.0 / 48000.0;
-    double phaseScale = static_cast<double>(PHASES);
+    double ratio = SidConstants::kNativeClockNtscHz / static_cast<double>(SidConstants::kDefaultSampleRate);
     uint32_t decimFactor = 1;
     uint32_t decimCount = 0;
     uint32_t ringBufferSize = 0;
@@ -105,8 +106,8 @@ private:
     std::vector<float> ringBuffer;
     std::vector<float> firTable;
     std::array<float, 64> outputBuffer{};
-    double inputRate = 1000000.0;
-    double outputRate = 48000.0;
+    double inputRate = SidConstants::kNativeClockNtscHz;
+    double outputRate = static_cast<double>(SidConstants::kDefaultSampleRate);
 };
 
 } // namespace Hardware

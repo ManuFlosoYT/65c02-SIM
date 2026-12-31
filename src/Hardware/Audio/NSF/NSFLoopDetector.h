@@ -31,8 +31,6 @@ public:
                                                                    const std::array<NSFChannelFrameState, 4>& b);
     [[nodiscard]] static bool HasAnyRetrigger(const std::array<NSFChannelFrameState, 4>& ch);
     [[nodiscard]] static uint64_t ComputePitchDutyKey(const std::array<NSFChannelFrameState, 4>& ch);
-    [[nodiscard]] static bool FramesMatchForLoop(const std::array<NSFChannelFrameState, 4>& a,
-                                                 const std::array<NSFChannelFrameState, 4>& b);
 
 private:
     struct CompactChannelState {

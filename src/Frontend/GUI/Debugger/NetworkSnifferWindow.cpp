@@ -89,13 +89,6 @@ void NetworkSnifferPanel::OnBackendChanged(Backend::IEmulatorBackend* /*backend*
     cachedHexLines_.clear();
 }
 
-void NetworkSnifferPanel::Reset() {
-    OnBackendChanged(nullptr);
-    filterDirection_ = SnifferDirectionFilter::All;
-    searchFilter_.fill('\0');
-    autoScroll_ = true;
-}
-
 void NetworkSnifferPanel::RefreshFilteredIndices() {
     const std::string_view searchStr(searchFilter_.data());
     if (cachedFilteredVersion_ == lastVersion_ &&

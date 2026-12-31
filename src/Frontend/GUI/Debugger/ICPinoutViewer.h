@@ -25,8 +25,6 @@ public:
               const BusDeviceRanges& busRanges,
               float availWidth);
 
-    void Reset() noexcept { selectedChip_ = 0; }
-
 private:
     int selectedChip_ = 0;
 };

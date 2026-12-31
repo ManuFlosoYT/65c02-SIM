@@ -1,7 +1,6 @@
 #pragma once
 
 #include <functional>
-#include <iosfwd>
 #include <string>
 #include <string_view>
 
@@ -37,23 +36,15 @@ class SavestateManager {
 
     void SetRewindSnapshotsEnabled(bool enabled) { rewindHistory.SetEnabled(enabled); }
     [[nodiscard]] bool IsRewindSnapshotsEnabled() const noexcept { return rewindHistory.IsEnabled(); }
-    void SetRewindInterval(int n) noexcept { rewindHistory.SetInterval(n); }
-    [[nodiscard]] int GetRewindInterval() const noexcept { return rewindHistory.GetInterval(); }
     void ClearRewindBuffer() { rewindHistory.Clear(); }
 
     void SaveStateToBuffer();
     void CapturePreStepSnapshot();
     void OnSliceStep();
 
-    bool SaveComponentsState(std::ostream& stateStream);
-    void SaveInternalState(std::ostream& stateStream);
-    bool LoadComponentsState(std::istream& stateStream);
-    bool LoadInternalState(std::istream& stateStream);
-
-    RewindHistoryBuffer& GetRewindHistory() noexcept { return rewindHistory; }
-    const RewindHistoryBuffer& GetRewindHistory() const noexcept { return rewindHistory; }
-
    private:
+    void CaptureSnapshot(bool preStep);
+
     HardwareRig& rig;
     EmulationEngine& engine;
     std::function<void()> onResetHardware;

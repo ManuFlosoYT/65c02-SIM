@@ -7,6 +7,7 @@
 #include "Frontend/GUI/SIDRegisterDecoder.h"
 #include "Frontend/GUI/Style/Style.h"
 #include "Hardware/Audio/SID.h"
+#include "Hardware/Core/HardwareConstants.h"
 
 namespace GUI {
 
@@ -16,9 +17,9 @@ void SIDSpectrumTab::Draw(Hardware::SID& sid,
                           bool shouldUpdate) {
     ImGui::PushID("FullSpectrogramTab");
     ImGui::TextUnformatted("Mute/Solo:");
-    for (int v = 0; v < 3; ++v) {
+    for (int v = 0; v < static_cast<int>(Hardware::SidConstants::kMaxVoices); ++v) {
         ImGui::SameLine(0.0F, 12.0F);
-        ImGui::TextColored(ImColor(kSidVoiceColors.at(static_cast<size_t>(v))).Value, "V%d", v + 1);
+        ImGui::TextColored(ImColor(Theme::SidVoiceColors.at(static_cast<size_t>(v))).Value, "V%d", v + 1);
         ImGui::SameLine(0.0F, 4.0F);
         DrawSIDMuteSoloButtons(sid, v);
     }
@@ -58,6 +59,21 @@ void SIDSpectrumTab::Draw(Hardware::SID& sid,
     drawList->AddRectFilled(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), IM_COL32(11, 29, 40, 220));
     drawList->AddRect(wp0, ImVec2(wp0.x + availW, wp0.y + totalWaterfallH), ImColor(Theme::BorderSubtle));
 
+    struct RgbF {
+        float r = 0.0F;
+        float g = 0.0F;
+        float b = 0.0F;
+    };
+    std::array<RgbF, Hardware::SidConstants::kMaxVoices> voiceRgb{};
+    for (size_t v = 0; v < Hardware::SidConstants::kMaxVoices; ++v) {
+        const ImU32 col = Theme::SidVoiceColors.at(v);
+        voiceRgb.at(v) = {
+            .r = static_cast<float>((col >> IM_COL32_R_SHIFT) & 0xFFU),
+            .g = static_cast<float>((col >> IM_COL32_G_SHIFT) & 0xFFU),
+            .b = static_cast<float>((col >> IM_COL32_B_SHIFT) & 0xFFU),
+        };
+    }
+
     for (int r = 0; r < kWaterfallRows; ++r) {
         const size_t ringRow = static_cast<size_t>((waterfallHead_ + r) % kWaterfallRows);
         const auto& rowData = waterfallGrid_.at(ringRow);
@@ -73,9 +89,9 @@ void SIDSpectrumTab::Draw(Hardware::SID& sid,
             const ImVec2 cp1(cx0 + cellW - 0.5F, cy0 + cellH - 0.5F);
 
             const auto& shares = cell.voiceShares;
-            const float rMix = (shares.at(0) * 79.0F) + (shares.at(1) * 255.0F) + (shares.at(2) * 240.0F);
-            const float gMix = (shares.at(0) * 195.0F) + (shares.at(1) * 183.0F) + (shares.at(2) * 98.0F);
-            const float bMix = (shares.at(0) * 247.0F) + (shares.at(1) * 77.0F) + (shares.at(2) * 146.0F);
+            const float rMix = (shares.at(0) * voiceRgb[0].r) + (shares.at(1) * voiceRgb[1].r) + (shares.at(2) * voiceRgb[2].r);
+            const float gMix = (shares.at(0) * voiceRgb[0].g) + (shares.at(1) * voiceRgb[1].g) + (shares.at(2) * voiceRgb[2].g);
+            const float bMix = (shares.at(0) * voiceRgb[0].b) + (shares.at(1) * voiceRgb[1].b) + (shares.at(2) * voiceRgb[2].b);
 
             const float intensity = std::clamp(val, 0.25F, 1.0F);
             const int alpha = static_cast<int>(std::clamp(160.0F + (val * 95.0F), 160.0F, 255.0F));

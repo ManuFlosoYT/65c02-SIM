@@ -25,7 +25,6 @@ public:
     [[nodiscard]] Control::DebuggerMode Mode() const noexcept override { return Control::DebuggerMode::NetworkSniffer; }
     [[nodiscard]] const char* Title() const noexcept override { return "Network Sniffer"; }
     void OnBackendChanged(Backend::IEmulatorBackend* backend) override;
-    void Reset() override;
     void Draw(DebuggerContext& ctx) override;
 
 private:

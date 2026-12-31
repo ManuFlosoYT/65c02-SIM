@@ -309,29 +309,15 @@ wine ./build_win/release/unit_tests.exe
 
 ### Fixture Setup Pattern
 
-New tests should be written in modern C++23, inheriting from `::testing::Test`. Instantiate and register a `RAM` block device to the `Bus` within `SetUp()`, then invoke `cpu.Reset()`:
+CPU opcode tests share [`TestHelpers::CpuTestFixture`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/TestHelpers/CpuTestFixture.h) (64 KB `RAM` mapped across `$0000`–`$FFFF` and `cpu.Reset()` in `SetUp()`), aliased per file (`using Example_Test = TestHelpers::CpuTestFixture;`) to keep unique GoogleTest suite names under Unity Build. Font rendering tests similarly share [`TestHelpers::FontTestHarness.h`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/UnitTests/TestHelpers/FontTestHarness.h).
 
 ```cpp
 #include <gtest/gtest.h>
-#include "Hardware/CPU/CPU.h"
-#include "Hardware/CPU/Instructions/InstructionSet.h"
-#include "Hardware/Core/Bus.h"
-#include "Hardware/Memory/RAM.h"
+#include "UnitTests/TestHelpers/CpuTestFixture.h"
 
 namespace Hardware {
 
-class Example_Test : public ::testing::Test {
-protected:
-    void SetUp() override {
-        // Map 64 KB RAM across entire address space
-        bus.RegisterDevice(0x0000, 0xFFFF, &ram);
-        cpu.Reset();
-    }
-
-    Bus bus;
-    RAM ram{0x10000};
-    CPU cpu;
-};
+using Example_Test = TestHelpers::CpuTestFixture;
 
 TEST_F(Example_Test, ImmediateAddressingLoadsAccumulator) {
     // 1. Configure the 6502 reset vector ($FFFC/$FFFD) to entry address $4000

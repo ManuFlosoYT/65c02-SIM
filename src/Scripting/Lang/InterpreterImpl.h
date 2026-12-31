@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -13,11 +14,6 @@
 #include <variant>
 
 namespace System::Hardware::Scripting::Lang {
-
-template <HostContext Context>
-bool BasicInterpreter<Context>::isAborted() const noexcept {
-    return abortFlag_ != nullptr && abortFlag_->load(std::memory_order_relaxed);
-}
 
 template <HostContext Context>
 void BasicInterpreter<Context>::interpret(const std::vector<std::unique_ptr<Stmt>>& statements) {
@@ -70,7 +66,7 @@ Value BasicInterpreter<Context>::evaluate(Expr* expr) {
 
 template <HostContext Context>
 void BasicInterpreter<Context>::execute(Stmt* stmt) {
-    if (isAborted()) {
+    if (isAborted(abortFlag_)) {
         throw std::runtime_error("Script aborted");
     }
 
@@ -155,28 +151,27 @@ Value BasicInterpreter<Context>::visitVariableExpr(VariableExpr* expr) {
 
 template <HostContext Context>
 Value BasicInterpreter<Context>::visitIndexExpr(IndexExpr* expr) {
+    auto readFromSource = [&](std::string_view source, const Value& indexVal) -> Value {
+        if (!std::holds_alternative<int64_t>(indexVal)) {
+            throw RuntimeError(expr->bracket, "Memory address index must be a number.");
+        }
+        const auto addr = static_cast<uint16_t>(std::get<int64_t>(indexVal));
+        return hostContext_.readIndexed(source, addr);
+    };
+
     if (expr->object && expr->object->kind == ExprKind::Variable) {
         const auto* varExpr = static_cast<const VariableExpr*>(expr->object.get());
         if (hostContext_.isIndexedSource(varExpr->name.lexeme)) {
-            const Value indexVal = evaluate(expr->index.get());
-            if (!std::holds_alternative<int64_t>(indexVal)) {
-                throw RuntimeError(expr->bracket, "Memory address index must be a number.");
-            }
-            const auto addr = static_cast<uint16_t>(std::get<int64_t>(indexVal));
-            return hostContext_.readIndexed(varExpr->name.lexeme, addr);
+            return readFromSource(varExpr->name.lexeme, evaluate(expr->index.get()));
         }
     }
 
     const Value object = evaluate(expr->object.get());
     const Value indexVal = evaluate(expr->index.get());
 
-    if (std::holds_alternative<std::string>(object) &&
-        hostContext_.isIndexedSource(std::get<std::string>(object))) {
-        if (!std::holds_alternative<int64_t>(indexVal)) {
-            throw RuntimeError(expr->bracket, "Memory address index must be a number.");
-        }
-        const auto addr = static_cast<uint16_t>(std::get<int64_t>(indexVal));
-        return hostContext_.readIndexed(std::get<std::string>(object), addr);
+    if (const auto* source = std::get_if<std::string>(&object);
+        source != nullptr && hostContext_.isIndexedSource(*source)) {
+        return readFromSource(*source, indexVal);
     }
 
     throw RuntimeError(expr->bracket, "Index operator not supported on this object.");
@@ -316,7 +311,7 @@ void BasicInterpreter<Context>::visitIfStmt(IfStmt* stmt) {
 template <HostContext Context>
 void BasicInterpreter<Context>::visitWhileStmt(WhileStmt* stmt) {
     while (true) {
-        if (isAborted()) {
+        if (isAborted(abortFlag_)) {
             throw std::runtime_error("Script aborted");
         }
         if (!isTruthy(evaluate(stmt->condition.get()))) {

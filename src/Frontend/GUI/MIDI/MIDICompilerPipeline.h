@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -26,7 +28,14 @@ struct MIDICompileRunResult {
 
 class MIDICompilerPipeline {
 public:
-    static std::string SanitizeCleanStem(const std::string& path);
+    static std::string SanitizeCleanStem(const std::string& path) {
+        std::string stem = std::filesystem::path(path).stem().string();
+        std::erase(stem, ' ');
+        if (stem.empty()) {
+            stem = "ide_preview";
+        }
+        return stem;
+    }
 
     static bool CompileMIDIProjectToBinary(
         MIDIProjectSession& session,

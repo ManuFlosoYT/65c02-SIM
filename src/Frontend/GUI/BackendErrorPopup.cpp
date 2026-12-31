@@ -6,7 +6,10 @@
 
 #include "Backend/BackendError.h"
 #include "Frontend/Control/BackendLifecycleController.h"
+#include "Frontend/FrontendConstants.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/PopupManager.h"
+#include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformInput.h"
 #include "Frontend/Platform/PlatformUtils.h"
 
@@ -29,7 +32,7 @@ void DrawBackendErrorPopup(Backend::BackendErrorState& errorState,
     PopupManager::DrawCenteredModal(
         popupId, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove,
         [&errorState, &lifecycle, cachedSidSampleRate, uiScale, &requestExit]() {
-            ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "A backend error has been detected:");
+            DrawColoredText(Theme::Error, "A backend error has been detected:");
             ImGui::Spacing();
 
             ImGui::TextWrapped("%s", errorState.summary.c_str());
@@ -60,7 +63,7 @@ void DrawBackendErrorPopup(Backend::BackendErrorState& errorState,
 
             ImGui::SameLine();
             if (ImGui::Button("Report Issue")) {
-                Frontend::Platform::OpenURL("https://github.com/ManuFlosoYT/65c02-SIM/issues");
+                Frontend::Platform::OpenURL(std::string(Frontend::kRepoBaseUrl) + "/issues");
             }
 
             if (!errorState.isFatal) {

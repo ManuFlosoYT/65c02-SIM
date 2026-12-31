@@ -1,5 +1,6 @@
 #include "Hardware/Storage/SDCard.h"
 #include "Hardware/Storage/SDCardCrc.h"
+#include "Hardware/Core/ByteUtils.h"
 #include "Hardware/Core/ISerializable.h"
 
 #include <algorithm>
@@ -12,6 +13,41 @@
 #endif
 
 namespace Hardware {
+
+namespace {
+
+inline constexpr uint8_t kCmd0 = 0U;
+inline constexpr uint8_t kCmd8 = 8U;
+inline constexpr uint8_t kCmd12 = 12U;
+inline constexpr uint8_t kCmd13 = 13U;
+inline constexpr uint8_t kCmd16 = 16U;
+inline constexpr uint8_t kCmd17 = 17U;
+inline constexpr uint8_t kCmd18 = 18U;
+inline constexpr uint8_t kCmd24 = 24U;
+inline constexpr uint8_t kCmd25 = 25U;
+inline constexpr uint8_t kAcmd41 = 41U;
+inline constexpr uint8_t kCmd55 = 55U;
+inline constexpr uint8_t kCmd58 = 58U;
+inline constexpr uint8_t kCmd59 = 59U;
+inline constexpr uint8_t kCmd12WireByte = 0x4CU;
+
+inline constexpr uint8_t kTokenStartBlock = 0xFEU;
+inline constexpr uint8_t kTokenStartMultiWrite = 0xFCU;
+inline constexpr uint8_t kTokenStopTran = 0xFDU;
+inline constexpr uint8_t kDataRespAccepted = 0x05U;
+inline constexpr uint8_t kDataRespCrcError = 0x0BU;
+
+inline constexpr uint8_t kR1Ready = 0x00U;
+inline constexpr uint8_t kR1Idle = 0x01U;
+inline constexpr uint8_t kR1IllegalCmd = 0x04U;
+inline constexpr uint8_t kR1IdleIllegal = 0x05U;
+inline constexpr uint8_t kR1IdleCrcError = 0x09U;
+inline constexpr uint8_t kR1ParamError = 0x40U;
+
+inline constexpr uint32_t kOcrSdsc = 0x80FF8000U;
+inline constexpr uint32_t kOcrSdhc = 0xC0FF8000U;
+
+}  // namespace
 
 SDCard::SDCard() { ResetSpiState(); }
 
@@ -193,11 +229,11 @@ void SDCard::HandleSendResponseState(uint8_t& miso) {
         if (static_cast<size_t>(response_index) == response_size) [[likely]] {
             response_size = 0;
             uint8_t last_cmd = cmd_buffer[0] & 0x3FU;
-            if ((last_cmd == 24U || last_cmd == 25U) && !is_acmd) {
+            if ((last_cmd == kCmd24 || last_cmd == kCmd25) && !is_acmd) {
                 state = State::WRITE_DATA_TOKEN;
-            } else if ((last_cmd == 17U || last_cmd == 18U) && !is_acmd) {
+            } else if ((last_cmd == kCmd17 || last_cmd == kCmd18) && !is_acmd) {
                 state = State::READ_PENDING;
-            } else if (last_cmd == 12U && !is_acmd) {
+            } else if (last_cmd == kCmd12 && !is_acmd) {
                 state = State::CMD12_BUSY;
             } else {
                 state = State::IDLE;
@@ -211,7 +247,7 @@ void SDCard::HandleSendResponseState(uint8_t& miso) {
 }
 
 bool SDCard::CheckForStopCommand(uint8_t mosi) {
-    if (is_read_multiblock && mosi == 0x4CU) [[unlikely]] {
+    if (is_read_multiblock && mosi == kCmd12WireByte) [[unlikely]] {
         is_read_multiblock = false;
         cmd_buffer[0] = mosi;
         cmd_bytes_received = 1;
@@ -254,7 +290,7 @@ void SDCard::HandleReadDataTokenState(uint8_t mosi, uint8_t& miso) {
         miso = 0xFFU;
         return;
     }
-    miso = 0xFEU;
+    miso = kTokenStartBlock;
     data_index = 0;
     state = State::READ_DATA_BLOCK;
 }
@@ -265,7 +301,7 @@ void SDCard::HandleReadDataBlockState(uint8_t mosi, uint8_t& miso) {
         return;
     }
     miso = data_buffer[static_cast<size_t>(data_index++)];
-    if (data_index == 512) [[unlikely]] {
+    if (data_index == static_cast<int>(kSectorSize)) [[unlikely]] {
         state = State::READ_DATA_CRC;
         data_index = 0;
     }
@@ -298,10 +334,10 @@ void SDCard::HandleReadDataCrcState(uint8_t mosi, uint8_t& miso) {
 }
 
 void SDCard::HandleWriteDataTokenState(uint8_t mosi) {
-    if (mosi == 0xFEU || (is_write_multiblock && mosi == 0xFCU)) {
+    if (mosi == kTokenStartBlock || (is_write_multiblock && mosi == kTokenStartMultiWrite)) {
         data_index = 0;
         state = State::WRITE_DATA_BLOCK;
-    } else if (is_write_multiblock && mosi == 0xFDU) {
+    } else if (is_write_multiblock && mosi == kTokenStopTran) {
         is_write_multiblock = false;
         write_busy_bytes = 5;
         state = State::WRITE_BUSY;
@@ -313,7 +349,7 @@ void SDCard::HandleWriteDataTokenState(uint8_t mosi) {
 
 void SDCard::HandleWriteDataBlockState(uint8_t mosi) {
     data_buffer[static_cast<size_t>(data_index++)] = mosi;
-    if (data_index == 512) [[unlikely]] {
+    if (data_index == static_cast<int>(kSectorSize)) [[unlikely]] {
         state = State::WRITE_DATA_CRC;
         data_index = 0;
     }
@@ -329,14 +365,14 @@ void SDCard::HandleWriteDataCrcState(uint8_t mosi, uint8_t& miso) {
     data_index++;
     if (data_index == 3) {
         if (crc_enabled && received_crc != SDCardCrc::ComputeCrc16(data_buffer)) {
-            miso = 0x0BU;
+            miso = kDataRespCrcError;
             state = State::IDLE;
         } else {
             WriteBlockToImage();
             if (is_write_multiblock) {
                 current_lba++;
             }
-            miso = 0x05U;
+            miso = kDataRespAccepted;
             write_busy_bytes = 5;
             state = State::WRITE_BUSY;
         }
@@ -370,15 +406,14 @@ void SDCard::HandleCmd12BusyState(uint8_t& miso) {
 
 void SDCard::ProcessCommand() {
     uint8_t cmd = cmd_buffer[0] & 0x3FU;
-    uint32_t arg = (static_cast<uint32_t>(cmd_buffer[1]) << 24) | (static_cast<uint32_t>(cmd_buffer[2]) << 16) |
-                   (static_cast<uint32_t>(cmd_buffer[3]) << 8) | static_cast<uint32_t>(cmd_buffer[4]);
+    uint32_t arg = ByteUtils::ReadBE32(cmd_buffer, 1U);
 
     response_index = 0;
     response_size = 0;
 
-    if (cmd == 0 || cmd == 8) {
+    if (cmd == kCmd0 || cmd == kCmd8) {
         if (cmd_buffer[5] != SDCardCrc::ComputeCrc7(cmd_buffer)) {
-            QueueResponse1(0x09U);
+            QueueResponse1(kR1IdleCrcError);
             return;
         }
     }
@@ -393,11 +428,11 @@ void SDCard::ProcessCommand() {
 void SDCard::HandleAcmd(uint8_t cmd, uint32_t arg) {
     is_acmd = false;
     switch (cmd) {
-        case 41:
+        case kAcmd41:
             HandleAcmd41(arg);
             break;
         default:
-            QueueResponse1(0x04U);
+            QueueResponse1(kR1IllegalCmd);
             break;
     }
 }
@@ -405,101 +440,100 @@ void SDCard::HandleAcmd(uint8_t cmd, uint32_t arg) {
 void SDCard::HandleAcmd41(uint32_t arg) {
     if (acmd41_attempts < acmd41_target_attempts) {
         acmd41_attempts++;
-        QueueResponse1(0x01U);
+        QueueResponse1(kR1Idle);
     } else {
         is_sdhc = ((arg >> 30) & 1U) != 0;  // ACMD41 HCS bit
-        QueueResponse1(0x00U);
+        QueueResponse1(kR1Ready);
         is_initialized = true;
     }
 }
 
 void SDCard::HandleStandardCmd(uint8_t cmd, uint32_t arg) {
     switch (cmd) {
-        case 0:
+        case kCmd0:
             HandleCmd0();
             break;
-        case 8:
+        case kCmd8:
             HandleCmd8(arg);
             break;
-        case 12:
+        case kCmd12:
             HandleCmd12();
             break;
-        case 13:
+        case kCmd13:
             HandleCmd13();
             break;
-        case 16:
+        case kCmd16:
             HandleCmd16();
             break;
-        case 17:
+        case kCmd17:
             HandleCmd17(arg);
             break;
-        case 18:
+        case kCmd18:
             HandleCmd18(arg);
             break;
-        case 24:
+        case kCmd24:
             HandleCmd24(arg);
             break;
-        case 25:
+        case kCmd25:
             HandleCmd25(arg);
             break;
-        case 55:
+        case kCmd55:
             HandleCmd55();
             break;
-        case 58:
+        case kCmd58:
             HandleCmd58();
             break;
-        case 59:
+        case kCmd59:
             HandleCmd59(arg);
             break;
         default:
-            QueueResponse1(is_initialized ? 0x04U : 0x05U);
+            QueueResponse1(is_initialized ? kR1IllegalCmd : kR1IdleIllegal);
             break;
     }
 }
 
 void SDCard::HandleCmd0() {
-    QueueResponse1(0x01U);
+    QueueResponse1(kR1Idle);
     is_initialized = false;
     acmd41_attempts = 0;
     acmd41_target_attempts = static_cast<uint8_t>((NextRandom() % 6U) + 1U);
 }
 
 void SDCard::HandleCmd8(uint32_t arg) {
-    QueueResponse7(0x01U, arg & 0xFFFU);
+    QueueResponse3(kR1Idle, arg & 0xFFFU);
 }
 
 void SDCard::HandleCmd12() {
     is_read_multiblock = false;
     cmd12_busy_bytes = 2;
-    QueueResponse1(0x00U);
+    QueueResponse1(kR1Ready);
 }
 
 void SDCard::HandleCmd13() {
-    QueueResponse2(is_initialized ? 0x00U : 0x01U, sd_status_byte);
+    QueueResponse2(is_initialized ? kR1Ready : kR1Idle, sd_status_byte);
 }
 
 void SDCard::HandleCmd16() {
     // Fixed 512-byte sector size
-    QueueResponse1(is_initialized ? 0x00U : 0x01U);
+    QueueResponse1(is_initialized ? kR1Ready : kR1Idle);
 }
 
-bool SDCard::PrepareBlockTransfer(uint32_t arg, State nextState, bool isMultiblock, bool isWrite) {
-    (void)nextState;
+bool SDCard::PrepareBlockTransfer(uint32_t arg, bool isMultiblock, bool isWrite) {
     if (!is_initialized) {
-        QueueResponse1(0x05U);
+        QueueResponse1(kR1IdleIllegal);
         return false;
     }
     if (arg >= storage.GetTotalBlocks() && is_sdhc) {
-        sd_status_byte |= 0x40U;
-        QueueResponse1(0x40U);
+        sd_status_byte |= kR1ParamError;
+        QueueResponse1(kR1ParamError);
         return false;
     }
     current_lba = arg;
     if (!is_sdhc) {
-        current_lba /= 512U;
+        current_lba /= static_cast<uint32_t>(kSectorSize);
         if (current_lba >= storage.GetTotalBlocks()) {
-            sd_status_byte |= 0x40U;
-            QueueResponse1(0x40U);
+            sd_status_byte |= kR1ParamError;
+            QueueResponse1(kR1ParamError);
             return false;
         }
     }
@@ -509,40 +543,40 @@ bool SDCard::PrepareBlockTransfer(uint32_t arg, State nextState, bool isMultiblo
         is_read_multiblock = isMultiblock;
         ReadBlockFromImage();
     }
-    QueueResponse1(0x00U);
+    QueueResponse1(kR1Ready);
     return true;
 }
 
 void SDCard::HandleCmd17(uint32_t arg) {
-    PrepareBlockTransfer(arg, State::READ_PENDING, false, false);
+    PrepareBlockTransfer(arg, false, false);
 }
 
 void SDCard::HandleCmd18(uint32_t arg) {
-    PrepareBlockTransfer(arg, State::READ_PENDING, true, false);
+    PrepareBlockTransfer(arg, true, false);
 }
 
 void SDCard::HandleCmd24(uint32_t arg) {
-    PrepareBlockTransfer(arg, State::WRITE_DATA_TOKEN, false, true);
+    PrepareBlockTransfer(arg, false, true);
 }
 
 void SDCard::HandleCmd25(uint32_t arg) {
-    PrepareBlockTransfer(arg, State::WRITE_DATA_TOKEN, true, true);
+    PrepareBlockTransfer(arg, true, true);
 }
 
 void SDCard::HandleCmd55() {
-    QueueResponse1(is_initialized ? 0x00U : 0x01U);
+    QueueResponse1(is_initialized ? kR1Ready : kR1Idle);
     is_acmd = true;
 }
 
 void SDCard::HandleCmd58() {
     // OCR bit 30: Card Capacity Status
-    uint32_t ocr = is_sdhc ? 0xC0FF8000U : 0x80FF8000U;
-    QueueResponse3(is_initialized ? 0x00U : 0x01U, ocr);
+    uint32_t ocr = is_sdhc ? kOcrSdhc : kOcrSdsc;
+    QueueResponse3(is_initialized ? kR1Ready : kR1Idle, ocr);
 }
 
 void SDCard::HandleCmd59(uint32_t arg) {
     crc_enabled = (arg & 1U) != 0;
-    QueueResponse1(is_initialized ? 0x00U : 0x01U);
+    QueueResponse1(is_initialized ? kR1Ready : kR1Idle);
 }
 
 void SDCard::QueueResponse1(uint8_t response1) {
@@ -562,17 +596,10 @@ void SDCard::QueueResponse2(uint8_t response1, uint8_t response2) {
 
 void SDCard::QueueResponse3(uint8_t response1, uint32_t response3) {
     response_buffer[0] = response1;
-    response_buffer[1] = static_cast<uint8_t>((response3 >> 24) & 0xFFU);
-    response_buffer[2] = static_cast<uint8_t>((response3 >> 16) & 0xFFU);
-    response_buffer[3] = static_cast<uint8_t>((response3 >> 8) & 0xFFU);
-    response_buffer[4] = static_cast<uint8_t>(response3 & 0xFFU);
+    ByteUtils::WriteBE32(response_buffer, 1U, response3);
     response_size = 5;
     response_index = 0;
     state = State::WAIT_RESPONSE;
-}
-
-void SDCard::QueueResponse7(uint8_t response1, uint32_t response7) {
-    QueueResponse3(response1, response7);
 }
 
 void SDCard::ReadBlockFromImage() {

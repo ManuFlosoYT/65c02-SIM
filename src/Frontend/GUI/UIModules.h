@@ -31,7 +31,6 @@ class DebuggerHost;
 class IDEPanel;
 class LCDPanel;
 class MIDIWorkspacePanel;
-class RegistersPanel;
 class ScriptConsolePanel;
 class SIDViewerPanel;
 class VideoRenderSurface;
@@ -40,7 +39,6 @@ struct DebuggerContext;
 
 struct WorkspacePanels {
     ControlPanel& controlPanel;
-    RegistersPanel& registersPanel;
     LCDPanel& lcdPanel;
     VRAMViewerPanel& vramPanel;
     SIDViewerPanel& sidPanel;

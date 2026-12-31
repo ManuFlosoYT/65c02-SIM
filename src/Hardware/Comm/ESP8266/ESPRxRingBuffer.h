@@ -27,7 +27,7 @@ public:
     ESPRxRingBuffer& operator=(ESPRxRingBuffer&&) = delete;
 
     [[nodiscard]] inline bool HasData() const noexcept {
-        return (statusReg.load(std::memory_order_relaxed) & 0x80) != 0;
+        return (statusReg.load(std::memory_order_relaxed) & kRxReadyBit) != 0U;
     }
 
     [[nodiscard]] inline bool IsFull() const noexcept {
@@ -75,11 +75,8 @@ public:
         const uint32_t tail = rxTail.load(std::memory_order_relaxed);
         const uint32_t head = rxHead.load(std::memory_order_acquire);
         if (tail == head) {
-            if ((statusReg.load(std::memory_order_relaxed) & 0x80) != 0) {
-                statusReg.fetch_and(0x7F, std::memory_order_seq_cst);
-                if (rxHead.load(std::memory_order_seq_cst) != tail) {
-                    statusReg.fetch_or(0x80, std::memory_order_release);
-                }
+            if ((statusReg.load(std::memory_order_relaxed) & kRxReadyBit) != 0U) {
+                ClearReadyIfEmpty(tail);
             }
             return false;
         }
@@ -89,10 +86,7 @@ public:
         rxTail.store(nextTail, std::memory_order_release);
         if (nextTail == head) {
             // Re-check rxHead after clearing bit 7 to avoid losing a concurrent producer push.
-            statusReg.fetch_and(0x7F, std::memory_order_seq_cst);
-            if (rxHead.load(std::memory_order_seq_cst) != nextTail) {
-                statusReg.fetch_or(0x80, std::memory_order_release);
-            }
+            ClearReadyIfEmpty(nextTail);
         }
         return true;
     }
@@ -101,6 +95,15 @@ private:
     static constexpr size_t kRxBufferSize = 65536;
     static constexpr uint32_t kRxBufferMask = 0xFFFFU;
     static constexpr uint32_t kRxBackpressureLimit = 2048;
+    static constexpr Byte kRxReadyBit = 0x80U;
+    static constexpr Byte kRxReadyClearMask = 0x7FU;
+
+    [[gnu::always_inline]] inline void ClearReadyIfEmpty(uint32_t expectedHead) noexcept {
+        statusReg.fetch_and(kRxReadyClearMask, std::memory_order_seq_cst);
+        if (rxHead.load(std::memory_order_seq_cst) != expectedHead) {
+            statusReg.fetch_or(kRxReadyBit, std::memory_order_release);
+        }
+    }
 
     inline bool PushChunks(std::span<const std::string_view> chunks) {
         size_t totalSize = 0;
@@ -133,7 +136,7 @@ private:
                     writePos = (writePos + static_cast<uint32_t>(chunk.size())) & kRxBufferMask;
                 }
                 rxHead.store(head + static_cast<uint32_t>(totalSize), std::memory_order_seq_cst);
-                statusReg.fetch_or(0x80, std::memory_order_seq_cst);
+                statusReg.fetch_or(kRxReadyBit, std::memory_order_seq_cst);
                 enqueued = true;
             }
         }

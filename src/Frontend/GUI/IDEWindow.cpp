@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cfloat>
 #include <format>
-#include <fstream>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -18,23 +17,14 @@
 #include "Frontend/Control/RomCartridgeController.h"
 #include "Frontend/Control/SDKManager.h"
 #include "Frontend/Control/StorageScriptController.h"
+#include "Frontend/GUI/ImGuiHelpers.h"
 #include "Frontend/GUI/SourceHoverInspector.h"
+#include "Frontend/GUI/Style/Style.h"
 #include "Frontend/Platform/PlatformCapabilities.h"
 #include "Frontend/Platform/PlatformFileTransfer.h"
+#include "Hardware/Core/FileUtils.h"
 
 namespace GUI {
-
-namespace {
-
-void ShowHoveredTooltip(std::string_view text, ImGuiHoveredFlags flags = ImGuiHoveredFlags_None) {
-    if (ImGui::IsItemHovered(flags)) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted(text.data(), text.data() + text.size());
-        ImGui::EndTooltip();
-    }
-}
-
-}  // namespace
 
 void IDEPanel::ToggleOpen(Control::IDEState& ide) {
     ide.open = !ide.open;
@@ -165,11 +155,9 @@ void IDEPanel::RequestOpenFile(Control::IDEState& ide,
                 docStore_.OpenDocument(ide, picked.pathOrName, content);
                 return;
             }
-            std::ifstream fileIn(picked.pathOrName);
-            if (fileIn) {
-                std::ostringstream stringStream;
-                stringStream << fileIn.rdbuf();
-                docStore_.OpenDocument(ide, picked.pathOrName, stringStream.str());
+            std::string content;
+            if (Hardware::FileUtils::ReadTextFile(picked.pathOrName, content)) {
+                docStore_.OpenDocument(ide, picked.pathOrName, content);
             } else {
                 ide.outputLog = "Failed to open " + picked.pathOrName;
             }
@@ -452,8 +440,8 @@ void IDEPanel::DrawBuildOutput(Control::IDEState& ide) {
 
                 if (entry.kind == CachedOutputLine::Kind::Diagnostic && entry.diagnosticIndex.has_value()) {
                     const auto& diag = cachedDiagnostics_[*entry.diagnosticIndex];
-                    const ImVec4 color = diag.isError ? ImVec4(1.0F, 0.4F, 0.4F, 1.0F)
-                                                      : ImVec4(1.0F, 0.85F, 0.3F, 1.0F);
+                    const ImVec4 color = diag.isError ? Theme::ErrorSoft
+                                                      : Theme::WarningSoft;
                     ImGui::PushStyleColor(ImGuiCol_Text, color);
                     if (ImGui::Selectable(entry.selectableLabel.c_str(), false)) {
                         docStore_.JumpToDiagnostic(diag);
@@ -461,13 +449,9 @@ void IDEPanel::DrawBuildOutput(Control::IDEState& ide) {
                     ImGui::PopStyleColor();
                     ShowHoveredTooltip(entry.tooltipText);
                 } else if (entry.kind == CachedOutputLine::Kind::Error) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.4F, 0.4F, 1.0F));
-                    ImGui::TextUnformatted(entry.text.c_str(), entry.text.c_str() + entry.text.size());
-                    ImGui::PopStyleColor();
+                    DrawColoredText(Theme::ErrorSoft, entry.text);
                 } else if (entry.kind == CachedOutputLine::Kind::Success) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.4F, 1.0F, 0.4F, 1.0F));
-                    ImGui::TextUnformatted(entry.text.c_str(), entry.text.c_str() + entry.text.size());
-                    ImGui::PopStyleColor();
+                    DrawColoredText(Theme::SuccessBright, entry.text);
                 } else {
                     ImGui::TextUnformatted(entry.text.c_str(), entry.text.c_str() + entry.text.size());
                 }

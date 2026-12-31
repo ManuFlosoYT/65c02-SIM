@@ -2,7 +2,7 @@
 
 namespace Frontend::GL {
 
-std::string AdaptShaderSource(std::string_view source, bool /*isFragment*/) {
+std::string AdaptShaderSource(std::string_view source) {
     std::string finalSrc = "#version 300 es\nprecision highp float;\n";
     std::string body(source);
     const std::size_t verPos = body.find("#version");

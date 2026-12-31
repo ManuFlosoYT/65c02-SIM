@@ -29,6 +29,8 @@ public:
     void ConfirmCartridgeAction(bool saveChanges);
 
 private:
+    void DispatchCartridgeAction(PendingCartridgeAction action);
+
     AppState& state_;
     BackendLifecycleController& lifecycle_;
 };

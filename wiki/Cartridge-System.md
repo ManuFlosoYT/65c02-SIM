@@ -113,7 +113,7 @@ The memory bus configuration allows cartridges to customize the 64 KB address sp
 | `ROM` | 32 KB (`$8000`) | `$8000 - $FFFF` | System Firmware ROM & Interrupt Vectors |
 | `ACIA` | 4 Bytes (`$0004`) | `$5000` or `$7FC0` | W65C51N Serial UART Communications Controller |
 | `VIA` | 16 Bytes (`$0010`)| `$6000` or `$7FD0` | W65C22 Versatile Interface Adapter (I/O, Timers) |
-| `ESP8266` / `ESP32` | 4 Bytes (`$0004`) | `$5004` or `$7FC4` | WiFi Networking Coprocessor |
+| `ESP8266` | 4 Bytes (`$0004`) | `$5004` or `$7FC4` | WiFi Networking Coprocessor |
 | `SD Card` | 4 Bytes (`$0004`) | `$5008` or `$7FC8` | SPI Mass Storage Host Controller |
 | `SID` | 32 Bytes (`$0020`)| `$4800` or `$7FE0` | MOS 6581 / 8580 Sound Interface Device |
 | `GPU` | 8 KB (`$2000`) | `$2000 - $3FFF` | 100x75 Standard Color Framebuffer |
@@ -121,7 +121,7 @@ The memory bus configuration allows cartridges to customize the 64 KB address sp
 | `LCD` | Dynamic | VIA Port B | HD44780 2x16 Character Display |
 
 ### 3.2 Overlap Validation Algorithm
-To prevent bus conflicts, [`CartridgeManifestParser::ValidateNoInvalidOverlaps()`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeManifestParser.h#L20) sorts device entries by start address and validates bounds:
+The allowed device table lives in [`Core::kSupportedCartridgeDevices`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/Cartridge.h) (shared by `CartridgeManifestParser` and `SystemConfigurator`). [`Core::CartridgeManifestParser`](https://github.com/ManuFlosoYT/65c02-SIM/blob/master/src/Hardware/Core/CartridgeManifestParser.cpp) sorts device entries by start address and validates bounds:
 
 1. **Mandatory Devices**: Every bus configuration must define both a `RAM` device and a `ROM` device.
 2. **Device Segregation**: Devices are segregated into **Memory Blocks** (`RAM`, `ROM`) and **MMIO Peripherals** (`ACIA`, `VIA`, `SID`, `GPU`, `ESP8266`, `SD Card`).

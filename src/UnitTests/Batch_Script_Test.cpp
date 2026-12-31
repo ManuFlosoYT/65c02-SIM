@@ -12,22 +12,16 @@
 #include <string_view>
 #include <vector>
 
+#include "Hardware/Core/ByteUtils.h"
+
 namespace {
 
 [[nodiscard]] constexpr std::string_view trim(std::string_view sv) noexcept {
-    const auto start = sv.find_first_not_of(" \t\r\n");
-    if (start == std::string_view::npos) {
-        return {};
-    }
-    const auto end = sv.find_last_not_of(" \t\r\n");
-    return sv.substr(start, end - start + 1);
+    return Hardware::ByteUtils::TrimAscii(sv);
 }
 
 [[nodiscard]] constexpr char to_ascii_lower(char c) noexcept {
-    if (c >= 'A' && c <= 'Z') {
-        return static_cast<char>(c + ('a' - 'A'));
-    }
-    return c;
+    return Hardware::ByteUtils::ToLowerAscii(c);
 }
 
 [[nodiscard]] constexpr bool iequals(std::string_view a, std::string_view b) noexcept {
@@ -114,10 +108,6 @@ public:
 
     [[nodiscard]] size_t size() const noexcept {
         return lines_.size() - lines_executed_;
-    }
-
-    [[nodiscard]] size_t total_enqueued() const noexcept {
-        return lines_.size();
     }
 
     [[nodiscard]] bool is_active() const noexcept {

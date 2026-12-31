@@ -4,13 +4,12 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <unordered_map>
 
 #include "Frontend/Control/IDEState.h"
 #include "Frontend/Control/SDKManager.h"
 #include "Frontend/GUI/IDEUtils.h"
+#include "Hardware/Core/FileUtils.h"
 
 namespace GUI {
 
@@ -131,12 +130,7 @@ void IDEDocumentStore::OpenLibInTab(const std::string& lib) {
     const std::string path = Control::SDKManager::ResolveLibPath(lib);
     std::string content;
     if (!path.empty()) {
-        std::ifstream fileIn(path);
-        if (fileIn) {
-            std::ostringstream stringStream;
-            stringStream << fileIn.rdbuf();
-            content = stringStream.str();
-        }
+        (void)Hardware::FileUtils::ReadTextFile(path, content);
     }
 
     IDETab tab;
@@ -236,9 +230,7 @@ bool IDEDocumentStore::SaveActiveDocument(Control::IDEState& ide, const std::str
         ide.code = GetSanitizedTabCode(*tab);
     }
     ide.currentFilePath = filePath;
-    std::ofstream fileOut(ide.currentFilePath);
-    if (fileOut) {
-        fileOut << ide.code;
+    if (Hardware::FileUtils::WriteTextFile(ide.currentFilePath, ide.code)) {
         ide.outputLog = "Saved " + ide.currentFilePath;
         return true;
     }

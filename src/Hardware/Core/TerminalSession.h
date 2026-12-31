@@ -30,14 +30,8 @@ class TerminalSession final : public Hardware::ISerializable {
     [[nodiscard]] const Cell& GetCell(int col, int row) const;
     [[nodiscard]] int GetCursorX() const noexcept;
     [[nodiscard]] int GetCursorY() const noexcept;
-    [[nodiscard]] bool IsCursorVisible() const noexcept;
-    [[nodiscard]] size_t GetScrollbackCount() const noexcept;
-    [[nodiscard]] const std::string& GetScrollbackLine(size_t index) const noexcept;
-    [[nodiscard]] bool IsAlternateScreen() const noexcept;
     [[nodiscard]] uint32_t GetDefaultFg() const noexcept;
     [[nodiscard]] uint32_t GetDefaultBg() const noexcept;
-    [[nodiscard]] uint64_t GetVersion() const noexcept;
-    [[nodiscard]] std::mutex& GetMutex() const noexcept;
     void CaptureRenderSnapshot(RenderSnapshot& outSnapshot) const;
 
     void Clear();

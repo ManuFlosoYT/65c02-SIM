@@ -34,7 +34,6 @@ public:
     void Destroy() noexcept;
 
     [[nodiscard]] GLuint VramTexture() const noexcept { return vramTexture_; }
-    [[nodiscard]] GLuint SidTexture() const noexcept { return sidTexture_; }
     [[nodiscard]] GLuint SidFBO() const noexcept { return sidFBO_; }
     [[nodiscard]] GLuint LastDisplayTex() const noexcept { return lastDisplayTex_; }
     [[nodiscard]] int LastDisplayW() const noexcept { return lastDisplayW_; }

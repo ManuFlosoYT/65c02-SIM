@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <string>
 
+#include "Hardware/Core/ByteUtils.h"
+
 namespace GUI {
 
 class TerminalInputMapper {
@@ -40,31 +42,8 @@ public:
         return false;
     }
 
-    static inline size_t CodepointToUtf8(uint32_t cp, std::array<char, 5>& out) {
-        out.fill(0);
-        if (cp < 0x80) {
-            out[0] = static_cast<char>(cp);
-            return 1;
-        }
-        if (cp < 0x800) {
-            out[0] = static_cast<char>(0xC0 | (cp >> 6));
-            out[1] = static_cast<char>(0x80 | (cp & 0x3F));
-            return 2;
-        }
-        if (cp < 0x10000) {
-            out[0] = static_cast<char>(0xE0 | (cp >> 12));
-            out[1] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            out[2] = static_cast<char>(0x80 | (cp & 0x3F));
-            return 3;
-        }
-        if (cp < 0x110000) {
-            out[0] = static_cast<char>(0xF0 | (cp >> 18));
-            out[1] = static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-            out[2] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            out[3] = static_cast<char>(0x80 | (cp & 0x3F));
-            return 4;
-        }
-        return 0;
+    static inline size_t CodepointToUtf8(uint32_t cp, std::array<char, 5>& out) noexcept {
+        return Hardware::ByteUtils::EncodeUtf8(cp, out);
     }
 };
 

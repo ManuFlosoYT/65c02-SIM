@@ -2,11 +2,9 @@
 #include "Hardware/Core/ISerializable.h"
 
 #include <algorithm>
-#include <cmath>
 #include <chrono>
 #include <istream>
 #include <mutex>
-#include <numbers>
 #include <ostream>
 #include <vector>
 
@@ -74,7 +72,7 @@ void SID::SetCpuClockRate(double rate) {
 
     uint64_t newRate = static_cast<uint64_t>(rate);
     if (newRate == 0) {
-        newRate = 1000000;
+        newRate = static_cast<uint64_t>(kDefaultCpuClockHz);
     }
     if (newRate == cpuClockRateInt.load(std::memory_order_relaxed)) {
         return;
@@ -82,10 +80,6 @@ void SID::SetCpuClockRate(double rate) {
     cpuClockRateInt.store(newRate, std::memory_order_relaxed);
     trackerFramePeriod.store(newRate / 60ULL, std::memory_order_relaxed);
     twoFramesClocks.store((2ULL * newRate) / 60ULL, std::memory_order_relaxed);
-}
-
-void SID::SetClockRate(double newClockRate) {
-    SetCpuClockRate(newClockRate);
 }
 
 void SID::SyncDormantEnvelopes() {
@@ -168,11 +162,7 @@ void SID::EnableSound(bool enable) {
     }
 
     soundEnabled.store(enable, std::memory_order_relaxed);
-    const bool paused = emulationPaused.load(std::memory_order_relaxed);
-    if (enable && !paused) {
-        audioSink.OnResumePlayback(enable);
-    }
-
+    ResumeAudioPlayback();
     UpdateAudioState();
 }
 
@@ -191,11 +181,16 @@ void SID::SetEmulationPaused(bool paused) {
     }
 
     emulationPaused.store(paused, std::memory_order_relaxed);
+    ResumeAudioPlayback();
+    UpdateAudioState();
+}
+
+void SID::ResumeAudioPlayback() {
     const bool snd = soundEnabled.load(std::memory_order_relaxed);
-    if (!paused && snd) {
+    const bool paused = emulationPaused.load(std::memory_order_relaxed);
+    if (snd && !paused) {
         audioSink.OnResumePlayback(snd);
     }
-    UpdateAudioState();
 }
 
 void SID::UpdateAudioState() {
@@ -454,7 +449,7 @@ void SID::ClockBatchImpl(uint32_t sidTicks) {
     for (uint32_t t = 0U; t < sidTicks; ++t) {
         if (clockCounter >= nextTracker) [[unlikely]] {
             const uint64_t period = trackerFramePeriod.load(std::memory_order_relaxed);
-            nextTracker = clockCounter + (period > 0ULL ? period : 16666ULL);
+            nextTracker = clockCounter + (period > 0ULL ? period : SidConstants::kDefaultTrackerFramePeriod);
             nextTrackerFrameClock = nextTracker;
             trackerLogger.CommitFrame();
         }

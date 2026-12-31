@@ -14,8 +14,6 @@ class BackendLifecycleController {
 public:
     explicit BackendLifecycleController(AppState& state, RecordingController* recording = nullptr) noexcept;
 
-    void SetRecordingController(RecordingController* recording) noexcept { recording_ = recording; }
-
     bool CreateBackend(int sidSampleRate = kDefaultSidSampleRate);
     void DestroyBackend();
     bool RecreateBackend(int sidSampleRate = kDefaultSidSampleRate);

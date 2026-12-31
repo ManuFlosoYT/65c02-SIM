@@ -2,7 +2,6 @@
 #include "Hardware/Core/Logger.h"
 
 #include <algorithm>
-#include <iostream>
 
 namespace Hardware {
 
@@ -72,6 +71,25 @@ void SIDAudioSink::UpdateAudioState(bool soundEnabled, bool emulationPaused) {
     }
 }
 
+void SIDAudioSink::ReplaceRecorder(const std::string& filename) {
+    auto newRecorder = std::make_unique<AudioRecorder>();
+    if (!newRecorder->Start(filename, sampleRate)) {
+        return;
+    }
+    std::unique_ptr<AudioRecorder> oldRecorder;
+    {
+        std::lock_guard<std::mutex> lock(sinkControlMutex);
+        oldRecorder = std::move(recorder);
+        recorder = std::move(newRecorder);
+        pendingFilename.clear();
+        hasRecorderFlag.store(true, std::memory_order_release);
+        isRecordingFlag.store(true, std::memory_order_release);
+    }
+    if (oldRecorder) {
+        oldRecorder->Stop();
+    }
+}
+
 void SIDAudioSink::OnResumePlayback(bool soundEnabled) {
     if (!soundEnabled) {
         return;
@@ -84,21 +102,7 @@ void SIDAudioSink::OnResumePlayback(bool soundEnabled) {
         }
         filenameToStart = pendingFilename;
     }
-    auto newRecorder = std::make_unique<AudioRecorder>();
-    if (newRecorder->Start(filenameToStart, sampleRate)) {
-        std::unique_ptr<AudioRecorder> oldRecorder;
-        {
-            std::lock_guard<std::mutex> lock(sinkControlMutex);
-            oldRecorder = std::move(recorder);
-            recorder = std::move(newRecorder);
-            pendingFilename.clear();
-            hasRecorderFlag.store(true, std::memory_order_release);
-            isRecordingFlag.store(true, std::memory_order_release);
-        }
-        if (oldRecorder) {
-            oldRecorder->Stop();
-        }
-    }
+    ReplaceRecorder(filenameToStart);
 }
 
 void SIDAudioSink::FlushVisualizerStaging() noexcept {
@@ -149,22 +153,7 @@ void SIDAudioSink::FlushAvailableOutput(SIDResampler& resampler, bool emulationP
 
 void SIDAudioSink::StartRecording(const std::string& filename, bool emulationPaused, bool soundEnabled) {
     if (!emulationPaused && soundEnabled) {
-        auto newRecorder = std::make_unique<AudioRecorder>();
-        if (!newRecorder->Start(filename, sampleRate)) {
-            return;
-        }
-        std::unique_ptr<AudioRecorder> oldRecorder;
-        {
-            std::lock_guard<std::mutex> lock(sinkControlMutex);
-            oldRecorder = std::move(recorder);
-            recorder = std::move(newRecorder);
-            pendingFilename.clear();
-            hasRecorderFlag.store(true, std::memory_order_release);
-            isRecordingFlag.store(true, std::memory_order_release);
-        }
-        if (oldRecorder) {
-            oldRecorder->Stop();
-        }
+        ReplaceRecorder(filename);
     } else {
         std::lock_guard<std::mutex> lock(sinkControlMutex);
         pendingFilename = filename;

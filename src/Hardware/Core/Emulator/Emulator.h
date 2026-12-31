@@ -3,7 +3,6 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <iosfwd>
 #include <span>
 #include <string>
 #include <string_view>
@@ -33,7 +32,7 @@ class Emulator final : public Backend::IEmulatorBackend {
 
     [[nodiscard]] bool HasError() const noexcept override { return hasError; }
     [[nodiscard]] const std::string& GetLastError() const noexcept override { return lastError; }
-    void SetError(std::string_view msg) override {
+    void SetError(std::string_view msg) {
         hasError = true;
         lastError = std::string(msg);
     }
@@ -77,7 +76,6 @@ class Emulator final : public Backend::IEmulatorBackend {
     void SetGPUEnabled(bool enabled) override;
     [[nodiscard]] bool IsGPUEnabled() const override;
     void SetRasterBeamSlowMotion(bool enabled) override;
-    [[nodiscard]] bool IsRasterBeamSlowMotion() const override;
     void SetSIDEnabled(bool enabled) override;
 
     void SetESPEnabled(bool enabled) override;
@@ -95,7 +93,6 @@ class Emulator final : public Backend::IEmulatorBackend {
 
     Hardware::SID& GetSID() override;
     [[nodiscard]] const Hardware::SID& GetSID() const override;
-    [[nodiscard]] bool IsSIDEnabled() const override { return rig.sidEnabled; }
     Hardware::VIA& GetVIA();
     Hardware::ROM& GetROM() override;
     Hardware::SDCard& GetSDCard() override;
@@ -154,23 +151,20 @@ class Emulator final : public Backend::IEmulatorBackend {
 
     void SetupHardware();
     void SetRewindSnapshotsEnabled(bool enabled) override;
-    void SetRewindInterval(int n);
-    [[nodiscard]] int GetRewindInterval() const;
     void ClearRewindBuffer();
     void SaveStateToBuffer();
 
-    EmulationEngine& GetEngine() { return engine; }
-    [[nodiscard]] const EmulationEngine& GetEngine() const { return engine; }
-    SavestateManager& GetSavestateManager() { return savestateManager; }
-    [[nodiscard]] const SavestateManager& GetSavestateManager() const { return savestateManager; }
-
-    int ProcessBatch(int count, bool hooks, bool hasBreakpoints, bool hasComplex, int& batchInstructions,
-                     uint64_t& batchCpuCycles, uint64_t& batchGpuCycles, int& stopCode);
     void PublishActiveGpuFrame() noexcept;
-    void SaveInternalState(std::ostream& stateStream);
-    bool LoadInternalState(std::istream& stateStream);
 
    private:
+    void SetPeripheralEnabled(bool& flag, bool enabled) {
+        if (flag == enabled) {
+            return;
+        }
+        flag = enabled;
+        SetupHardware();
+    }
+
     HardwareRig rig;
     Hardware::ScriptEngine scriptEngine;
     EmulationEngine engine;
@@ -191,28 +185,13 @@ inline Hardware::GPU& Core::Emulator::GetGPU() { return *rig.activeGpu.load(std:
 inline void Core::Emulator::PublishActiveGpuFrame() noexcept { rig.PublishActiveGpuFrame(); }
 inline Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() { return rig.microDosGpu; }
 inline const Hardware::MicroDosGPU& Core::Emulator::GetMicroDosGPU() const { return rig.microDosGpu; }
-inline void Core::Emulator::SetGPUEnabled(bool enabled) {
-    if (rig.gpuEnabled == enabled) {
-        return;
-    }
-    rig.gpuEnabled = enabled;
-    SetupHardware();
-}
+inline void Core::Emulator::SetGPUEnabled(bool enabled) { SetPeripheralEnabled(rig.gpuEnabled, enabled); }
 inline bool Core::Emulator::IsGPUEnabled() const { return rig.gpuEnabled; }
 inline void Core::Emulator::SetRasterBeamSlowMotion(bool enabled) {
     rig.rasterBeamSlowMotion.store(enabled, std::memory_order_relaxed);
 }
-inline bool Core::Emulator::IsRasterBeamSlowMotion() const {
-    return rig.rasterBeamSlowMotion.load(std::memory_order_relaxed);
-}
 
-inline void Core::Emulator::SetESPEnabled(bool enabled) {
-    if (rig.espEnabled == enabled) {
-        return;
-    }
-    rig.espEnabled = enabled;
-    SetupHardware();
-}
+inline void Core::Emulator::SetESPEnabled(bool enabled) { SetPeripheralEnabled(rig.espEnabled, enabled); }
 inline bool Core::Emulator::IsESPEnabled() const { return rig.espEnabled; }
 inline Hardware::ESP8266& Core::Emulator::GetESP8266() { return rig.esp8266; }
 inline const Hardware::ESP8266& Core::Emulator::GetESP8266() const { return rig.esp8266; }
@@ -221,13 +200,7 @@ inline const Hardware::ACIA& Core::Emulator::GetACIA() const { return rig.acia; 
 inline void Core::Emulator::SetACIAESPBridge(bool enabled) { rig.serialBridge.SetACIAESPBridge(enabled); }
 inline bool Core::Emulator::IsACIAESPBridge() const { return rig.serialBridge.IsACIAESPBridge(); }
 
-inline void Core::Emulator::SetSDEnabled(bool enabled) {
-    if (rig.sdEnabled == enabled) {
-        return;
-    }
-    rig.sdEnabled = enabled;
-    SetupHardware();
-}
+inline void Core::Emulator::SetSDEnabled(bool enabled) { SetPeripheralEnabled(rig.sdEnabled, enabled); }
 inline bool Core::Emulator::IsSDEnabled() const { return rig.sdEnabled; }
 
 inline Hardware::SID& Core::Emulator::GetSID() { return rig.sid; }
@@ -290,8 +263,6 @@ inline void Core::Emulator::Rewind() { savestateManager.Rewind(); }
 inline bool Core::Emulator::CanRewind() const { return savestateManager.CanRewind(); }
 inline void Core::Emulator::StepBack() { savestateManager.StepBack(); }
 
-inline void Core::Emulator::SetRewindInterval(int n) { savestateManager.SetRewindInterval(n); }
-inline int Core::Emulator::GetRewindInterval() const { return savestateManager.GetRewindInterval(); }
 inline void Core::Emulator::ClearRewindBuffer() { savestateManager.ClearRewindBuffer(); }
 inline void Core::Emulator::SetRewindSnapshotsEnabled(bool enabled) { savestateManager.SetRewindSnapshotsEnabled(enabled); }
 inline void Core::Emulator::SaveStateToBuffer() { savestateManager.SaveStateToBuffer(); }

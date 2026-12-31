@@ -17,6 +17,12 @@ struct LatchResult {
 };
 
 struct HD44780BusLatch {
+    static constexpr Byte kDataNibbleMask = 0x0FU;
+    static constexpr Byte kPinRS = 0x10U;
+    static constexpr Byte kPinRW = 0x20U;
+    static constexpr Byte kPinEnable = 0x40U;
+    static constexpr Byte kInitFourBitNibble = 0x02U;
+
     Byte last_portb = 0;
     Byte current_high_nibble = 0;
     bool four_bit_mode = false;
@@ -35,17 +41,17 @@ struct HD44780BusLatch {
         Byte old_val = last_portb;
         last_portb = val;
 
-        if ((old_val & ~val & 0x40U) != 0U) {
-            Byte data_nibble = val & 0x0F;
-            bool regSelect = (val & 0x10) != 0;
-            bool readWrite = (val & 0x20) != 0;
+        if ((old_val & ~val & kPinEnable) != 0U) {
+            Byte data_nibble = val & kDataNibbleMask;
+            bool regSelect = (val & kPinRS) != 0U;
+            bool readWrite = (val & kPinRW) != 0U;
 
             if (readWrite) {
                 return {};
             }
 
             if (!four_bit_mode) {
-                if (!regSelect && data_nibble == 0x02) {
+                if (!regSelect && data_nibble == kInitFourBitNibble) {
                     four_bit_mode = true;
                     waiting_low_nibble = false;
                     is_init = true;

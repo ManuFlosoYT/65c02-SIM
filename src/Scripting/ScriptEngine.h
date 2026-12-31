@@ -23,7 +23,6 @@ class ScriptEngine {
 
     bool LoadAndRun(const std::string& filepath);
     void Stop();
-    [[nodiscard]] bool IsScriptRunning() const { return isRunning.load(); }
 
     [[nodiscard]] std::deque<std::string> GetOutput() const;
     void ClearOutput();
@@ -38,7 +37,6 @@ class ScriptEngine {
     struct Impl;
     std::unique_ptr<Impl> pImpl;
     
-    std::atomic<bool> isRunning{false};
     std::atomic<bool> hasPending{false};
 };
 

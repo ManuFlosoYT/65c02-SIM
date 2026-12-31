@@ -1,4 +1,5 @@
 #include "Frontend/Control/SDKInstaller.h"
+#include "Frontend/FrontendConstants.h"
 #include "Frontend/Platform/PlatformUtils.h"
 #include "Hardware/Core/Logger.h"
 #include "sdk_zip.h"
@@ -79,10 +80,10 @@ fs::path SDKInstaller::FindLocalSDKArchive() {
     std::error_code ec;
     const fs::path exeDir = Frontend::Platform::GetExecutableDirectory();
     const std::array<fs::path, 4> candidates = {
-        exeDir / "SDK.zip",
-        exeDir.parent_path() / "share" / "65c02-SIM" / "SDK.zip",
-        Frontend::Platform::GetAppDataDirectory() / "SDK.zip",
-        fs::current_path(ec) / "SDK.zip",
+        exeDir / Frontend::kSdkZipFilename,
+        exeDir.parent_path() / "share" / Frontend::kAppDirName / Frontend::kSdkZipFilename,
+        Frontend::Platform::GetAppDataDirectory() / Frontend::kSdkZipFilename,
+        fs::current_path(ec) / Frontend::kSdkZipFilename,
     };
 
     for (const auto& candidate : candidates) {

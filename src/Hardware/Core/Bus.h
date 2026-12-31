@@ -7,6 +7,7 @@
 #include "Hardware/Core/BreakpointManager.h"
 #include "Hardware/Core/BusAddressMapper.h"
 #include "Hardware/Core/BusTelemetry.h"
+#include "Hardware/Core/HardwareConstants.h"
 #include "Hardware/Core/IBusDevice.h"
 #include "Hardware/Core/ISerializable.h"
 #include "Hardware/Core/MemoryMap.h"
@@ -94,8 +95,8 @@ class Bus final : public ISerializable {
     [[gnu::noinline, gnu::cold]] Byte ReadSlow(Word address);
     [[gnu::noinline, gnu::cold]] void WriteSlow(Word address, Byte data);
 
-    alignas(64) std::array<Byte*, 256> pageReadMap{};
-    alignas(64) std::array<Byte*, 256> pageWriteMap{};
+    alignas(kCacheLineSize) std::array<Byte*, kPageCount> pageReadMap{};
+    alignas(kCacheLineSize) std::array<Byte*, kPageCount> pageWriteMap{};
     Hardware::BreakpointManager* watchpointTarget = nullptr;
     std::atomic<uint8_t> activeHooksMask{0};
     Word lastAddress = 0;

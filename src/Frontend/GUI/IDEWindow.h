@@ -38,9 +38,6 @@ public:
               Control::StorageScriptController& storage,
               const std::function<void(const std::string&)>& onOpenMidiFile);
 
-    [[nodiscard]] IDEDocumentStore& DocumentStore() noexcept { return docStore_; }
-    [[nodiscard]] const IDEDocumentStore& DocumentStore() const noexcept { return docStore_; }
-
 private:
     struct CachedOutputLine {
         enum class Kind : std::uint8_t { Normal, Diagnostic, Error, Success };

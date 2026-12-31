@@ -10,7 +10,6 @@ public:
     [[nodiscard]] Control::DebuggerMode Mode() const noexcept override { return Control::DebuggerMode::MemoryScanner; }
     [[nodiscard]] const char* Title() const noexcept override { return "Memory Scanner"; }
     void OnBackendChanged(Backend::IEmulatorBackend* backend) override;
-    void Reset() override;
     void Draw(DebuggerContext& ctx) override;
 
 private:

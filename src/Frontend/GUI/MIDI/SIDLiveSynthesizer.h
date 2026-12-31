@@ -52,10 +52,10 @@ class SIDLiveSynthesizer {
     void WriteReg(Hardware::SID& sid, std::uint8_t reg, std::uint8_t val, bool force = false);
 
     [[nodiscard]] std::uint16_t NoteToSIDFreq(double midiNote) const;
-    [[nodiscard]] std::uint16_t FreqHzToCutoffDAC(double hz, Hardware::SIDModel model) const;
+    [[nodiscard]] static std::uint16_t FreqHzToCutoffDAC(double hz, Hardware::SIDModel model) noexcept;
 
-    [[nodiscard]] int ComputePriority(int note, int channel, MIDITrackRole role, int mainChannel,
-                                      int bassChannel) const;
+    [[nodiscard]] static int ComputePriority(int note, int channel, MIDITrackRole role, int mainChannel,
+                                             int bassChannel);
 
     int AllocateVoice(int note, int channel, double nowSec, std::uint32_t features,
                       MIDITrackRole role, int mainChannel, int bassChannel);
@@ -71,11 +71,8 @@ class SIDLiveSynthesizer {
 
     void AllNotesOff(Hardware::SID& sid);
     void ReleaseAllActiveVoices();
-    void Reset();
 
     [[nodiscard]] bool AnyVoiceActive() const;
-    [[nodiscard]] const std::array<ActiveSIDVoice, 3>& GetVoices() const { return voices_; }
-    [[nodiscard]] std::array<ActiveSIDVoice, 3>& GetVoices() { return voices_; }
     [[nodiscard]] ActiveSIDVoice& GetVoice(std::size_t idx) { return voices_.at(idx); }
     [[nodiscard]] const ActiveSIDVoice& GetVoice(std::size_t idx) const { return voices_.at(idx); }
 

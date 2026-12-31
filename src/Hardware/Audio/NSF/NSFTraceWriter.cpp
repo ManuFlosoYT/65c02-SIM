@@ -1,4 +1,5 @@
 #include "Hardware/Audio/NSF/NSFTraceWriter.h"
+#include "Hardware/Core/ByteUtils.h"
 
 #include <cstddef>
 #include <format>
@@ -39,10 +40,9 @@ void AppendEscapedJsonString(std::string& out, std::string_view input) {
                 break;
             default:
                 if (ch < 0x20U || ch >= 0x7FU) {
-                    constexpr std::string_view kHex = "0123456789abcdef";
                     out += "\\u00";
-                    out.push_back(kHex[(ch >> 4U) & 0x0FU]);
-                    out.push_back(kHex[ch & 0x0FU]);
+                    out.push_back(ByteUtils::kHexLower[(ch >> 4U) & 0x0FU]);
+                    out.push_back(ByteUtils::kHexLower[ch & 0x0FU]);
                 } else {
                     out.push_back(static_cast<char>(ch));
                 }
