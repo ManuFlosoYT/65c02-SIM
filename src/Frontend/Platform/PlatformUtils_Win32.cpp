@@ -59,7 +59,8 @@ bool CanSelfUpdate() noexcept {
         }
         const auto probePath =
             exePath.parent_path() /
-            std::format(L".sim_65c02_write_probe_{}_{}", GetCurrentProcessId(), GetTickCount64());
+            (L".sim_65c02_write_probe_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+             std::to_wstring(GetTickCount64()));
         HANDLE hFile = CreateFileW(probePath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                    FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
         if (hFile == INVALID_HANDLE_VALUE) {

@@ -189,7 +189,9 @@ if(NOT SDL3_FOUND)
     set(CMAKE_WARN_DEPRECATED ON)
 
     if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
-        if(NOT SDL_VIDEO_DRIVER_X11 AND NOT SDL_VIDEO_DRIVER_WAYLAND)
+        get_directory_property(_sdl3_x11 DIRECTORY "${sdl3_SOURCE_DIR}" DEFINITION SDL_VIDEO_DRIVER_X11)
+        get_directory_property(_sdl3_wayland DIRECTORY "${sdl3_SOURCE_DIR}" DEFINITION SDL_VIDEO_DRIVER_WAYLAND)
+        if(NOT _sdl3_x11 AND NOT _sdl3_wayland)
             message(FATAL_ERROR
                 "SDL3 built without X11 or Wayland video support. "
                 "Install system SDL3 (e.g. 'SDL3-devel' on Fedora, 'libsdl3-dev' on Debian/Ubuntu, 'sdl3' on Arch) "
